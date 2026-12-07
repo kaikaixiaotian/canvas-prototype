@@ -1,0 +1,18 @@
+# 工具在项目里生成的本地状态
+.mimosa/
+.playwright-mcp/
+
+# 给 scripts/ 装 Playwright 时产生的依赖与锁文件（见 README「依赖」）
+node_modules/
+scripts/package-lock.json
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+
+# 日志
+*.log
+npm-debug.log*

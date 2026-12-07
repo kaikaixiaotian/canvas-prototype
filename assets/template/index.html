@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MO 画布模板</title>
+<link rel="stylesheet" href="资源/画布.css">
+</head>
+<body>
+
+<div class="canvas-viewport" id="viewport">
+  <div class="canvas-world" id="world"></div>
+</div>
+
+<div class="zoom-controls">
+  <button class="zoom-btn" id="zoomOut" aria-label="">&#8722;</button>
+  <div class="zoom-label" id="zoomLabel">100%</div>
+  <button class="zoom-btn" id="zoomIn" aria-label="">+</button>
+  <button class="zoom-btn" id="zoomReset" title="" aria-label="">&#8962;</button>
+</div>
+
+<div class="coord-indicator" id="coordIndicator">0, 0</div>
+
+<div class="kbd-hint" id="kbdHint"></div>
+
+<!-- ===== 读取页面尺寸的提示：网络慢、要等的时候才出现在画布正中（文案由 UI_STRINGS.loading 填入） ===== -->
+<div class="canvas-hint" id="canvasHint" role="status" aria-live="polite" hidden></div>
+
+<!-- ===== 导出：把画布导出成图片（整个画布 / 各虚线框 / 当前视图）或单文件的 HTML 画布；界面文案由 UI_STRINGS.export 填入 ===== -->
+<button class="export-launcher" id="exportLauncher" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu">
+  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" stroke="currentColor" stroke-width="1.5"/>
+    <circle cx="7.1" cy="8" r="1.3" fill="currentColor"/>
+    <path d="M3.6 14 L8 9.8 L10.9 12.5 L13 10.6 L16.6 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <span id="exportLauncherText"></span>
+</button>
+<div class="export-menu" id="exportMenu" role="menu">
+  <!-- 图片格式：文字文案由 UI_STRINGS.export 填入；点一下切换，菜单不收起 -->
+  <div class="export-format" id="exportFormat" role="group" aria-labelledby="exportFormatLabel">
+    <span class="export-format-label" id="exportFormatLabel"></span>
+    <button type="button" data-format="jpg" aria-pressed="true"></button>
+    <button type="button" data-format="png" aria-pressed="false"></button>
+  </div>
+  <!-- 菜单分两组（图片 / HTML 画布）：小标题和条目文字都由 UI_STRINGS.export 填入 -->
+  <div class="export-group-title" data-export-group="imageGroup"></div>
+  <button type="button" role="menuitem" data-export="all"><span data-export-text></span><small data-export-hint></small></button>
+  <button type="button" role="menuitem" data-export="frames"><span data-export-text></span><small data-export-hint></small></button>
+  <button type="button" role="menuitem" data-export="view"><span data-export-text></span><small data-export-hint></small></button>
+  <div class="export-sep" role="separator"></div>
+  <div class="export-group-title" data-export-group="htmlGroup"></div>
+  <button type="button" role="menuitem" data-export="html"><span data-export-text></span><small data-export-hint></small></button>
+</div>
+<div class="export-toast" id="exportToast" role="status" aria-live="polite"></div>
+
+<!-- ===== 项目目录：一键打开可交互原型 ===== -->
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="dirIcPage" viewBox="0 0 20 20" fill="none">
+      <rect x="2.8" y="3.2" width="14.4" height="13.6" rx="2.2" stroke="currentColor" stroke-width="1.4"/>
+      <path d="M3 7.2 H17" stroke="currentColor" stroke-width="1.4"/>
+      <circle cx="5.4" cy="5.2" r=".8" fill="currentColor"/>
+      <circle cx="7.8" cy="5.2" r=".8" fill="currentColor"/>
+      <path d="M6 10.6 H14 M6 13.4 H11.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="dirIcNote" viewBox="0 0 20 20" fill="none">
+      <path d="M4.2 3.4 h8.4 l3.2 3.2 v10 a1.6 1.6 0 0 1 -1.6 1.6 H4.2 a1.6 1.6 0 0 1 -1.6-1.6 V5 a1.6 1.6 0 0 1 1.6-1.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M12.4 3.6 v3.2 h3.2" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M5.8 9.8 h7.4 M5.8 12.6 h7.4 M5.8 15.4 h4.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="dirIcGrid" viewBox="0 0 20 20" fill="none">
+      <rect x="3" y="3" width="5.6" height="5.6" rx="1.4" stroke="currentColor" stroke-width="1.4"/>
+      <rect x="11.4" y="3" width="5.6" height="5.6" rx="1.4" stroke="currentColor" stroke-width="1.4"/>
+      <rect x="3" y="11.4" width="5.6" height="5.6" rx="1.4" stroke="currentColor" stroke-width="1.4"/>
+      <rect x="11.4" y="11.4" width="5.6" height="5.6" rx="1.4" stroke="currentColor" stroke-width="1.4"/>
+    </symbol>
+    <symbol id="dirIcExt" viewBox="0 0 16 16" fill="none">
+      <path d="M5 11 L11 5 M6.2 5 H11 V9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<button class="dir-launcher" id="dirLauncher" type="button" aria-label="打开项目目录" aria-expanded="false" aria-controls="dirPanel" title="打开项目目录（Ctrl K）">
+  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <circle cx="4" cy="5" r="1" fill="currentColor"/>
+    <circle cx="4" cy="10" r="1" fill="currentColor"/>
+    <circle cx="4" cy="15" r="1" fill="currentColor"/>
+    <path d="M7.5 5 H17 M7.5 10 H17 M7.5 15 H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>
+  <span>目录</span>
+  <span class="dir-launcher-count" id="dirLauncherCount"></span>
+</button>
+
+<div class="dir-backdrop" id="dirBackdrop" aria-hidden="true"></div>
+
+<aside class="dir-panel" id="dirPanel" role="dialog" aria-modal="true" aria-label="项目目录" aria-hidden="true">
+  <header class="dir-head">
+    <div class="dir-head-text">
+      <h2 class="dir-title">项目目录</h2>
+      <p class="dir-sub">点击原型文件，在新标签页打开可交互页面</p>
+    </div>
+    <button class="dir-close" id="dirClose" type="button" aria-label="关闭目录">
+      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+
+  <div class="dir-search">
+    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.4" stroke="currentColor" stroke-width="1.5"/><path d="M13.2 13.2 L17 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <input id="dirSearch" type="search" placeholder="搜索文件…" autocomplete="off" aria-label="搜索文件">
+    <button class="dir-search-clear" id="dirSearchClear" type="button" aria-label="清空搜索" hidden>
+      <svg width="11" height="11" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+    <kbd>Ctrl K</kbd>
+  </div>
+
+  <div class="dir-scroll" id="dirScroll">
+    <section class="dir-group" data-dir-group>
+      <div class="dir-group-head"><span>当前</span><span class="dir-group-count">1</span></div>
+      <button class="dir-item is-current" id="dirCurrent" type="button" title="index.html">
+        <span class="dir-ic"><svg width="16" height="16" aria-hidden="true"><use href="#dirIcGrid"/></svg></span>
+        <span class="dir-name">无限画布 · 当前页</span>
+        <span class="dir-badge is-current">当前</span>
+      </button>
+    </section>
+
+    <!-- 原型 / 标注 两组条目由 页面清单.js 自动生成（见 资源/画布.js 的 buildDrawer），不用改本文件 -->
+    <div id="dirGroups"></div>
+
+    <div class="dir-empty" id="dirEmpty" hidden>未找到匹配文件</div>
+  </div>
+
+  <footer class="dir-foot">
+    <span class="dir-foot-dot" aria-hidden="true"></span>
+    <p>画布页卡为静态展示，双击可放大查看；要体验完整交互，请点击下方条目打开对应原型。</p>
+    <kbd>Esc</kbd>
+  </footer>
+</aside>
+
+<script src="页面清单.js"></script>
+<script src="资源/画布.js"></script>
+<script src="资源/导出画布.js"></script>
+
+<script src="资源/目录抽屉.js"></script>
+</body>
+</html>

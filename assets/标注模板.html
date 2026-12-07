@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>标注骨架（技能包内用：以本文件为底构建标注，本文件不进入项目）</title>
+<script>if (location.search.indexOf('canvas') !== -1) document.documentElement.classList.add('canvas-mode');</script>
+<style>
+:root{
+  --page-bg:#F5F5F5;
+  --band-yellow:#D8EB91;
+  --band-teal:#16D5B5;
+  --ink:#1F2327;
+  --teal-ink:#0B3F39;
+  --font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:var(--page-bg)}
+body{
+  font-family:var(--font-family);
+  color:var(--ink);
+  -webkit-font-smoothing:antialiased;
+  padding:24px 0;
+}
+/* 画布模式（?canvas=1）：宽度铺满画布卡，高度随内容 —— 画布会自动测量 */
+html.canvas-mode,html.canvas-mode body{height:auto;min-height:0}
+html.canvas-mode body{padding:0;overflow:hidden}
+html.canvas-mode .annot-page{width:100%;min-height:0}
+/* 截图高度提示写在标签页标题里（见底部程序），不在页面上留痕 */
+.annot-page{
+  width:min(1440px, calc(100vw - 48px));
+  margin:0 auto;
+  background:var(--band-yellow);
+}
+/* 色带：底色、字色、字号由顶部「标注内容」逐块指定；不写字号就是这里的 14 号、行高 22 */
+.ann{
+  padding:15px 18px 17px;
+  font-size:14px;
+  line-height:22px;
+}
+.ann p{margin:0;text-align:justify}
+.ann .sec{font-weight:700;margin-top:6px}
+.ann .sec:first-child{margin-top:0}
+.ann strong{font-weight:700}
+/* 行首编号的占位宽（按 14 号字给）；字号变大时由下面的渲染程序按比例改 */
+.ann .num{display:inline-block;min-width:17px}
+</style>
+</head>
+<body>
+
+<div class="annot-page"></div>
+
+<!-- ===== 标注内容（构建标注时：数据区照下面的格式填好；结构、样式和底部两段程序原样保留） ===== -->
+<script>
+/* ============================================================
+   ★★★ 标注内容数据区：构建标注时填这里 ★★★
+   写法和 页面清单.js 一个路子：一个 { } 一条色带、一行一条文字。
+
+   「内容」里一个 { } = 画布上的一条色带，从上往下排；
+   不要的色带整组 { } 删掉（连同它后面的逗号），顺序随意。
+
+   一条色带里可以写：
+     底色：  '黄' / '青' / '红' / '蓝' / '空白' / '灰'，
+             或直接写颜色值如 '#FFD9D2'（想换字色再加 字色: '…'）
+     字色：  本条色带所有文字的颜色，写法同底色
+     字号：  本条色带所有文字的大小（像素），标题也按它；不填按 14
+     图标：  色带行首的小符号（如 '◆'），不填就没有
+     文字：  一行一条，两种写法——
+             { 标题: '一、xxx' }   粗体小标题
+             { 正文: 'xxx' }       普通说明行
+     一行还可以追加（写在同一个 { } 里，用逗号隔开）：
+             字号: 18              这一行单独设字号，比色带的 字号 优先
+             颜色: '红' 或 '#xxx'   这一行单独换字色
+             加粗: true             这一行整行加粗
+     行内加粗某几个字：用两个星号包住 **xxx**，其余照常
+     字号写数字（像素），常用 12～24，标题和正文都行；行高跟着字号自动变，不用管
+
+   写什么：标注是给设计、研发、业务看的产品说明，只写这一页的交互逻辑、UI 需求、业务规则。
+     不要把模板自身的机制写进来——地址参数（canvas=1、scene=… 这类）、演示数据怎么存、
+     画布怎么加载页面、快照怎么截，这些不是需求，写进去会误导读的人。
+
+   小提示：
+   · 标点符号（冒号、逗号、引号）请用英文符号；
+   · 文件请保持 UTF-8 编码保存（记事本另存为时可选）；
+   · 改完保存、刷新画布即可，卡高自动重测，清单不用动；
+   · 数据写错了页面不会白屏，会显示一条红色提示带。
+   ============================================================ */
+window.标注数据 = {
+
+  内容: [
+    /* —— 色带 1：交互说明（黄）—— */
+    {
+      底色: '黄',
+      文字: [
+        { 标题: '一、交互说明', 字号: 18 },
+        { 正文: '1.逐条写本页的交互逻辑（黄底区），一行不够就整行复制下去改文字。' },
+        { 正文: '2.行内加粗用两个星号包住：**这样就是粗体**；整行加粗写 加粗: true；整行换色写 颜色: \'#B4352B\'。' },
+        { 正文: '3.色带顺序随意，不要的色带把整组 { } 删掉。', 颜色: '#B4352B' },
+        { 正文: '4.字号：标题和每一行都能单独写 字号（像素）——上面的标题是 18 号，这一行是 12 号；不写按 14。', 字号: 12 },
+      ],
+    },
+
+    /* —— 色带 2：UI 需设计（青）—— 色带的 { } 里写了 字号: 16，整条色带都按 16 号；哪一行要不同，就在那一行里再写 字号 —— */
+    {
+      底色: '青',
+      图标: '◆',
+      字号: 16,
+      文字: [
+        { 正文: '**UI 需设计：**给设计师的 UI 需求写在这条青色带里；整条不需要就整组 { } 删掉。' },
+      ],
+    },
+
+    /* —— 其他底色的示例（照着写即可，不需要就整组删掉）——
+    {
+      底色: '红',
+      图标: '★',
+      文字: [
+        { 标题: '二、风险提示' },
+        { 正文: '1.重点强调的内容可以放红带里。' },
+      ],
+    },
+    */
+  ],
+};
+</script>
+
+<!-- ===== 下面是程序，不用改；复制本页做新标注时整段保留 ===== -->
+<script>
+/* ===== 画布联动（独立打开时，标签页标题显示内容高度，导出快照按它截图） ===== */
+(function () {
+  var t = 0;
+  /* 量高度并发给画布。刚加载完时偶尔还没来得及排版、量出来是 0：这不是真实高度，隔 100ms 再量，最多等 2 秒 */
+  function measure(tries) {
+    var h = Math.ceil(document.body.scrollHeight);
+    if (!(h > 0) && tries < 20) {
+      t = setTimeout(function () { measure(tries + 1); }, 100);
+      return;
+    }
+    try {
+      parent.postMessage({ type: 'annot-h', file: decodeURIComponent(location.pathname.split('/').pop() || ''), h: h }, '*');
+    } catch (err) {}
+    if (window.self === window.top) {
+      document.title = '画布卡高度 ' + h + ' px（截图按此高度）';
+    }
+  }
+  function post() {
+    clearTimeout(t);
+    t = setTimeout(function () { measure(0); }, 80);
+  }
+  window.addEventListener('load', post);
+  if (window.ResizeObserver) new ResizeObserver(post).observe(document.body);
+  post();
+})();
+
+/* ===== 标注渲染：把顶部「标注内容」画成色带 ===== */
+(function () {
+  'use strict';
+
+  /* 预设底色（名字 → 底色 + 默认字色）；底色/字色也都可以直接写颜色值 */
+  var 预设色 = {
+    黄: { 底: '#D8EB91', 字: '#1F2327' },
+    青: { 底: '#16D5B5', 字: '#0B3F39' },
+    红: { 底: '#FFE1DC', 字: '#8A2A1D' },
+    蓝: { 底: '#D6E8FF', 字: '#123C6E' },
+    空白: { 底: '#FFFFFF', 字: '#1F2327' },
+    灰: { 底: '#F0F1F3', 字: '#1F2327' },
+  };
+
+  /* 名字或颜色值 → { 底, 字 }：预设色带配套字色；
+     自定义颜色值只当底色用，字色默认深灰（想换另写 字色） */
+  function 解析色(值, 备用) {
+    if (值 === undefined || 值 === null || 值 === '') return 备用;
+    值 = String(值).trim();
+    if (预设色[值]) return 预设色[值];
+    return { 底: 值, 字: 预设色.黄.字 };
+  }
+
+  /* 字号：色带可以设一个（整条色带的文字都用它，标题也是），每一行也可以单独设（比色带的优先）；
+     都不写按 14。默认值和样式表里 .ann 的 font-size / line-height 一致 */
+  var 默认字号 = 14;
+
+  /* 字号 → 像素数：数字、'18'、'18px' 都认；不像字号（不是数字、小于 6）就用备用值 */
+  function 取字号(值, 备用) {
+    var n = Number(String(值 === undefined || 值 === null ? '' : 值).replace(/[^\d.]/g, ''));
+    return isFinite(n) && n >= 6 ? Math.min(120, n) : 备用;
+  }
+  /* 行高跟着字号走，比例和默认的 14 / 22 相同：字放大，行距也放大 */
+  function 取行高(字号) { return Math.round(字号 * 22 / 14); }
+  /* 给一行或一条色带设字号；和「本来跟着的那个值」（上级字号）一样就不写，沿用继承 */
+  function 设字号(el, 字号, 上级字号) {
+    if (字号 === 上级字号) return;
+    el.style.fontSize = 字号 + 'px';
+    el.style.lineHeight = 取行高(字号) + 'px';
+  }
+
+  /* 一行文字 → <p>。支持行首编号自动对齐、**行内加粗**、整行颜色/加粗/字号 */
+  function 加富文本(p, 文字) {
+    /* 先转义 < > &（防止写错符号破坏页面），再把 **xx** 变成粗体 */
+    var s = String(文字).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    var 段 = s.split(/\*\*([\s\S]+?)\*\*/g);
+    for (var i = 0; i < 段.length; i++) {
+      if (段[i] === '') continue;
+      if (i % 2 === 1) {
+        var st = document.createElement('strong');
+        st.textContent = 段[i];
+        p.appendChild(st);
+      } else {
+        p.appendChild(document.createTextNode(段[i]));
+      }
+    }
+  }
+  /* 色带字号 是这条色带的字号（色带没设就是默认值）：这一行自己没写 字号 时跟着它 */
+  function 加一行(容器, 行, 色带字号) {
+    if (typeof 行 === 'string') 行 = { 正文: 行 };
+    if (!行 || typeof 行 !== 'object') return;
+    var 是标题 = (行.标题 !== undefined && 行.标题 !== null && 行.标题 !== '');
+    var 文 = 是标题 ? 行.标题 : 行.正文;
+    if (文 === undefined || 文 === null || 文 === '') return;
+    var p = document.createElement('p');
+    if (是标题) p.className = 'sec';
+    var 字号 = 取字号(行.字号, 色带字号);    /* 行里写了字号就用行的，没写跟着色带 */
+    设字号(p, 字号, 色带字号);
+    /* 行首编号（1、 2. （3）等）单独包一下，下一段文字左对齐更整齐；没识别出来也不影响 */
+    var m = 是标题 ? null : /^(\d{1,3}[、.．)）]|（\d{1,3}）)(?!\d)/.exec(String(文).trim());
+    var 剩 = String(文);
+    if (m) {
+      var sp = document.createElement('span');
+      sp.className = 'num';
+      sp.textContent = m[1];
+      if (字号 !== 默认字号) sp.style.minWidth = Math.round(字号 * 17 / 14) + 'px';   /* 编号占位跟着字号放大 */
+      p.appendChild(sp);
+      剩 = String(文).trim().slice(m[0].length);
+    }
+    加富文本(p, 剩);
+    if (行.加粗) p.style.fontWeight = '700';
+    if (行.颜色) p.style.color = 解析色(行.颜色).字;
+    容器.appendChild(p);
+    return 取行高(字号);                  /* 把这一行的行高告诉色带：行首图标要和第一行对齐 */
+  }
+
+  /* 一条色带 → 一个 .ann 块（底色、字色、字号、行首图标、若干行文字） */
+  function 加色带(父, 块) {
+    if (!块 || typeof 块 !== 'object') return;
+    var 预 = 解析色(块.底色 || '黄', null) || 预设色.黄;
+    var 字号 = 取字号(块.字号, 默认字号);
+    var band = document.createElement('div');
+    band.className = 'ann';
+    band.style.background = 预.底;
+    band.style.color = (块.字色 ? 解析色(块.字色).字 : (预.字 || '#1F2327'));
+    设字号(band, 字号, 默认字号);
+    var 盒 = document.createElement('div');
+    var 列表 = 块.文字;
+    if (typeof 列表 === 'string') 列表 = [列表];
+    var 首行高 = 0;                     /* 第一行的行高：行首图标跟着它居中 */
+    (列表 || []).forEach(function (行) {
+      var 高 = 加一行(盒, 行, 字号);
+      if (高 && !首行高) 首行高 = 高;
+    });
+    if (块.图标) {
+      band.style.display = 'flex';
+      band.style.alignItems = 'flex-start';
+      band.style.gap = '8px';
+      band.style.minHeight = '56px';
+      var ic = document.createElement('span');
+      /* 图标跟着色带字号等比放大（14 号时就是 11 / 22），行高和第一行相同 */
+      ic.style.cssText = 'flex:0 0 auto;font-size:' + Math.round(字号 * 11 / 14) + 'px;line-height:' + (首行高 || 取行高(字号)) + 'px;transform:translateY(-1px)';
+      ic.textContent = 块.图标;
+      band.appendChild(ic);
+    }
+    band.appendChild(盒);
+    父.appendChild(band);
+  }
+
+  /* 渲染入口：先画到暂存容器，全部成功才上屏；出错显示红色提示带，方便定位 */
+  function 渲染() {
+    var stage = document.createElement('div');
+    (window.标注数据.内容 || []).forEach(function (块) { 加色带(stage, 块); });
+    var 页 = document.querySelector('.annot-page') || document.body;
+    while (页.firstChild) 页.removeChild(页.firstChild);
+    while (stage.firstChild) 页.appendChild(stage.firstChild);
+  }
+
+  /* 数据没读到或渲染出错时：整页显示一条红色提示带（不会白屏，方便定位） */
+  function 显示错误() {
+    var 页 = document.querySelector('.annot-page') || document.body;
+    while (页.firstChild) 页.removeChild(页.firstChild);
+    var band = document.createElement('div');
+    band.className = 'ann';
+    band.style.background = '#FFE1DC';
+    band.style.color = '#8A2A1D';
+    var t = document.createElement('p');
+    t.className = 'sec';
+    t.textContent = '⚠ 标注内容读不出来，本页只显示这条提示';
+    var b = document.createElement('p');
+    b.textContent = '多半是顶部「标注内容」里少了逗号或引号。请打开本文件检查最近改过的那几行：标点用英文符号，每个 { } 的括号、引号、逗号都要成对齐全，改完保存刷新。';
+    band.appendChild(t);
+    band.appendChild(b);
+    页.appendChild(band);
+  }
+
+  try {
+    if (!window.标注数据 || !window.标注数据.内容) throw new Error('缺');
+    渲染();
+  } catch (e) {
+    显示错误();
+  }
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MO移动办公 - 示例页A（首页）</title>
+<style>
+/* ============================================================
+   示例页A（首页）：新项目的第一个原型页骨架示例
+   复制本页改名即可开始画新页面；全部样式内联，无外部依赖；file:// 直接打开
+   页面底部的「画布联动脚本」记得保留：里面写着本页的设计尺寸，页面改尺寸时同步改
+   ============================================================ */
+:root{
+  --bg:#F5F6F8;
+  --ink-900:#1F2327;
+  --ink-500:#6A6E73;
+  --brand:#1978F0;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{
+  min-height:100vh;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--bg);
+  font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;
+  color:var(--ink-900);
+}
+.card{
+  width:640px;
+  background:#fff;
+  border:1px solid #E7E8EA;
+  border-radius:16px;
+  padding:48px 56px;
+  box-shadow:0 10px 30px rgba(20,30,50,.08);
+}
+h1{font-size:26px;line-height:38px;margin-bottom:12px}
+p{font-size:14px;line-height:24px;color:var(--ink-500);margin-top:8px}
+strong{color:var(--brand)}
+.tag{
+  display:inline-block;margin-top:20px;padding:4px 12px;border-radius:999px;
+  background:#EAF3FF;color:var(--brand);font-size:12px;font-weight:600;
+}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>示例页A · 首页</h1>
+    <p>这是<strong>画布模板</strong>自带的示例原型页。复制本文件、改名后替换内容，就是一个新的原型页。</p>
+    <p>画布（index.html）已把它作为 1-1 展示在「示例流程」虚线框里；点击画布中的卡片可放大查看。</p>
+    <span class="tag">示例 · 首页</span>
+  </div>
+
+<script>
+/* ===== 画布联动脚本（复制本页做新原型时请保留） =====
+   把本页的设计尺寸报给画布：画布打开时先在屏幕外加载每一页、收齐尺寸，再一次性排版，
+   所以每页可以有自己的尺寸（桌面 1440×900、大屏 1920×1080、手机 390×844、长页面……）。
+   页面尺寸变了，只改下面两个数。 */
+(function () {
+  var PAGE_W = 1440, PAGE_H = 900;             /* ← 本页的设计尺寸（像素） */
+  if (window.self === window.top) return;      /* 不在画布里（单独打开）时不用报告 */
+  try {
+    parent.postMessage({ type: 'page-size', file: decodeURIComponent(location.pathname.split('/').pop() || ''), w: PAGE_W, h: PAGE_H }, '*');
+  } catch (err) {}
+})();
+</script>
+</body>
+</html>
