@@ -45,25 +45,67 @@
 
 ## 截图
 
-| 页卡和它的交互标注 | 分叉、叠放与回环 |
-| --- | --- |
-| <img src="docs/screenshots/page-and-annotation.webp" alt="采购列表页卡，下面挂着由黄色、青色、蓝色三条色带组成的交互标注卡；右侧是通向下一页的箭头和文字「点击「新建采购」」" width="100%"> | <img src="docs/screenshots/fork-stack-loop.webp" alt="新建采购分出校验通过和校验不通过两支，两个结果上下叠放，校验不通过的那张用分支指回新建采购；再往右连到部门负责人审批" width="100%"> |
-| 「采购列表」页卡下面挂着它的交互标注：黄色是交互说明，青色是 UI 需设计，蓝色是业务规则。右边是通向下一页的箭头和文字。 | 「新建采购」分出「校验通过」和「校验不通过」两支，两个结果上下叠放；校验不通过的那张再用分支指回「新建采购」，形成回环。红色的页卡名称标出重点页。 |
+<!-- 截图表格直接写成 HTML：Markdown 表格没法指定列宽，不指定时两列会按文字长短分成 40% / 60% -->
 
-| 目录抽屉 | 导出菜单 |
-| --- | --- |
-| <img src="docs/screenshots/directory-drawer.webp" alt="画布左侧打开的「项目目录」抽屉：搜索框、「当前」一组、原型 13 条、标注 4 条；右侧是变暗的画布" width="100%"> | <img src="docs/screenshots/export-menu.webp" alt="画布右上角的「导出」菜单：图片格式切换，图片一组三项，HTML 画布一项" width="100%"> |
-| 左上角「目录」（Ctrl / ⌘ + K）按清单自动生成，可以搜索。点原型页打开的是可交互的完整页面，点标注页打开标注本身。 | 右上角「导出」分两组：「图片」可以导整个画布、各虚线框、当前视图；「HTML 画布」导出一个单文件的网页。顶部可以切换 JPG 和 PNG。 |
+<table>
+  <tr>
+    <th width="50%">页卡和它的交互标注</th>
+    <th width="50%">分叉、叠放与回环</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/page-and-annotation.webp" alt="采购列表页卡，下面挂着由黄色、青色、蓝色三条色带组成的交互标注卡；右侧是通向下一页的箭头和文字「点击「新建采购」」" width="100%"></td>
+    <td><img src="docs/screenshots/fork-stack-loop.webp" alt="新建采购分出校验通过和校验不通过两支，两个结果上下叠放，校验不通过的那张用分支指回新建采购；再往右连到部门负责人审批" width="100%"></td>
+  </tr>
+  <tr>
+    <td>「采购列表」页卡下面挂着它的交互标注：黄色是交互说明，青色是 UI 需设计，蓝色是业务规则。右边是通向下一页的箭头和文字。</td>
+    <td>「新建采购」分出「校验通过」和「校验不通过」两支，两个结果上下叠放；校验不通过的那张再用分支指回「新建采购」，形成回环。红色的页卡名称标出重点页。</td>
+  </tr>
+</table>
 
-| 可交互的页面：审批详情 | 可交互的页面：表单校验 |
-| --- | --- |
-| <img src="docs/screenshots/interactive-page-approval.webp" alt="单独打开的「审批详情」原型页：采购明细、申请信息、审批流程、预算校验、审批意见，右下角是驳回和同意按钮" width="100%"> | <img src="docs/screenshots/interactive-page-validation.webp" alt="「新建采购」原型页提交未通过校验时的样子：顶部红色提示条，采购事由、单价、附件三处标红并写明原因" width="100%"> |
-| 从目录里点开的是完整可交互的页面：选意见、填意见、点同意或驳回都有响应。画布卡片里显示的只是静态缩略，不会推进演示数据。 | 同一个页面带不同参数就是不同的状态。这一张是 `新建采购.html?state=error`：提交未通过校验，已填的内容保留。 |
+<table>
+  <tr>
+    <th width="50%">目录抽屉</th>
+    <th width="50%">导出菜单</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/directory-drawer.webp" alt="画布左侧打开的「项目目录」抽屉：搜索框、「当前」一组、原型 13 条、标注 4 条；右侧是变暗的画布" width="100%"></td>
+    <td><img src="docs/screenshots/export-menu.webp" alt="画布右上角的「导出」菜单：图片格式切换，图片一组三项，HTML 画布一项" width="100%"></td>
+  </tr>
+  <tr>
+    <td>左上角「目录」（Ctrl / ⌘ + K）按清单自动生成，可以搜索。点原型页打开的是可交互的完整页面，点标注页打开标注本身。</td>
+    <td>右上角「导出」分两组：「图片」可以导整个画布、各虚线框、当前视图；「HTML 画布」导出一个单文件的网页。顶部可以切换 JPG 和 PNG。</td>
+  </tr>
+</table>
 
-| 手机页和桌面页混排 | 导出得到的单文件 HTML 画布 |
-| --- | --- |
-| <img src="docs/screenshots/mobile-flow.webp" alt="虚线框「移动端 · 随时审批」里三张手机页卡：审批待办、审批详情、审批结果，中间是箭头文字" width="100%"> | <img src="docs/screenshots/export-html-canvas.webp" alt="导出的单文件 HTML 画布：左上角是目录按钮和快照生成时间，右上角是快捷键提示，右下角是缩放控件，中间是整张画布" width="100%"> |
-| 另一个虚线框里放三张 390×844 的手机页。页面尺寸不用登记，画布打开时自己读。 | 「HTML 画布 · 整个画布」得到的一个 `.html` 文件，双击就能打开，离线可用。页卡是快照图片，可以缩放平移，左上角的「目录」可搜索、点击跳转。 |
+<table>
+  <tr>
+    <th width="50%">可交互的页面：审批详情</th>
+    <th width="50%">可交互的页面：表单校验</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/interactive-page-approval.webp" alt="单独打开的「审批详情」原型页：采购明细、申请信息、审批流程、预算校验、审批意见，右下角是驳回和同意按钮" width="100%"></td>
+    <td><img src="docs/screenshots/interactive-page-validation.webp" alt="「新建采购」原型页提交未通过校验时的样子：顶部红色提示条，采购事由、单价、附件三处标红并写明原因" width="100%"></td>
+  </tr>
+  <tr>
+    <td>从目录里点开的是完整可交互的页面：选意见、填意见、点同意或驳回都有响应。画布卡片里显示的只是静态缩略，不会推进演示数据。</td>
+    <td>同一个页面带不同参数就是不同的状态。这一张是 <code>新建采购.html?state=error</code>：提交未通过校验，已填的内容保留。</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <th width="50%">手机页和桌面页混排</th>
+    <th width="50%">导出得到的单文件 HTML 画布</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mobile-flow.webp" alt="虚线框「移动端 · 随时审批」里三张手机页卡：审批待办、审批详情、审批结果，中间是箭头文字" width="100%"></td>
+    <td><img src="docs/screenshots/export-html-canvas.webp" alt="导出的单文件 HTML 画布：左上角是目录按钮和快照生成时间，右上角是快捷键提示，右下角是缩放控件，中间是整张画布" width="100%"></td>
+  </tr>
+  <tr>
+    <td>另一个虚线框里放三张 390×844 的手机页。页面尺寸不用登记，画布打开时自己读。</td>
+    <td>「HTML 画布 · 整个画布」得到的一个 <code>.html</code> 文件，双击就能打开，离线可用。页卡是快照图片，可以缩放平移，左上角的「目录」可搜索、点击跳转。</td>
+  </tr>
+</table>
 
 导出完成时画布右上角的提示：
 
@@ -139,13 +181,21 @@ npm install playwright && npx playwright install chromium
 AI 大致按这条线做事，最后一步等你需要时才做：
 
 ```mermaid
-flowchart LR
-    A["新建项目<br/>复制模板"] --> B["画页面<br/>原型/"]
-    B --> C["连流程<br/>页面清单.js"]
-    C --> D["写标注<br/>标注/"]
-    D --> E["预览验证"]
-    E --> F["截快照"]
-    F --> G["导出<br/>图片 / HTML 画布"]
+flowchart TB
+    subgraph R1[" "]
+        direction LR
+        A["新建项目<br/>复制模板"] --> B["画页面<br/>原型/"]
+        B --> C["连流程<br/>页面清单.js"]
+        C --> D["写标注<br/>标注/"]
+    end
+    subgraph R2[" "]
+        direction LR
+        E["预览验证"] --> F["截快照"]
+        F --> G["导出<br/>图片 / HTML 画布"]
+    end
+    R1 --> R2
+    style R1 fill:none,stroke:none
+    style R2 fill:none,stroke:none
 ```
 
 流程、字段、状态没说清的地方，AI 会按合理假设先把能确定的做出来，把不确定的写进标注并标「待确认」，交付时列出来。
@@ -194,7 +244,8 @@ window.画布清单 = {
           标注: '标注/采购列表-标注.html',
           分支: { 到: 2, 文字: '点击「新建采购」' } },           // 到 = 目标页的行号减一
 
-        { 文件: '原型/采购列表.html?state=empty', 名称: '采购列表 · 空状态', 叠放: 1 },   // 同一页的另一种状态，叠放在正下方
+        // 同一页的另一种状态：地址带参数，叠放在正下方
+        { 文件: '原型/采购列表.html?state=empty', 名称: '采购列表 · 空状态', 叠放: 1 },
 
         { 文件: '原型/新建采购.html', 名称: '新建采购 · 填写申请',
           标题色: '#F5222D', 标注: '标注/新建采购-标注.html', 标注名称色: '#F5222D',   // 重点页标红
