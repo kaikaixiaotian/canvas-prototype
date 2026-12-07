@@ -181,7 +181,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   color: var(--accent);
   white-space: pre-line;
 }
-/* ===== 流程箭头：折线 + 三角 + 文字（文字站在连线上方），与实时画布同款 ===== */
+/* ===== 流程箭头：折线 + 标记 + 三角 + 文字，与实时画布同款。文字贴着靠箭头尖的一头，横线先上方、竖线先右侧 ===== */
 .canvas-arrow { pointer-events: none; }
 .arrow-label {
   position: absolute;
@@ -196,6 +196,13 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 }
 .arrow-label.is-on-line { background: var(--bg); }
 .arrow-label.is-legacy { font-size: 12px; line-height: 16px; }
+/* 竖线的文字竖排：一列一列排，一个字一格（行高同横排），列宽 34px，第一列贴着线、多出来的列向外排 */
+.arrow-label.is-vertical { padding: 0; }
+.arrow-col {
+  position: absolute;
+  top: 0;
+  width: 34px;
+}
 /* ===== 右下角缩放控件 ===== */
 .zoom-controls {
   position: fixed;
@@ -894,33 +901,10 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
       note.textContent = f.note;
     }
   });
-  (scene.arrows || []).forEach(function (a) {
+  /* 连线分四层建：线 → 标记 → 箭头尖 → 文字（和导出图的绘制次序一致）。标记（尤其是空心圆环）要盖在所有线的上面 */
+  var arrows = (scene.arrows || []).map(function (a) {
     var el = make('div', 'canvas-el canvas-arrow', world);
     setBox(el, a);
-    var rows = (a.rows && a.rows.length) ? a.rows : [];
-    if (rows.length && a.label) {
-      var labelEl;
-      if (a.label.legacy) {
-        /* 旧式连线：一行小字，居中、贴顶 */
-        labelEl = make('div', 'arrow-label is-legacy' + (a.label.onLine ? ' is-on-line' : ''), el);
-        labelEl.style.left = a.label.x + 'px';
-        labelEl.style.top = a.label.y + 'px';
-        labelEl.style.transform = 'translateX(-50%)';
-        labelEl.textContent = rows.join(' ');
-      } else {
-        /* 流程箭头：文字框位置由引擎量好记在场景里，一折行一个 div */
-        labelEl = make('div', 'arrow-label' + (a.label.onLine ? ' is-on-line' : ''), el);
-        labelEl.style.left = (a.label.x - 6) + 'px';
-        labelEl.style.top = a.label.y + 'px';
-        labelEl.style.width = a.label.w + 'px';
-        rows.forEach(function (row) {
-          var rowEl = make('div', null, labelEl);
-          rowEl.textContent = row;
-        });
-      }
-      /* 文字颜色（清单的 箭头文字色、分支里的 文字色）：没写沿用样式表。用属性赋值，写错的值被样式表忽略 */
-      if (a.labelColor) labelEl.style.color = a.labelColor;
-    }
     var box = svg('svg', {
       width: a.w, height: a.h, viewBox: '0 0 ' + a.w + ' ' + a.h, fill: 'none',
       'aria-hidden': 'true', style: 'position:absolute;inset:0;overflow:visible;'
@@ -932,23 +916,74 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
       }, box);
     });
     if (a.path) {
-      /* 流程箭头的折线（带圆角）是一条路径；分叉点上有圆点 */
-      svg('path', {
-        d: a.path, stroke: a.pathStroke, 'stroke-width': 2, fill: 'none',
-        'stroke-linecap': 'round', 'stroke-linejoin': 'round'
-      }, box);
+      /* 流程箭头的折线（带圆角、跨线弧、断口）是一条路径；走不通的兜底连线是虚线 */
+      var line = { d: a.path, stroke: a.pathStroke, 'stroke-width': 2, fill: 'none',
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+      if (a.dashed) line['stroke-dasharray'] = '6 6';
+      svg('path', line, box);
     }
-    (a.dots || []).forEach(function (dot) {
-      svg('circle', { cx: dot.x, cy: dot.y, r: dot.r, fill: dot.fill }, box);
+    return { a: a, el: el, box: box };
+  });
+  arrows.forEach(function (item) {
+    /* 标记：出口圆点、分叉圆点（实心）；多线相连的圆环（画布底色填充、描边） */
+    (item.a.dots || []).forEach(function (dot) {
+      var attrs = { cx: dot.x, cy: dot.y, r: dot.r, fill: dot.fill };
+      if (dot.kind === 'ring') { attrs.stroke = dot.stroke; attrs['stroke-width'] = 2.5; }
+      svg('circle', attrs, item.box);
     });
-    (a.heads || []).forEach(function (head) {
+  });
+  arrows.forEach(function (item) {
+    (item.a.heads || []).forEach(function (head) {
       if (!head.points || head.points.length < 6) return;
       var p = head.points;
       svg('path', {
         d: 'M' + p[0] + ' ' + p[1] + ' L' + p[2] + ' ' + p[3] + ' L' + p[4] + ' ' + p[5] + ' Z',
         fill: head.fill
-      }, box);
+      }, item.box);
     });
+  });
+  arrows.forEach(function (item) {
+    var a = item.a;
+    var el = item.el;
+    var rows = (a.rows && a.rows.length) ? a.rows : [];
+    if (!(rows.length && a.label)) return;
+    var labelEl;
+    if (a.label.legacy) {
+      /* 旧式连线：一行小字，居中、贴顶 */
+      labelEl = make('div', 'arrow-label is-legacy' + (a.label.onLine ? ' is-on-line' : ''), el);
+      labelEl.style.left = a.label.x + 'px';
+      labelEl.style.top = a.label.y + 'px';
+      labelEl.style.transform = 'translateX(-50%)';
+      labelEl.textContent = rows.join(' ');
+    } else if (a.label.vertical) {
+      /* 竖线的文字竖排（v1.12）：rows 是一列一列的文字，一列一个 div、一个字一格；第一列贴着线，多出来的列向外排 */
+      labelEl = make('div', 'arrow-label is-vertical' + (a.label.onLine ? ' is-on-line' : ''), el);
+      labelEl.style.left = a.label.x + 'px';
+      labelEl.style.top = a.label.y + 'px';
+      labelEl.style.width = a.label.w + 'px';
+      labelEl.style.height = a.label.h + 'px';
+      var cols = rows.length;
+      rows.forEach(function (col, c) {
+        var colEl = make('div', 'arrow-col', labelEl);
+        colEl.style.left = ((a.label.side < 0 ? cols - 1 - c : c) * 34) + 'px';
+        Array.prototype.forEach.call(col, function (ch) {
+          make('div', null, colEl).textContent = ch;
+        });
+      });
+    } else {
+      /* 流程箭头：文字框的位置、大小由引擎量好记在场景里（元素内坐标），一折行一个 div */
+      labelEl = make('div', 'arrow-label' + (a.label.onLine ? ' is-on-line' : ''), el);
+      labelEl.style.left = a.label.x + 'px';
+      labelEl.style.top = a.label.y + 'px';
+      labelEl.style.width = a.label.w + 'px';
+      labelEl.style.height = a.label.h + 'px';
+      rows.forEach(function (row) {
+        var rowEl = make('div', null, labelEl);
+        rowEl.textContent = row;
+      });
+    }
+    /* 文字颜色（清单的 箭头文字色、分支里的 文字色）：没写沿用样式表。用属性赋值，写错的值被样式表忽略 */
+    if (a.labelColor) labelEl.style.color = a.labelColor;
   });
   (scene.cards || []).forEach(function (c, i) {
     var el = make('div', 'canvas-el', world);

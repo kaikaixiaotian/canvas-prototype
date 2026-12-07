@@ -495,6 +495,19 @@
   .arrow-label.is-on-line {
     background: var(--bg);
   }
+  /* 竖线的文字竖排（v1.12）：一列一列排，一个字一格（行高同横排），列宽 34px，第一列贴着线、多出来的列向外排 */
+  .arrow-label.is-vertical {
+    padding: 0;
+  }
+  .arrow-col {
+    position: absolute;
+    top: 0;
+    width: 34px;
+  }
+  /* 走不通的兜底连线：虚线（引擎同时在控制台提示），不画成穿过卡片的样子 */
+  .arrow-line.is-fallback {
+    stroke-dasharray: 6 6;
+  }
 
   /* ===== diagram ===== */
   .canvas-diagram {

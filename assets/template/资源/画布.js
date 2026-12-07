@@ -703,6 +703,27 @@
   /* 箭头转角的圆角半径；分叉点（竖干上有分支拐出去的地方）圆点的半径 */
   const ARROW_CORNER = 18;
   const ARROW_DOT = 5;
+  /* 连线端口与走线（v1.12）：入口离中线的距离；第二个出口再让开的距离；箭头尖离目标卡边缘、出口圆点离本卡边缘；
+     线离画布内容的最小距离；通道里竖干离列边缘的距离和彼此的间距；跨线弧的半径、断口的半长 */
+  const PORT_OFF = 80;
+  const PORT_OFF2 = 160;
+  const TIP_GAP = 9;
+  const EXIT_GAP = 6;
+  const ARROW_CLEAR = 24;
+  const LANE_EDGE = 40;
+  const LANE_GAP = 22;
+  const HOP_R = 8;
+  const GAP_HALF = 6;
+  /* 挑走法时的评分，一律折成「多走多少像素」：一处交叉、和不相连的线重合一段、多拐一个弯、端口方案每往后排一位各记多少 */
+  const CROSS_COST = 1500;
+  const OVERLAP_COST = 12000;
+  const BEND_COST = 300;
+  const PLAN_COST = 600;
+  /* 连线文字：每一小段线周围「空间」的半宽（文字只待在自己的空间里，和别的线的空间重叠处是禁区）；
+     竖排一列的宽度；文字离箭头尖、离线段另一头的距离 */
+  const LABEL_HALF = 80;
+  const LABEL_COL = 34;
+  const LABEL_ANCHOR = 16;
 
   /* ===== 标注高度自动测量 =====
      标注卡的高度不用登记：画布先在屏幕外把每个标注页加载一遍，标注页里的联动脚本
@@ -976,6 +997,8 @@
     let cursor = 0;                 /* 已经用到第几张已有卡片 */
     laidOut.clear();
     annotHUsed.clear();
+    window.画布连线.length = 0;     /* 全部连线的数据（自动检查用）按这一次排版重新收集 */
+    window.画布连线.marks = [];
     /* 清单（中文字段）→ 引擎字段；页卡尺寸、标注高度都来自载入时的测量 */
     const canvasFrames = manifest.流程框.map((frame) => ({
       title: frame.名称 || '未命名流程',
@@ -1029,6 +1052,27 @@
        列数少的组右侧留空；组与组上下留组间距 */
     const flowFirstX = ORIGIN_X;
     let flowTop = ORIGIN_Y;
+    const laidUnits = [];           /* 已经排好的各个框里，每张卡连同标注的整体：后面几个框的连线不穿过 */
+    /* 画布大标题：清单写了「名称」才显示。画在第一个虚线框的框名上方，左缘与各框名对齐；
+       重排（页面尺寸、标注高度变化后）会先清掉旧的再重建。文字里的 \n 换行。
+       先于各个框画出来：连线把它当作不能穿过的画布内容 */
+    world.querySelectorAll('.canvas-maintitle').forEach((el) => el.remove());
+    if (manifest.名称 && String(manifest.名称).trim()) {
+      const n = Number(String(manifest.名称字号 === undefined ? '' : manifest.名称字号).replace(/[^\d.]/g, ''));
+      const size = isFinite(n) && n >= 8 ? Math.min(200, n) : MAIN_TITLE_SIZE;
+      const lines = String(manifest.名称).trim().split('\n');
+      const boxH = lines.length * size * MAIN_TITLE_LINE;
+      /* 第一个虚线框的框名贴在框线上方 28px 处（行高 1.3，高约 21px），大标题再抬高一截 */
+      const titleBottom = ORIGIN_Y - GROUP_LABEL_SPACE - 28 - 21 - MAIN_TITLE_GAP;
+      const el = document.createElement('div');
+      el.className = 'canvas-el canvas-maintitle';
+      el.id = uid('mainTitle');
+      el.style.left = (flowFirstX - GROUP_PAD_X) + 'px';
+      el.style.top = (titleBottom - boxH) + 'px';
+      el.style.fontSize = size + 'px';
+      el.textContent = lines.join('\n');
+      world.appendChild(el);
+    }
     canvasFrames.forEach((frame) => {
       const pages = frame.steps;
       if (!pages.every((p) => p && p.file)) return;
@@ -1459,75 +1503,54 @@
         return el ? placePageFrame(el, spec) : addPageFrame(spec.x, spec.y, spec.w, spec.h, spec.label, spec.src, spec.num, spec.annot, spec.labelColor);
       });
       /* 连线：arrow 指向流程里的下一张卡；branch 是从同一张卡再引出的箭头（to 是目标卡在 steps 里的序号）。
-         先按经过的空隙给每支箭头排好次序（同一空隙里的第几支、共几支），给每张卡的竖干排好次序，再画 */
+         目标不存在就不画这一支：流程框最后一页写的箭头（没有下一页）、分支的「到」超出范围。
+         走线、交汇点、文字都在 drawFlowArrows 里（v1.12） */
       const arrows = [];
       placed.forEach((card, i) => {
         const step = frame.steps[i];
         /* 目标不存在就不画这一支：流程框最后一页写的箭头（没有下一页）、分支的「到」超出范围 */
-        if (step.arrow && placed[i + 1]) arrows.push({ from: card, to: placed[i + 1], text: step.arrow, color: step.arrowColor });
+        if (step.arrow && placed[i + 1]) arrows.push({ from: card, to: placed[i + 1], text: step.arrow, color: step.arrowColor, main: true });
         (step.branch || []).forEach((b) => { if (placed[b.to]) arrows.push({ from: card, to: placed[b.to], text: b.text, color: b.color }); });
       });
-      const total = Object.create(null);
-      arrows.forEach((a) => {
-        a.key = laneKey(a.from, a.to);
-        total[a.key] = (total[a.key] || 0) + 1;
+      /* 连线不穿过的画布内容：每张卡连同编号留白、标注算一个整体，中间不留通道；
+         前面几个框已经排好的卡、它们的框名（在框顶部的留白里）和画布大标题也算 */
+      const obstacles = laidUnits.slice();
+      world.querySelectorAll('.group-frame').forEach((el) => {
+        obstacles.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: GROUP_LABEL_SPACE });
       });
-      /* 竖干：同一张卡同一条边（左缘或右缘）引出的折线，转折点对齐到同一条竖线上。
-         同一列、同一行里有几张卡都往同一边引出线时，竖干从近到远一人一条（清单里先出现的卡在前面） */
-      const trunkOf = Object.create(null);
-      const trunkCount = Object.create(null);
-      arrows.forEach((a) => {
-        const kind = arrowKind(a.from, a.to);
-        if (kind !== 'e' && kind !== 'x') return;          /* 直线、竖直的箭头没有竖干 */
-        a.side = (a.to.x + a.to.w / 2) > (a.from.x + a.from.w / 2) ? 'r' : 'l';
-        const lane = a.from.col + '|' + a.from.row + '|' + a.side;     /* 这一列这一行、往这一边的所有竖干 */
-        const own = lane + '|' + a.from.specIdx;                      /* 这张卡的竖干 */
-        if (trunkOf[own] === undefined) {
-          trunkOf[own] = trunkCount[lane] || 0;
-          trunkCount[lane] = trunkOf[own] + 1;
-        }
-        a.trunk = trunkOf[own];
+      world.querySelectorAll('.canvas-maintitle').forEach((el) => {
+        obstacles.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: el.offsetHeight });
       });
-      const seen = Object.create(null);
-      arrows.forEach((a) => {
-        a.n = seen[a.key] || 0;
-        seen[a.key] = a.n + 1;
-        a.total = total[a.key];
+      placed.forEach((p) => {
+        if (!p) return;
+        p.unit = unitRect(p);
+        obstacles.push(p.unit);
+        laidUnits.push(p.unit);
       });
-      /* 先把每支箭头的折线都算出来，再画：判断一个转角是不是分叉点，要看同一根竖干上别的箭头 */
-      const shapes = arrows.map((a) => arrowShape(a, placed));
-      const drawn = [];                    /* 已经画好的箭头：后面的箭头给文字找位置时用它避让 */
-      arrows.forEach((a, k) => {
-        const shape = shapes[k];
-        if (!shape) return;
-        const mates = a.trunk === undefined ? [] : shapes.filter((s, j) => s && j !== k
-          && arrows[j].trunk === a.trunk && arrows[j].from.specIdx === a.from.specIdx && arrows[j].side === a.side);
-        const made = addFlowArrow(a, shape, mates, drawn);
-        if (made) drawn.push(made);
+      /* 行与行之间的走廊：跨行连线走这里 */
+      const corridors = [];
+      for (let k = 0; k + 1 < rowIndices.length; k += 1) {
+        const upper = rowInfo.get(rowIndices[k]);
+        const lower = rowInfo.get(rowIndices[k + 1]);
+        corridors.push({ r0: rowIndices[k], r1: rowIndices[k + 1], y0: upper.bottom, y1: lower.top, lane: new Map() });
+      }
+      drawFlowArrows(arrows, {
+        units: obstacles,
+        colX: colX,
+        colW: colWidth,
+        maxCol: Math.max.apply(null, grid.map((cell) => cell.col)),
+        gap: FLOW_GAP,
+        corridors: corridors,
       });
       const frameEl = addGroupFrame(frame.title, els, frame.titleColor, frame.titleNote, frame.titleNoteColor);
       flowTop = parseFloat(frameEl.style.top) + frameEl.offsetHeight + GROUP_GAP + GROUP_PAD_TOP + GROUP_LABEL_SPACE;
     });
-    /* 画布大标题：清单写了「名称」才显示。画在第一个虚线框的框名上方，左缘与各框名对齐；
-       重排（页面尺寸、标注高度变化后）会先清掉旧的再重建。文字里的 \n 换行 */
-    world.querySelectorAll('.canvas-maintitle').forEach((el) => el.remove());
-    if (manifest.名称 && String(manifest.名称).trim()) {
-      const n = Number(String(manifest.名称字号 === undefined ? '' : manifest.名称字号).replace(/[^\d.]/g, ''));
-      const size = isFinite(n) && n >= 8 ? Math.min(200, n) : MAIN_TITLE_SIZE;
-      const lines = String(manifest.名称).trim().split('\n');
-      const boxH = lines.length * size * MAIN_TITLE_LINE;
-      /* 第一个虚线框的框名贴在框线上方 28px 处（行高 1.3，高约 21px），大标题再抬高一截 */
-      const titleBottom = ORIGIN_Y - GROUP_LABEL_SPACE - 28 - 21 - MAIN_TITLE_GAP;
-      const el = document.createElement('div');
-      el.className = 'canvas-el canvas-maintitle';
-      el.id = uid('mainTitle');
-      el.style.left = (flowFirstX - GROUP_PAD_X) + 'px';
-      el.style.top = (titleBottom - boxH) + 'px';
-      el.style.fontSize = size + 'px';
-      el.textContent = lines.join('\n');
-      world.appendChild(el);
-    }
     reuse.slice(cursor).forEach((el) => el.remove());     /* 清单变短时多出来的旧卡片（正常不会发生） */
+    /* 连线不穿过的画布内容，给自动检查用：每张卡连同标注的整体、各个框名所在的留白、画布大标题 */
+    const rectOf = (el) => ({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: el.offsetHeight });
+    window.画布连线.units = laidUnits.concat(
+      Array.from(world.querySelectorAll('.group-frame')).map((el) => Object.assign(rectOf(el), { h: GROUP_LABEL_SPACE })),
+      Array.from(world.querySelectorAll('.canvas-maintitle')).map(rectOf));
 
   }
 
@@ -1574,73 +1597,1128 @@
     return el;
   }
 
-  /* 流程箭头 + 文字。from / to 是两张页面卡在画布上的位置（x、y、w、h；bottom 含标注和编号行；
-     colX、colW 是所在列的位置和宽度，row、rowTop、rowBottom、prevRowBottom、nextRowTop 描述所在的行）。
-     形态按 to 相对 from 的位置定（见 arrowKind）：
-     - 同一行（中线相差不到 80px）：从 from 右缘（to 在右）或左缘（to 在左）水平指向 to；
-     - 同一行、上下错开（比如一页扇出的几个结果）：从 from 右缘或左缘偏上 / 偏下的位置出发，
-       先横向进入两列之间的空隙，竖向折向 to 的中线高度，再横向指向 to 的左缘或右缘；
-     - 不同行又不同列（跨行连线、回环）：走「走廊」——从 from 的边缘进入本列外侧的空隙，
-       折到紧挨 to 那一行的行间空隙，横向走过去，再从 to 的上边缘或下边缘进入 to。
-       不沿着 to 的中线走，就不会和 to 左右方向上的连线（比如正向的「下一步」）叠成一条双向线；
-     - 同一列（叠放、跨行连线）：从 from（连同标注）的下边缘或上边缘竖直指向 to。
-     折线箭头的竖段是「竖干」，在本列外侧的空隙里：同一张卡同一条边引出的几支共用一根竖干（转折点对齐，
-     分支从竖干上分头拐出去）；同一列同一行里不同卡的竖干从近到远逐条错开，不会叠在一起。
-     n / total 是同一个空隙里的第几支、共几支：直线、竖直的箭头多支时线条依次错开，不会叠成一条。
-     普通转角用圆弧连过去；竖干上有分支拐出去、同时还有线接着往前走的地方是分叉点，保持直角并点一个圆点。
-     文字站在横线上方，不压卡片、也尽量不被别的折线穿过：放不下就在空隙里折行。位置记在 data-label-* 上，导出图片时据此重绘。
-     color 是文字的颜色（清单的 箭头文字色、分支里的 文字色），没写沿用样式表的二级灰
-     （复用模板的 uid / world 基础设施） */
-  /* 箭头形态。两张卡各自的中心线：页卡宽高各不相同，同一行按水平中线对齐、同一列按垂直中线对齐；
-     同列用中心线判断而不是左右边缘——同列的两卡宽度不同时，居中后边缘必然错开 */
-  function arrowKind(from, to) {
-    const dx = (to.x + to.w / 2) - (from.x + from.w / 2);
-    const dy = (to.y + to.h / 2) - (from.y + from.h / 2);
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return 'none';
-    if (Math.abs(dy) < 80) return dx > 0 ? 'h' : 'hl';            /* 中线相差不到 80px 就当同一行：直线比一小段折线清楚 */
-    if (Math.abs(dx) < 2) return dy > 0 ? 'vd' : 'vu';
-    if (from.row === to.row) return 'e';                          /* 同一行、上下错开：折线进入 to 的左缘或右缘 */
-    return 'x';                                                   /* 不同行又不同列：走走廊 */
+  /* ===== 流程连线（v1.12）：定端口 → 排次序、选车道 → 避开画布内容 → 标交汇点 → 放文字 =====
+     from / to 是两张页面卡在画布上的位置（placed[i]：x、y、w、h 是页卡；bottom 含编号留白和标注）。
+     端口：出口在一条边的正中，同一条边的出线共用；逆向的回线从下半区出（上下两条边是右半区）。
+     入口离中线 80px，上半区、下半区各一个，同半区进来的线共用；对齐的顺向直线落在对方的正中。
+     每条边最多两个出口。第二个出口只在一种情况下开：从正中出去必然和进本卡这一侧半区的线交叉，这时在那条线的外侧另开一个。
+     走法：直线 → 一次拐 → 经通道的折线 → 跨行走廊（含从侧面进）→ 绕开中间的卡；都走不通时用通用正交寻路；
+     仍然不通画虚线并在控制台提示，不静默穿过卡片。
+     交汇点：相连（共用出口、入口或一段线）的两线画实心圆点，三线及以上画空心圆环；不相连的线交叉时后让先、分支让主线，
+     让的那支画跨线弧，密集处改断口。文字见 placeArrowLabel。 */
+  const SIDE_OUT = { r: [1, 0], l: [-1, 0], t: [0, -1], b: [0, 1] };        /* 一条边朝外的方向 */
+  const MIN_STUB = 14;        /* 出来、进去那两小段至少这么长 */
+  const MIN_SEG = 8;          /* 折线里每一段至少这么长 */
+  const RING_R = 7.5;         /* 多线相连的空心圆环的半径 */
+  const isHoriz = (v) => v[1] === 0;
+  const nearPt = (p, q, d) => Math.abs(p[0] - q[0]) <= d && Math.abs(p[1] - q[1]) <= d;
+  const round2 = (v) => Math.round(v * 100) / 100;
+  const unitRect = (c) => ({ x: c.x, y: c.y, w: c.w, h: c.bottom - c.y });  /* 页卡 + 编号留白 + 标注，算一个整体 */
+  const rectsHit = (a, b, gap) => a.x < b.x + b.w + gap && a.x + a.w > b.x - gap && a.y < b.y + b.h + gap && a.y + a.h > b.y - gap;
+  /* 画布上全部连线的数据，自动检查用：每支线从哪出、进哪、拐点、交叉数、是不是兜底的虚线 */
+  window.画布连线 = [];
+
+  /* 卡片某条边上离中线 off 的位置（左右两条边往下为正，上下两条边往右为正）。卡太矮、太窄时收进来，不出边 */
+  function clampOff(c, side, off) {
+    const half = Math.max(0, (side === 'l' || side === 'r' ? c.h : c.w) / 2 - ARROW_CLEAR);
+    return Math.max(-half, Math.min(half, off));
   }
-  /* 排次序用的「空隙」：箭头经过的两列之间（或两行之间）那一段。同一个空隙里的箭头共用次序——
-     不管是从同一张卡扇出的几支，还是两张卡之间一去一回的两支——画的时候才不会叠在一起 */
-  function laneKey(from, to) {
-    const kind = to ? arrowKind(from, to) : 'none';
-    if (kind === 'none') return 'none';
-    const a = Math.min(from.col, to.col);
-    const b = Math.max(from.col, to.col);
-    const r = Math.min(from.row, to.row);
-    const s = Math.max(from.row, to.row);
-    if (kind === 'h' || kind === 'hl') return 'h|' + from.row + '|' + a + '|' + b;
-    if (kind === 'vd' || kind === 'vu') return 'v|' + from.col + '|' + r + '|' + s;
-    return 'd|' + a + '|' + b + '|' + r + '|' + s;
+  /* 卡片某条边上的一个点，gap 是离边缘的距离：出线那一头是出口圆点，进线那一头是箭头尖 */
+  function sidePoint(c, side, off, gap) {
+    const o = clampOff(c, side, off);
+    if (side === 'r') return [c.x + c.w + gap, c.y + c.h / 2 + o];
+    if (side === 'l') return [c.x - gap, c.y + c.h / 2 + o];
+    if (side === 't') return [c.x + c.w / 2 + o, c.y - gap];
+    return [c.x + c.w / 2 + o, c.bottom + gap];
   }
-  /* 同一行的折线箭头，最后那段横线（在 to 的中线高度上）会不会穿过别的卡：to 和 from 隔着别的列时就会 */
-  function pathBlocked(from, to, rightward, placed) {
-    if (!placed) return false;
-    const toCY = to.y + to.h / 2;
-    return placed.some((c) => c && c.row === to.row
-      && toCY > c.y && toCY < c.y + c.h
-      && (rightward ? (c.x < to.x && c.x + c.w > from.x + from.w) : (c.x + c.w > to.x + to.w && c.x < from.x)));
+
+  /* ===== 定端口：这支线从 from 的哪条边、哪个口出，进 to 的哪条边、哪个口。按优先级列出几套 ===== */
+  function portPlans(link, units) {
+    const f = link.from;
+    const t = link.to;
+    const dx = t.x + t.w / 2 - (f.x + f.w / 2);
+    const dy = t.y + t.h / 2 - (f.y + f.h / 2);
+    const plans = [];
+    if (Math.abs(dy) < PORT_OFF) {
+      /* 横向对齐：顺向的直线落在对方的正中；逆向的回线走两边的下半区，也是直线 */
+      const out = dx > 0 ? 'r' : 'l';
+      const off = dx > 0 ? 0 : PORT_OFF;
+      plans.push(dx > 0
+        ? { exit: ['r', 0], entry: ['l', 0], pair: 'fwd', straightOnly: true }
+        : { exit: ['l', PORT_OFF], entry: ['r', PORT_OFF], pair: 'back', straightOnly: true });
+      /* 中间隔着卡、直线走不通时（隔一列回指这类）：还从这个口出，在两列之间的通道里拐上去或拐下来，绕过中间的卡 */
+      plans.push({ exit: [out, off], entry: [dx > 0 ? 'l' : 'r', -PORT_OFF], pair: 'fan' });
+      plans.push({ exit: [out, off], entry: [out, -PORT_OFF], pair: 'fan' });
+    } else if (Math.abs(dx) < PORT_OFF) {
+      /* 同列上下：顺向的竖直线落在正中；逆向的回线走右半区 */
+      plans.push(dy > 0
+        ? { exit: ['b', 0], entry: ['t', 0], pair: 'fwd', straightOnly: true }
+        : { exit: ['t', PORT_OFF], entry: ['b', PORT_OFF], pair: 'back', straightOnly: true });
+      /* 中间隔着叠放的卡（连同标注）时：从朝向目标的那条边出来，沿列旁的通道绕。
+         往下的走右侧的通道、进目标卡的右半边；往上的走左侧的通道、进左半边——一上一下的两支各走一边，不会交叉 */
+      plans.push(dy > 0
+        ? { exit: ['b', 0], entry: ['r', -PORT_OFF], pair: 'detour' }
+        : { exit: ['t', 0], entry: ['l', PORT_OFF], pair: 'detour' });
+      plans.push(dy > 0
+        ? { exit: ['b', 0], entry: ['l', -PORT_OFF], pair: 'detour' }
+        : { exit: ['t', 0], entry: ['r', PORT_OFF], pair: 'detour' });
+    } else if (f.row === t.row) {
+      /* 同一行、上下错开：从朝向目标的那条边出来，在两列之间的通道里拐上去或拐下来，进目标正对的那条边 */
+      const out = dx > 0 ? 'r' : 'l';
+      const half = dy > 0 ? -PORT_OFF : PORT_OFF;             /* 从上面来进上半区，从下面来进下半区 */
+      plans.push({ exit: [out, 0], entry: [dx > 0 ? 'l' : 'r', half], pair: 'fan' });
+      plans.push({ exit: [out, 0], entry: [out, half], pair: 'fan' });   /* 正对的那条边进不去时，从同一侧绕 */
+    } else {
+      /* 不同行又不同列：走两行之间的走廊，从目标的上边缘或下边缘进；目标卡这一侧紧挨着叠放卡时不往两张卡中间插，先试从侧面进 */
+      const out = dx > 0 ? 'r' : 'l';
+      const down = t.row > f.row;
+      const edge = { exit: [out, 0], entry: [down ? 't' : 'b', dx > 0 ? -PORT_OFF : PORT_OFF], pair: 'cross' };
+      const side = { exit: [out, 0], entry: [dx > 0 ? 'l' : 'r', down ? -PORT_OFF : PORT_OFF], pair: 'cross' };
+      const crowded = stackedBeside(t, down ? 't' : 'b', units, [f.unit, t.unit]);
+      plans.push(crowded ? side : edge);
+      plans.push(crowded ? edge : side);
+      plans.push({ exit: [down ? 'b' : 't', 0], entry: side.entry, pair: 'cross' });
+    }
+    return plans;
   }
-  const known = (v) => v !== null && v !== undefined;
-  /* 走走廊时走哪条行间空隙、从 to 的哪条边进入：取紧挨 to 那一行的一侧——
-     to 在上面就走它下方的空隙、从它的下边缘进入；to 在下面就走它上方的空隙、从它的上边缘进入；
-     同一行时优先走下方，没有下一行再走上方。两侧都没有空隙返回 null */
-  function corridorPlan(from, to) {
-    if (to.row < from.row && known(to.nextRowTop)) {
-      return { yc: (to.rowBottom + to.nextRowTop) / 2, fromTop: false };
+  /* 一张卡的某一侧是不是紧挨着叠放的卡（上、下 420px 之内有压着它 x 范围的整体） */
+  const stackedBeside = (t, side, units, skip) => units.some((u) => u !== skip[0] && u !== skip[1]
+    && u.x < t.x + t.w && u.x + u.w > t.x
+    && (side === 't' ? u.y + u.h <= t.y && u.y + u.h > t.y - 420 : u.y >= t.bottom - 40 && u.y < t.bottom + 420));
+  /* 走廊：紧挨着 toRow 那一行、朝向 fromRow 那一侧的行间空隙 */
+  const corridorNear = (info, toRow, fromRow) => info.corridors.find((c) => (toRow > fromRow ? c.r1 === toRow : c.r0 === toRow)) || null;
+  /* 通道：列与列之间的空隙（-1 是第一列左边，maxCol 是最后一列右边）。竖干从靠左那一列的边缘 LANE_EDGE 起、每根隔 LANE_GAP；
+     最左边的通道没有左列，从右往左数 */
+  function laneX(info, ch, k) {
+    const lx = ch >= 0 ? info.colX(ch) + info.colW(ch) : info.colX(0) - info.gap;
+    return (ch < 0 ? lx + info.gap - LANE_EDGE : lx + LANE_EDGE) + (ch < 0 ? -LANE_GAP : LANE_GAP) * k;
+  }
+
+  /* ===== 几何：相碰、相交、共线重叠 ===== */
+  /* 一段横平竖直的线（四周留 clear）是否碰到矩形 */
+  function lineHitsRect(p, q, r, clear) {
+    return Math.min(p[0], q[0]) - clear < r.x + r.w && Math.max(p[0], q[0]) + clear > r.x
+      && Math.min(p[1], q[1]) - clear < r.y + r.h && Math.max(p[1], q[1]) + clear > r.y;
+  }
+  /* 整条折线是否避开画布内容。出发那一小段可以伸进本卡的安全边（从出口圆点往里数，只让得到边的这一截），
+     到达那一小段可以伸进目标卡的安全边（只让得到箭头尖的这一截）：线就是贴着它的边出来、进去的。
+     伸进去更长的不要——那是从背面穿过卡片再拐进端口，或者贴着卡的边缘滑行 */
+  function pathClear(pts, units, own) {
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const last = i + 2 === pts.length;
+      const k = a[1] === b[1] ? 0 : 1;                 /* 横线量 x，竖线量 y */
+      const s = Math.min(a[k], b[k]);
+      const e = Math.max(a[k], b[k]);
+      for (let n = 0; n < units.length; n += 1) {
+        const u = units[n];
+        if (!lineHitsRect(a, b, u, ARROW_CLEAR)) continue;
+        const fromOwn = i === 0 && u === own[0];       /* 出发那一小段贴着本卡 */
+        const toOwn = last && u === own[1];            /* 到达那一小段贴着目标卡 */
+        if (!fromOwn && !toOwn) return false;
+        let allow = 0;
+        if (fromOwn) allow = ARROW_CLEAR - EXIT_GAP + 1;
+        if (toOwn) allow = Math.max(allow, ARROW_CLEAR - TIP_GAP + 1);
+        const lo = (k ? u.y : u.x) - ARROW_CLEAR;
+        const hi = k ? u.y + u.h : u.x + u.w;
+        if (Math.min(e, hi + ARROW_CLEAR) - Math.max(s, lo) > allow) return false;
+      }
     }
-    if (to.row > from.row && known(to.prevRowBottom)) {
-      return { yc: (to.prevRowBottom + to.rowTop) / 2, fromTop: true };
+    return true;
+  }
+  /* 两段横平竖直的线段的交点。共线的不算，返回 null */
+  function segCross(a, b, c, d) {
+    const aH = a[1] === b[1];
+    if (aH === (c[1] === d[1])) return null;
+    const h = aH ? [a, b] : [c, d];
+    const v = aH ? [c, d] : [a, b];
+    const x = v[0][0];
+    const y = h[0][1];
+    if (x < Math.min(h[0][0], h[1][0]) || x > Math.max(h[0][0], h[1][0])) return null;
+    if (y < Math.min(v[0][1], v[1][1]) || y > Math.max(v[0][1], v[1][1])) return null;
+    return [x, y];
+  }
+  /* 交点是不是落在这段线的中间（离两头至少 1px） */
+  const segInside = (p, a, b) => (a[1] === b[1]
+    ? p[0] > Math.min(a[0], b[0]) + 1 && p[0] < Math.max(a[0], b[0]) - 1
+    : p[1] > Math.min(a[1], b[1]) + 1 && p[1] < Math.max(a[1], b[1]) - 1);
+  /* 两条折线共线重叠的部分：每一项 { h, at, lo, hi }（h：是不是横线；at：另一个坐标；lo～hi：重叠范围） */
+  function sharedRuns(pts, line) {
+    const out = [];
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      for (let j = 0; j + 1 < line.length; j += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const c = line[j];
+        const d = line[j + 1];
+        const h = a[1] === b[1];
+        if (h !== (c[1] === d[1])) continue;
+        const k = h ? 1 : 0;
+        const m = h ? 0 : 1;
+        if (Math.abs(a[k] - c[k]) > 0.5) continue;
+        const lo = Math.max(Math.min(a[m], b[m]), Math.min(c[m], d[m]));
+        const hi = Math.min(Math.max(a[m], b[m]), Math.max(c[m], d[m]));
+        if (hi - lo > 1) out.push({ h: h, at: a[k], lo: lo, hi: hi });
+      }
     }
-    if (from.row === to.row && known(to.nextRowTop)) {
-      return { yc: (to.rowBottom + to.nextRowTop) / 2, fromTop: false };
+    return out;
+  }
+  const onRun = (p, run) => Math.abs(p[run.h ? 1 : 0] - run.at) <= 0.5 && p[run.h ? 0 : 1] >= run.lo - 3 && p[run.h ? 0 : 1] <= run.hi + 3;
+  /* 这条折线和一条已经走好的线的交叉数：交点至少落在其中一段的中间，并且不在两条线共线重叠的部分（那是在汇合） */
+  function crossingsWith(pts, other) {
+    const line = other.pts || other.route.pts;
+    const runs = sharedRuns(pts, line);
+    let n = 0;
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      for (let j = 0; j + 1 < line.length; j += 1) {
+        const p = segCross(pts[i], pts[i + 1], line[j], line[j + 1]);
+        if (!p || (!segInside(p, pts[i], pts[i + 1]) && !segInside(p, line[j], line[j + 1]))) continue;
+        if (!runs.some((run) => onRun(p, run))) n += 1;
+      }
     }
-    if (from.row === to.row && known(to.prevRowBottom)) {
-      return { yc: (to.prevRowBottom + to.rowTop) / 2, fromTop: true };
+    return n;
+  }
+  /* 去掉重复、共线的点，算出拐弯数和长度 */
+  function tidy(pts) {
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length; i += 1) {
+      const p = pts[i];
+      const q = out[out.length - 1];
+      if (p[0] === q[0] && p[1] === q[1]) continue;
+      if (out.length > 1) {
+        const o = out[out.length - 2];
+        if ((o[0] === q[0] && q[0] === p[0]) || (o[1] === q[1] && q[1] === p[1])) out.pop();
+      }
+      out.push(p);
+    }
+    let len = 0;
+    for (let i = 1; i < out.length; i += 1) len += Math.abs(out[i][0] - out[i - 1][0]) + Math.abs(out[i][1] - out[i - 1][1]);
+    return { pts: out, bends: out.length - 2, len: len };
+  }
+
+  /* ===== 列出候选走法 =====
+     xs、ys 是可以走竖线、横线的位置（v 是坐标，pen 越小越优先）。从少拐到多拐：
+     直线 → 一次拐 → 两次拐（经通道）→ 三次拐（经走廊）→ 四次拐（绕开中间的卡）。
+     P0 是出口圆点、nE 是出来那一小段的方向；P1 是箭头尖、aN 是进去那一小段的方向 */
+  function shapeCandidates(P0, nE, P1, aN, xs, ys) {
+    const out = [[], [], [], [], []];                       /* 按拐弯数分开放 */
+    const add = (pts, pen) => {
+      const t = tidy(pts);
+      if (out[t.bends]) out[t.bends].push({ pts: t.pts, bends: t.bends, len: t.len, pen: pen || 0 });
+    };
+    const hE = isHoriz(nE);
+    const hN = isHoriz(aN);
+    const far = (delta, dir) => delta * dir >= MIN_STUB;    /* 朝着 dir 至少走 MIN_STUB */
+    if (hE === hN) {
+      if (hE ? Math.abs(P1[1] - P0[1]) < 0.5 && far(P1[0] - P0[0], nE[0])
+        : Math.abs(P1[0] - P0[0]) < 0.5 && far(P1[1] - P0[1], nE[1])) add([P0, P1]);
+    } else if (hE ? far(P1[0] - P0[0], nE[0]) && far(P1[1] - P0[1], aN[1])
+      : far(P1[1] - P0[1], nE[1]) && far(P1[0] - P0[0], aN[0])) {
+      add(hE ? [P0, [P1[0], P0[1]], P1] : [P0, [P0[0], P1[1]], P1]);
+    }
+    if (hE && hN) {
+      /* 横—竖—横：进通道拐上去或拐下来 */
+      xs.forEach((x) => {
+        if (far(x.v - P0[0], nE[0]) && far(P1[0] - x.v, aN[0]) && Math.abs(P1[1] - P0[1]) >= MIN_SEG) add([P0, [x.v, P0[1]], [x.v, P1[1]], P1], x.pen);
+      });
+      /* 横—竖—横—竖—横：经走廊，或者绕开中间的卡 */
+      xs.forEach((x1) => {
+        if (!far(x1.v - P0[0], nE[0])) return;
+        xs.forEach((x2) => {
+          if (!far(P1[0] - x2.v, aN[0]) || Math.abs(x2.v - x1.v) < MIN_SEG) return;
+          ys.forEach((y) => {
+            if (Math.abs(y.v - P0[1]) < MIN_SEG || Math.abs(y.v - P1[1]) < MIN_SEG) return;
+            add([P0, [x1.v, P0[1]], [x1.v, y.v], [x2.v, y.v], [x2.v, P1[1]], P1], x1.pen + x2.pen + y.pen);
+          });
+        });
+      });
+    } else if (!hE && !hN) {
+      /* 竖—横—竖 */
+      ys.forEach((y) => {
+        if (far(y.v - P0[1], nE[1]) && far(P1[1] - y.v, aN[1]) && Math.abs(P1[0] - P0[0]) >= MIN_SEG) add([P0, [P0[0], y.v], [P1[0], y.v], P1], y.pen);
+      });
+      /* 竖—横—竖—横—竖 */
+      ys.forEach((y1) => {
+        if (!far(y1.v - P0[1], nE[1])) return;
+        ys.forEach((y2) => {
+          if (!far(P1[1] - y2.v, aN[1]) || Math.abs(y2.v - y1.v) < MIN_SEG) return;
+          xs.forEach((x) => {
+            if (Math.abs(x.v - P0[0]) < MIN_SEG || Math.abs(x.v - P1[0]) < MIN_SEG) return;
+            add([P0, [P0[0], y1.v], [x.v, y1.v], [x.v, y2.v], [P1[0], y2.v], P1], x.pen + y1.pen + y2.pen);
+          });
+        });
+      });
+    } else {
+      /* 横—竖—横—竖：走走廊，从上边缘或下边缘进；竖—横—竖—横：沿列旁的通道绕，从侧面进 */
+      xs.forEach((x) => {
+        ys.forEach((y) => {
+          if (hE) {
+            if (!far(x.v - P0[0], nE[0]) || !far(P1[1] - y.v, aN[1]) || Math.abs(y.v - P0[1]) < MIN_SEG || Math.abs(P1[0] - x.v) < MIN_SEG) return;
+            add([P0, [x.v, P0[1]], [x.v, y.v], [P1[0], y.v], P1], x.pen + y.pen);
+          } else {
+            if (!far(y.v - P0[1], nE[1]) || !far(P1[0] - x.v, aN[0]) || Math.abs(x.v - P0[0]) < MIN_SEG || Math.abs(P1[1] - y.v) < MIN_SEG) return;
+            add([P0, [P0[0], y.v], [x.v, y.v], [x.v, P1[1]], P1], x.pen + y.pen);
+          }
+        });
+      });
+    }
+    return out;
+  }
+
+  /* 可以走竖线、横线的位置：出线后进的那条通道里的车道（排好的那根不加分）、目标那一列旁边的通道、
+     两行之间的走廊、卡片上下的空隙 */
+  function guideLines(link, plan, ctx) {
+    const info = ctx.info;
+    const f = link.from;
+    const t = link.to;
+    const xs = [];
+    const ys = [];
+    const push = (list, v, pen) => {
+      if (!isFinite(v)) return;
+      const got = list.find((l) => Math.abs(l.v - v) < 0.5);
+      if (got) got.pen = Math.min(got.pen, pen);
+      else list.push({ v: v, pen: pen });
+    };
+    const lanes = (ch, own) => {
+      const k = own ? (ctx.laneOf.get(own.owner + '|' + ch) || 0) : -1;      /* 这张卡在这条通道里排到的车道 */
+      for (let i = 0; i < 8; i += 1) push(xs, laneX(info, ch, i), k < 0 ? 300 : (i === k ? 0 : 300 + 40 * Math.abs(i - k)));
+    };
+    const es = plan.exit[0];
+    const ns = plan.entry[0];
+    if (plan.pair === 'detour') {
+      /* 同列绕行：沿进线这一侧的通道（排到的车道不加分），对面的通道留作退路 */
+      lanes(ns === 'r' ? f.col : f.col - 1, link.trunk);
+      for (let i = 0; i < 3; i += 1) push(xs, laneX(info, ns === 'r' ? f.col - 1 : f.col, i), 400);
+    } else {
+      const chE = es === 'r' ? f.col : (es === 'l' ? f.col - 1 : null);
+      const chN = ns === 'l' ? t.col - 1 : (ns === 'r' ? t.col : null);
+      if (chE !== null) lanes(chE, link.trunk);
+      if (chN !== null && chN !== chE) lanes(chN, null);
+      if (es === 't' || es === 'b' || ns === 't' || ns === 'b') {
+        /* 从上、下出线或进线：列两侧的通道 */
+        [f, t].forEach((c) => {
+          push(xs, info.colX(c.col) - LANE_EDGE, 200);
+          push(xs, info.colX(c.col) + info.colW(c.col) + LANE_EDGE, 200);
+        });
+      }
+    }
+    /* 两行之间的走廊：紧挨目标那一行的优先 */
+    const near = corridorNear(info, t.row, f.row);
+    const mine = ctx.corridorOf.get(link);
+    info.corridors.forEach((c) => {
+      if (c.r0 < Math.min(f.row, t.row) || c.r1 > Math.max(f.row, t.row)) return;
+      const mid = (c.y0 + c.y1) / 2;
+      for (let q = -2; q <= 2; q += 1) {
+        const v = round2(mid + q * LANE_GAP);
+        push(ys, v, (mine !== undefined && Math.abs(mine - v) < 0.5 ? 0 : 300) + (c === near ? 0 : 200));
+      }
+      if (mine !== undefined) push(ys, mine, c === near ? 0 : 200);       /* 排给自己的车道不在上面几个里时也列上 */
+    });
+    /* 卡片上下的空隙；同一行里的线还可以从这一行的上方、下方绕过去（虚线框内侧的留白） */
+    push(ys, f.bottom + LANE_EDGE, es === 'b' ? 0 : 200);
+    push(ys, f.y - LANE_EDGE, es === 't' ? 0 : 200);
+    push(ys, t.bottom + LANE_EDGE, 200);
+    push(ys, t.y - LANE_EDGE, 200);
+    if (f.row === t.row) {
+      push(ys, f.rowTop - LANE_EDGE, 200);
+      push(ys, f.rowBottom + LANE_EDGE, 200);
+    }
+    return { xs: xs, ys: ys };
+  }
+
+  /* 这支线在通道里有竖干时按哪套走法算：同列的直线被中间的卡挡住时，按「沿列旁的通道绕」那套算；对齐的直线没有竖干 */
+  function trunkPlan(link, ctx) {
+    const plan = link.plans[0];
+    const es = plan.exit[0];
+    if ((es === 'r' || es === 'l') && plan.pair !== 'fwd' && plan.pair !== 'back') return plan;
+    const alt = link.plans.find((p) => p.pair === 'detour');
+    if (!alt) return null;
+    return pathClear(
+      [sidePoint(link.from, plan.exit[0], plan.exit[1], EXIT_GAP), sidePoint(link.to, plan.entry[0], plan.entry[1], TIP_GAP)],
+      ctx.units, [link.from.unit, link.to.unit]) ? null : alt;
+  }
+
+  /* ===== 排次序：通道里竖干的先后 =====
+     同一个通道里、上下范围有重叠的两根竖干（不同卡的）：谁的横线经过另一根竖干所在的位置，另一根就得让开——
+     从左边缘到竖干的横线，对方的竖干要在它右边；从竖干到右边缘的横线，对方的竖干要在它左边。
+     两条横线在同一高度朝同一边走的是汇合，不算。有环（怎么排都要交叉）时去掉排在后面的线的约束，保证排得出来 */
+  function orderLanes(links, ctx) {
+    const channels = new Map();
+    links.forEach((link, idx) => {
+      const plan = trunkPlan(link, ctx);
+      if (!plan) return;
+      const f = link.from;
+      const t = link.to;
+      const es = plan.exit[0];
+      const detour = plan.pair === 'detour';
+      const rightward = detour ? plan.entry[0] === 'r' : es === 'r';   /* 这张卡在通道的左边：出来的那小段从卡的边缘走到竖干 */
+      let y0;
+      let y1;
+      if (detour) {
+        /* 同列隔着卡：出来、进去那两小段都在列和自己之间，经过的都是排在自己这一侧的竖干 */
+        y0 = es === 'b' ? f.bottom + LANE_EDGE : f.y - LANE_EDGE;
+        y1 = t.y + t.h / 2 + clampOff(t, plan.entry[0], plan.entry[1]);
+      } else {
+        y0 = f.y + f.h / 2 + clampOff(f, es, link.exit2 && link.exit2.side === es ? link.exit2.off : plan.exit[1]);
+        y1 = t.y + t.h / 2 + clampOff(t, plan.entry[0], plan.entry[1]);
+        if (plan.pair === 'cross') {
+          const cor = corridorNear(ctx.info, t.row, f.row);
+          if (cor) y1 = (cor.y0 + cor.y1) / 2;
+        }
+      }
+      link.trunk = {
+        owner: f.specIdx + '|' + (detour ? 'd' + plan.entry[0] : es),
+        ch: rightward ? f.col : f.col - 1,
+        idx: idx,
+        lo: Math.min(y0, y1),
+        hi: Math.max(y0, y1),
+        hor: detour
+          ? [{ y: y0, side: rightward ? 'L' : 'R' }, { y: y1, side: rightward ? 'L' : 'R' }]
+          : [{ y: y0, side: rightward ? 'L' : 'R' }, { y: y1, side: rightward ? 'R' : 'L' }],
+      };
+      if (!channels.has(link.trunk.ch)) channels.set(link.trunk.ch, []);
+      channels.get(link.trunk.ch).push(link.trunk);
+    });
+    channels.forEach((list, ch) => {
+      const owners = Array.from(new Set(list.map((it) => it.owner)));
+      const cons = [];
+      const add = (lo, hi) => {
+        if (lo !== hi && !cons.some((c) => c.lo === lo && c.hi === hi)) cons.push({ lo: lo, hi: hi });
+      };
+      list.forEach((a) => {
+        list.forEach((b) => {
+          if (a.owner === b.owner) return;
+          if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < 6) return;        /* 上下不挨着：各走各的 */
+          a.hor.forEach((h) => {
+            if (h.y < b.lo + 6 || h.y > b.hi - 6) return;                     /* 这条横线没经过对方的竖干 */
+            if (b.hor.some((g) => Math.abs(g.y - h.y) < 1 && g.side === h.side)) return;   /* 两条横线在这里汇合 */
+            if (h.side === 'L') add(a.owner, b.owner);                        /* 对方的竖干要在它右边 */
+            else add(b.owner, a.owner);                                        /* 对方的竖干要在它左边 */
+          });
+        });
+      });
+      const rankOf = (owner) => Math.min.apply(null, list.filter((it) => it.owner === owner).map((it) => it.idx));
+      const sorted = topologicOrder(owners, cons, rankOf);
+      const lane = new Map();
+      sorted.order.forEach((owner) => {
+        let need = 0;
+        sorted.keep.forEach((c) => { if (c.hi === owner && lane.has(c.lo)) need = Math.max(need, lane.get(c.lo) + 1); });
+        lane.set(owner, need);
+      });
+      lane.forEach((k, owner) => ctx.laneOf.set(owner + '|' + ch, k));
+    });
+  }
+  /* 按约束排次序：cons 里每一项 { lo, hi } 表示 lo 要排在 hi 的左边。有环时去掉排在后面的那条线发出的约束 */
+  function topologicOrder(items, cons, rankOf) {
+    let keep = cons.slice();
+    for (;;) {
+      const wait = new Map(items.map((it) => [it, 0]));
+      const next = new Map(items.map((it) => [it, []]));
+      keep.forEach((c) => { wait.set(c.hi, wait.get(c.hi) + 1); next.get(c.lo).push(c.hi); });
+      const order = [];
+      const ready = items.filter((it) => !wait.get(it));
+      while (ready.length) {
+        let best = 0;                                   /* 没有前置的里面先取排在前面（主线、先写的）的 */
+        ready.forEach((it, i) => { if (rankOf(it) < rankOf(ready[best])) best = i; });
+        const it = ready.splice(best, 1)[0];
+        order.push(it);
+        next.get(it).forEach((n) => { wait.set(n, wait.get(n) - 1); if (!wait.get(n)) ready.push(n); });
+      }
+      if (order.length === items.length || !keep.length) return { order: order, keep: keep };
+      const drop = keep.slice().sort((p, q) => rankOf(q.lo) - rankOf(p.lo) || rankOf(q.hi) - rankOf(p.hi))[0];
+      keep = keep.filter((c) => c !== drop);
+    }
+  }
+  /* 选车道：走廊里横线的先后。同一方向走的几支里，竖干在前面（顺着走的方向）的那支：本卡在走廊上方就走上面，
+     本卡在走廊下方就走下面；一上一下的两支，卡在上面的那支走上面。这样每根竖干都不会穿过别人的横线。
+     排成先后次序：顺着走的方向量位置，卡在上面的按位置从大到小、卡在下面的从小到大，排在前的走上面 */
+  function orderCorridors(links, ctx) {
+    links.forEach((link) => {
+      const plan = link.plans[0];
+      const own = link.trunk;
+      if (!own || plan.pair !== 'cross') return;
+      const cor = corridorNear(ctx.info, link.to.row, link.from.row);
+      if (!cor) return;
+      const dir = link.to.x > link.from.x ? 1 : -1;
+      cor.lane.set(link, {
+        pos: dir * laneX(ctx.info, own.ch, ctx.laneOf.get(own.owner + '|' + own.ch) || 0),   /* 顺着走的方向量：越大越靠前 */
+        dir: dir,
+        above: link.from.row < link.to.row,
+        rank: link.idx,
+      });
+    });
+    ctx.info.corridors.forEach((cor) => {
+      const list = Array.from(cor.lane.keys());
+      list.sort((p, q) => {
+        const a = cor.lane.get(p);
+        const b = cor.lane.get(q);
+        if (a.dir !== b.dir) return a.dir - b.dir;
+        /* 同方向的里面，位置从 0 起算：上面的卡取负，下面的卡取正，小的走上面 */
+        const base = Math.min.apply(null, list.filter((l) => cor.lane.get(l).dir === a.dir).map((l) => cor.lane.get(l).pos));
+        return (a.above ? base - a.pos : a.pos - base) - (b.above ? base - b.pos : b.pos - base) || a.rank - b.rank;
+      });
+      const mid = (cor.y0 + cor.y1) / 2;
+      list.forEach((link, m) => ctx.corridorOf.set(link, round2(mid + (m - (list.length - 1) / 2) * LANE_GAP)));
+    });
+  }
+
+  /* ===== 走一支线 =====
+     几套端口方案都试，按评分挑：交叉少 → 不重合 → 方案的先后（排在前面的方案优先，少一处交叉才值得换后面一套）→ 车道靠前 → 线短。
+     每套方案里从少拐到多拐：拐弯少的那一档里有走得通的，就在这一档里挑。几套都走不通用通用正交寻路；
+     仍然不通画虚线并在控制台提示 */
+  function routeLink(link, ctx) {
+    const own = [link.from.unit, link.to.unit];
+    let best = null;
+    for (let p = 0; p < link.plans.length; p += 1) {
+      const got = tryPlan(link, link.plans[p], p, ctx, own, false);
+      if (got && (!best || got.cost < best.cost)) best = got;
+    }
+    for (let p = 0; p < link.plans.length && !best; p += 1) best = tryPlan(link, link.plans[p], p, ctx, own, true);
+    if (!best) {
+      /* 还是不通：不画成穿过卡片的样子，画虚线 */
+      const plan = link.plans[0];
+      const P0 = sidePoint(link.from, plan.exit[0], plan.exit[1], EXIT_GAP);
+      const P1 = sidePoint(link.to, plan.entry[0], plan.entry[1], TIP_GAP);
+      const nE = SIDE_OUT[plan.exit[0]];
+      best = {
+        pts: tidy(isHoriz(nE) ? [P0, [P1[0], P0[1]], P1] : [P0, [P0[0], P1[1]], P1]).pts,
+        plan: plan, P0: P0, P1: P1, cross: 0, cost: 0, fallback: true,
+      };
+      console.warn('[画布] 连线走不通，已画成虚线：' + (link.from.num || '') + ' → ' + (link.to.num || '') + ' ' + (link.text || ''));
+    }
+    return best;
+  }
+  /* pi 是这套方案排在第几位：越靠后加分越多 */
+  function tryPlan(link, plan, pi, ctx, own, useGrid) {
+    const es = plan.exit[0];
+    const exitOff = link.exit2 && es === link.exit2.side && plan.pair !== 'back' ? link.exit2.off : plan.exit[1];
+    const P0 = sidePoint(link.from, es, exitOff, EXIT_GAP);
+    const P1 = sidePoint(link.to, plan.entry[0], plan.entry[1], TIP_GAP);
+    const nE = SIDE_OUT[es];
+    /* 对着的两个口差着不到一小段（锚点挪过、两张卡宽高不同）：两个口取中间的位置，线仍是直的 */
+    if (plan.pair === 'fwd' || plan.pair === 'back') {
+      if (isHoriz(nE) && Math.abs(P1[1] - P0[1]) < MIN_SEG) P0[1] = P1[1] = (P0[1] + P1[1]) / 2;
+      if (!isHoriz(nE) && Math.abs(P1[0] - P0[0]) < MIN_SEG) P0[0] = P1[0] = (P0[0] + P1[0]) / 2;
+    }
+    const aN = [-SIDE_OUT[plan.entry[0]][0], -SIDE_OUT[plan.entry[0]][1]];
+    const guide = guideLines(link, plan, ctx);
+    let best = null;
+    if (useGrid) {
+      const pts = gridRoute(P0, nE, P1, aN, guide, own, link, ctx);
+      if (pts) best = { pts: pts, plan: plan, P0: P0, P1: P1, cross: 0, cost: 0 };
+    } else {
+      /* 拐弯少的那一档里有不交叉、不重合的走法就只在这一档里挑；这一档非要交叉（或重合）不可时，多拐几档但不交叉的走法也拿出来比 */
+      const groups = shapeCandidates(P0, nE, P1, aN, guide.xs, guide.ys);
+      groups.slice(0, plan.straightOnly ? 1 : groups.length).some((group) => {
+        group.forEach((c) => {
+          if (!pathClear(c.pts, ctx.units, own)) return;
+          const cross = countCross(c.pts, link, ctx);
+          const overlap = countOverlap(c.pts, P0, P1, link, ctx);
+          const cost = cross * CROSS_COST + overlap * OVERLAP_COST + c.bends * BEND_COST + pi * PLAN_COST + c.pen + c.len;
+          if (!best || cost < best.cost) best = { pts: c.pts, plan: plan, P0: P0, P1: P1, cross: cross, overlap: overlap, cost: cost };
+        });
+        return !!best && !best.cross && !best.overlap;
+      });
+    }
+    return best;
+  }
+  /* 这条折线和已经走好的线一共有几处交叉 */
+  function countCross(pts, link, ctx) {
+    let n = 0;
+    ctx.done.forEach((other) => { if (other !== link && other.route) n += crossingsWith(pts, other.route); });
+    return n;
+  }
+  /* 这条折线和已经走好的、不相连的线（不共用出口、入口）重合了几段：重合比交叉更糟，读不出是哪条线 */
+  function countOverlap(pts, P0, P1, link, ctx) {
+    let n = 0;
+    ctx.done.forEach((other) => {
+      if (other === link || !other.route) return;
+      if (nearPt(P0, other.route.P0, 2) || nearPt(P1, other.route.P1, 2)) return;    /* 相连的线（共用出口或入口）可以汇合 */
+      n += sharedRuns(pts, other.route.pts).filter((run) => run.hi - run.lo > 1).length;
+    });
+    return n;
+  }
+
+  /* 全部线的交叉数，加上和不相连的线重合的段数（重合按 OVERLAP_COST 折成交叉数） */
+  function totalTrouble(links) {
+    let n = 0;
+    for (let i = 0; i < links.length; i += 1) {
+      for (let j = i + 1; j < links.length; j += 1) {
+        const a = links[i].route;
+        const b = links[j].route;
+        n += crossingsWith(a.pts, b);
+        if (!nearPt(a.P0, b.P0, 2) && !nearPt(a.P1, b.P1, 2)) n += sharedRuns(a.pts, b.pts).filter((run) => run.hi - run.lo > 1).length * OVERLAP_COST / CROSS_COST;
+      }
+    }
+    return n;
+  }
+
+  /* 第二个出口：从正中出来、头一下就拐向某个半区的那几支线，如果和进这个半区的线交叉了，或者一出门口就压在进正中的直线上，
+     就改从那条线的外侧（再让开 80px）出来；改过以后全部线的交叉、重合确实少了才采用。每条边最多两个出口，所以只在这种情况下开 */
+  function secondExits(links, ctx) {
+    const groups = new Map();                  /* 卡｜边｜半区 → 从正中出、拐向这个半区的线 */
+    const inbound = new Map();                 /* 卡｜边｜半区 → 进这个半区的线 */
+    const addIn = (key, link) => {
+      if (!inbound.has(key)) inbound.set(key, []);
+      inbound.get(key).push(link);
+    };
+    links.forEach((link) => {
+      const r = link.route;
+      if (!r) return;
+      const inHalf = Math.sign(r.plan.entry[1]);
+      /* 进正中的是对齐的直线：正中是两个半区的分界，哪半区的线从正中出来都会先压在它上面 */
+      (inHalf ? [inHalf] : [-1, 1]).forEach((h) => addIn(link.to.specIdx + '|' + r.plan.entry[0] + '|' + h, link));
+      if (r.plan.pair === 'back' || r.pts.length < 3) return;
+      const a = r.pts[1];
+      const b = r.pts[2];
+      const half = a[1] === b[1] ? (b[0] > a[0] ? 1 : -1) : (b[1] > a[1] ? 1 : -1);   /* 头一下拐向哪半区 */
+      const key = link.from.specIdx + '|' + r.plan.exit[0] + '|' + half;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(link);
+    });
+    groups.forEach((members, key) => {
+      const incoming = inbound.get(key) || [];
+      const parts = key.split('|');
+      members.forEach((link) => {
+        const clashes = (inc) => inc !== link && (crossingsWith(link.route.pts, inc.route) > 0
+          || sharedRuns(link.route.pts, inc.route.pts).some((run) => run.hi - run.lo > 1));
+        if (!incoming.some(clashes)) return;
+        const before = link.route;
+        const n0 = totalTrouble(links);
+        link.exit2 = { side: parts[1], off: Number(parts[2]) * PORT_OFF2 };
+        const after = routeLink(link, ctx);
+        link.route = after;
+        if (after.fallback || totalTrouble(links) >= n0) {
+          link.route = before;
+          link.exit2 = null;
+        }
+      });
+    });
+  }
+
+  /* 在其余线都不动的前提下把这一支重走一遍：全部线的交叉、重合（见 totalTrouble）确实少了，或者原来走不通现在走通了，才换 */
+  function reroute(link, ctx) {
+    const before = link.route;
+    const n0 = totalTrouble(ctx.done);
+    link.route = routeLink(link, Object.assign({}, ctx, { done: ctx.done.filter((other) => other !== link) }));
+    if (!before.fallback && (link.route.fallback || totalTrouble(ctx.done) >= n0)) link.route = before;
+  }
+
+  /* 通用正交寻路：网格线取卡片四周留好安全距离的位置，加上通道、走廊里的车道。拐一次弯按 300px 计，
+     压到一条已经走好的线按 1500px 计。只在上面几种走法都走不通时才用 */
+  function gridRoute(P0, nE, P1, aN, guide, own, link, ctx) {
+    const S = [P0[0] + nE[0] * 40, P0[1] + nE[1] * 40];          /* 出来的那一小段先走完 */
+    const G = [P1[0] + aN[0] * 40, P1[1] + aN[1] * 40];          /* 找到这儿，再走进去那一小段 */
+    const gx = [S[0], G[0]];
+    const gy = [S[1], G[1]];
+    ctx.units.forEach((u) => {
+      gx.push(u.x - ARROW_CLEAR - 6, u.x + u.w + ARROW_CLEAR + 6);
+      gy.push(u.y - ARROW_CLEAR - 6, u.y + u.h + ARROW_CLEAR + 6);
+    });
+    guide.xs.forEach((l) => gx.push(l.v));
+    guide.ys.forEach((l) => gy.push(l.v));
+    const span = Math.max(Math.abs(S[0] - G[0]), Math.abs(S[1] - G[1]), 400) / 2 + LANE_EDGE * 4;
+    const uniq = (arr, lo, hi) => arr.filter((v, i) => v >= lo && v <= hi && arr.indexOf(v) === i).sort((p, q) => p - q);
+    const X = uniq(gx, Math.min(S[0], G[0]) - span, Math.max(S[0], G[0]) + span);
+    const Y = uniq(gy, Math.min(S[1], G[1]) - span, Math.max(S[1], G[1]) + span);
+    const si = X.indexOf(S[0]);
+    const sj = Y.indexOf(S[1]);
+    const gi = X.indexOf(G[0]);
+    const gj = Y.indexOf(G[1]);
+    if (si < 0 || sj < 0 || gi < 0 || gj < 0) return null;
+    const NX = X.length;
+    const key = (x, y, d) => (y * NX + x) * 5 + d + 1;
+    const passMemo = new Map();
+    const passable = (x, y, dx, dy) => {           /* 相邻两条网格线之间这一段走不走得通 */
+      const k = x + ',' + y + ',' + dx + ',' + dy;
+      if (passMemo.has(k)) return passMemo.get(k);
+      const a = [X[x], Y[y]];
+      const b = [X[x + dx], Y[y + dy]];
+      let ok = true;
+      for (let i = 0; i < ctx.units.length && ok; i += 1) ok = !lineHitsRect(a, b, ctx.units[i], ARROW_CLEAR);
+      passMemo.set(k, ok);
+      return ok;
+    };
+    const heap = [];
+    const push = (item) => {                       /* 小顶堆：按「已走 + 估计还剩」排序 */
+      heap.push(item);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = i * 2 + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i], heap[m]];
+          i = m;
+        }
+      }
+      return top;
+    };
+    const h = (x, y) => Math.abs(X[x] - G[0]) + Math.abs(Y[y] - G[1]);
+    const best = new Map();
+    const from = new Map();
+    const posOf = new Map();
+    const start = key(si, sj, -1);
+    posOf.set(start, [si, sj]);
+    push([h(si, sj), start, si, sj, -1, 0]);
+    let goal = null;
+    const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    while (heap.length) {
+      const top = pop();
+      const k = top[1];
+      const x = top[2];
+      const y = top[3];
+      const g = top[5];
+      if ((best.has(k) ? best.get(k) : Infinity) < g) continue;
+      if (x === gi && y === gj) { goal = k; break; }
+      DIRS.forEach(([dx, dy], d) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= X.length || ny >= Y.length || !passable(x, y, dx, dy)) return;
+        const nk = key(nx, ny, d);
+        let cross = 0;
+        ctx.done.forEach((other) => {
+          if (other !== link && other.route) cross += crossingsWith([[X[x], Y[y]], [X[nx], Y[ny]]], other.route);
+        });
+        const ng = g + Math.abs(X[nx] - X[x]) + Math.abs(Y[ny] - Y[y]) + (top[4] === -1 || top[4] === d ? 0 : 300) + cross * 1500;
+        if (ng >= (best.has(nk) ? best.get(nk) : Infinity)) return;
+        best.set(nk, ng);
+        from.set(nk, k);
+        posOf.set(nk, [nx, ny]);
+        push([ng + h(nx, ny), nk, nx, ny, d, ng]);
+      });
+    }
+    if (!goal) return null;
+    const path = [];
+    for (let k = goal; k !== undefined; k = from.get(k)) path.unshift(posOf.get(k).slice());
+    const pts = tidy([P0].concat(path, [P1])).pts;
+    return pathClear(pts, ctx.units, own) && !countOverlap(pts, P0, P1, link, ctx) ? pts : null;
+  }
+
+  /* ===== 标交汇点 =====
+     相连：两条线共线重叠（共用出口、入口或一段线）。重叠段的一头，一支拐走或到头、另一支接着直走，
+     或者两支从这里拐向不同的方向，就是一个相连点：两线画实心圆点，三线及以上画空心圆环，画在排在最前面的那条线上。
+     交叉：不相连的线相交。每一处交叉里排在最前面的那条线直走，其余的线在这里让路——画跨线弧；
+     三线以上交叉、同一条线上挨着的交叉、压在转角或出口圆点上的改成断口。排在前面 = 主线在前、先写的在前 */
+  function markMeetings(lines) {
+    const joints = [];
+    const addJoint = (p, a, b) => {
+      const got = joints.find((j) => nearPt(j.p, p, 3));
+      if (got) [a, b].forEach((l) => { if (!got.lines.includes(l)) got.lines.push(l); });
+      else joints.push({ p: [round2(p[0]), round2(p[1])], lines: [a, b] });
+    };
+    const turnAt = (pts, p, run) => {              /* 经过 p 的、不在这条重叠线上的那一段朝哪边走 */
+      for (let i = 0; i + 1 < pts.length; i += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (!nearPt(a, p, 0.5) && !nearPt(b, p, 0.5)) continue;
+        if ((a[1] === b[1]) === run.h && Math.abs(a[run.h ? 1 : 0] - run.at) <= 0.5) continue;
+        return b[0] !== a[0] ? (b[0] > a[0] ? 'r' : 'l') : (b[1] > a[1] ? 'd' : 'u');
+      }
+      return '';
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const a = lines[i];
+        const b = lines[j];
+        sharedRuns(a.route.pts, b.route.pts).forEach((run) => {
+          [run.lo, run.hi].forEach((end) => {
+            const p = run.h ? [end, run.at] : [run.at, end];
+            const straightA = extendsBeyond(a.route.pts, run, end);
+            const straightB = extendsBeyond(b.route.pts, run, end);
+            const ta = turnAt(a.route.pts, p, run);
+            const tb = turnAt(b.route.pts, p, run);
+            /* 一支直走、一支拐走：分叉或汇合。两支都在这里拐、拐向不同的方向：从这里分开 */
+            if (straightA !== straightB || (!straightA && ta && tb && ta !== tb)) addJoint(p, a, b);
+          });
+        });
+      }
+    }
+    const marks = [];
+    joints.forEach((j) => {
+      const many = j.lines.length >= 3;
+      marks.push({ p: j.p, kind: many ? 'ring' : 'dot', r: many ? RING_R : ARROW_DOT, owner: j.lines.slice().sort((p, q) => p.rank - q.rank)[0] });
+      /* 相连点上的转角保持直角，两条线才分得开 */
+      j.lines.forEach((l) => {
+        l.route.pts.forEach((v, i) => { if (i > 0 && i + 1 < l.route.pts.length && nearPt(v, j.p, 0.5)) l.sharp[i] = true; });
+      });
+    });
+    const meets = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const pa = lines[i].route.pts;
+        const pb = lines[j].route.pts;
+        const runs = sharedRuns(pa, pb);
+        for (let s = 0; s + 1 < pa.length; s += 1) {
+          for (let u = 0; u + 1 < pb.length; u += 1) {
+            const p = segCross(pa[s], pa[s + 1], pb[u], pb[u + 1]);
+            if (!p || (!segInside(p, pa[s], pa[s + 1]) && !segInside(p, pb[u], pb[u + 1]))) continue;
+            if (runs.some((run) => onRun(p, run)) || joints.some((jn) => nearPt(jn.p, p, 3))) continue;
+            const got = meets.find((m) => nearPt(m.p, p, 2));
+            if (got) [lines[i], lines[j]].forEach((l) => { if (!got.lines.includes(l)) got.lines.push(l); });
+            else meets.push({ p: [round2(p[0]), round2(p[1])], lines: [lines[i], lines[j]] });
+          }
+        }
+      }
+    }
+    meets.forEach((m) => {
+      marks.push({ p: m.p, kind: 'cross', r: HOP_R });          /* 文字要躲开的地方，不另画标记 */
+      m.lines.slice().sort((p, q) => p.rank - q.rank).slice(1).forEach((l) => {
+        const ev = eventAt(l, m.p);
+        if (ev) { ev.many = m.lines.length >= 3; l.events.push(ev); }
+      });
+    });
+    lines.forEach((l) => {
+      l.events.forEach((ev) => {
+        ev.hop = !ev.many;
+        if (l.events.some((other) => other !== ev && nearPt(other.p, ev.p, HOP_R * 3))) ev.hop = false;              /* 挨着的交叉 */
+        l.route.pts.forEach((v, i) => {
+          if (i === 0 && nearPt(v, ev.p, ARROW_CORNER + 6)) ev.hop = false;                                    /* 出口圆点旁边 */
+          if (i > 0 && i + 1 < l.route.pts.length && nearPt(v, ev.p, ARROW_CORNER + HOP_R)) ev.hop = false;      /* 转角上 */
+        });
+      });
+    });
+    /* 出口：实心小圆点。几支线共用一个出口的只记一个 */
+    lines.forEach((l) => {
+      if (!marks.some((m) => m.kind === 'exit' && nearPt(m.p, l.route.P0, 2))) marks.push({ p: [l.route.P0[0], l.route.P0[1]], kind: 'exit', r: 4, owner: l });
+    });
+    return marks;
+  }
+  /* 重叠段的这一头是不是落在某一段的中间：这条线在这里接着直走 */
+  function extendsBeyond(pts, run, end) {
+    const k = run.h ? 1 : 0;
+    const m = run.h ? 0 : 1;
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if ((a[1] === b[1]) !== run.h || Math.abs(a[k] - run.at) > 0.5) continue;
+      if (end > Math.min(a[m], b[m]) + 1 && end < Math.max(a[m], b[m]) - 1) return true;
+    }
+    return false;
+  }
+  /* 交叉点 p 落在这支线的第几段、离这段起点多远。紧挨着箭头尖的不用标（箭头尖盖在上面），返回 null */
+  function eventAt(link, p) {
+    const pts = link.route.pts;
+    if (nearPt(p, pts[pts.length - 1], 16)) return null;
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const on = a[1] === b[1]
+        ? Math.abs(p[1] - a[1]) <= 0.5 && p[0] >= Math.min(a[0], b[0]) - 0.5 && p[0] <= Math.max(a[0], b[0]) + 0.5
+        : Math.abs(p[0] - a[0]) <= 0.5 && p[1] >= Math.min(a[1], b[1]) - 0.5 && p[1] <= Math.max(a[1], b[1]) + 0.5;
+      if (on) return { i: i, t: Math.abs(p[0] - a[0]) + Math.abs(p[1] - a[1]), p: p, hop: true, many: false };
     }
     return null;
+  }
+  /* 折线 → 路径（实时画布、导出图片、导出 HTML 画布画的是同一条）。普通转角用圆弧，半径不超过相邻两段的一半，
+     紧挨着交叉标记的转角把半径收小，给跨线弧、断口让出位置；相连点上的转角保持直角，两条线才分得开。
+     events 按段分好，是这条线让路的交叉：画跨线弧（从行进方向的左侧跨过去）或断口 */
+  function arrowPath(pts, sharp, events) {
+    const segLen = (i) => Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1]);
+    const room = (ev) => (ev.hop ? HOP_R : GAP_HALF) + 2;       /* 一个标记连头带尾要占的长度的一半 */
+    const rad = pts.map((p, i) => (i === 0 || i + 1 === pts.length || sharp[i]) ? 0 : Math.min(ARROW_CORNER, segLen(i - 1) / 2, segLen(i) / 2));
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const list = (events[i] || []).slice().sort((p, q) => p.t - q.t);
+      events[i] = list;
+      if (!list.length) continue;
+      rad[i] = Math.max(0, Math.min(rad[i], list[0].t - room(list[0])));
+      rad[i + 1] = Math.max(0, Math.min(rad[i + 1], segLen(i) - list[list.length - 1].t - room(list[list.length - 1])));
+    }
+    const P = (q) => round2(q[0]) + ' ' + round2(q[1]);
+    let d = '';
+    let pen = false;                           /* 当前有没有落笔：断口之后要重新 M */
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = segLen(i);
+      if (len < 0.01) continue;
+      const u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+      const at = (t) => [a[0] + u[0] * t, a[1] + u[1] * t];
+      let t = rad[i];                                        /* 这一段从哪儿开始画：开头是上一个转角的圆弧 */
+      const stop = len - rad[i + 1];                         /* 画到哪儿：结尾是下一个转角的圆弧 */
+      const resume = () => { if (!pen) { d += ' M' + P(at(t)); pen = true; } };   /* 没落笔就从这儿起笔 */
+      const lineTo = (q) => { resume(); d += ' L' + P(q); };
+      resume();
+      events[i].forEach((ev) => {
+        const before = ev.t - t;                 /* 这个标记前面还有多长 */
+        const after = stop - ev.t;               /* 后面还有多长 */
+        if (ev.hop && before >= HOP_R + 2 && after >= HOP_R + 2) {           /* 跨线弧：从行进方向的左侧跨过去 */
+          lineTo(at(ev.t - HOP_R));
+          d += ` A${HOP_R} ${HOP_R} 0 0 1 ${P(at(ev.t + HOP_R))}`;
+          t = ev.t + HOP_R;
+        } else if (before >= GAP_HALF + 2 && after >= GAP_HALF + 2) {        /* 断口 */
+          lineTo(at(ev.t - GAP_HALF));
+          pen = false;
+          t = ev.t + GAP_HALF;
+        }
+        /* 两个标记挨得太近、摆不下的那个不标 */
+      });
+      lineTo(at(stop));
+      if (i + 2 < pts.length) {
+        const c = pts[i + 1];
+        const e = pts[i + 2];
+        const r = rad[i + 1];
+        if (r) {
+          const l2 = segLen(i + 1);
+          d += ` Q${P(c)} ${P([c[0] + (e[0] - c[0]) / l2 * r, c[1] + (e[1] - c[1]) / l2 * r])}`;
+        } else d += ' L' + P(c);
+      }
+    }
+    return d;
+  }
+
+  /* ===== 文字 ===== */
+  /* 每一小段线周围的空间：半宽 LABEL_HALF 的长条。文字只能待在自己的空间里 */
+  function labelBands(pts) {
+    return pts.slice(0, -1).map((p, i) => {
+      const q = pts[i + 1];
+      return { x: Math.min(p[0], q[0]) - LABEL_HALF, y: Math.min(p[1], q[1]) - LABEL_HALF, w: Math.abs(q[0] - p[0]) + LABEL_HALF * 2, h: Math.abs(q[1] - p[1]) + LABEL_HALF * 2 };
+    });
+  }
+  /* 文字的禁区一：这支线的空间和别的线的空间重叠的部分。两条线离得近的地方都在这里，文字放进去分不清属于哪条 */
+  function labelForbidden(link, lines) {
+    const mine = labelBands(link.route.pts);
+    const out = [];
+    lines.forEach((other) => {
+      if (other === link) return;
+      /* 和这支线从同一个口出、进同一个口的（一对卡之间同方向的两支）：画在一起，文字挨着排，互不算禁区 */
+      if (nearPt(other.route.P0, link.route.P0, 2) && nearPt(other.route.P1, link.route.P1, 2)) return;
+      if (!other.bands) other.bands = labelBands(other.route.pts);
+      other.bands.forEach((b) => {
+        mine.forEach((a) => {
+          const hit = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
+          hit.w = Math.min(a.x + a.w, b.x + b.w) - hit.x;
+          hit.h = Math.min(a.y + a.h, b.y + b.h) - hit.y;
+          if (hit.w > 0.5 && hit.h > 0.5) out.push(hit);
+        });
+      });
+    });
+    return out;
+  }
+  /* 竖排折成几列：每列不超过 maxH 高，各列的字数尽量齐 */
+  function splitColumns(text, maxH) {
+    const chars = Array.from(text);
+    const per = Math.floor(maxH / ARROW_LABEL_LINE);
+    if (per < 1) return null;
+    const cols = Math.ceil(chars.length / per);
+    const base = Math.floor(chars.length / cols);
+    const extra = chars.length % cols;
+    const out = [];
+    let i = 0;
+    for (let c = 0; c < cols; c += 1) {
+      const n = base + (c < extra ? 1 : 0);
+      out.push(chars.slice(i, i + n).join(''));
+      i += n;
+    }
+    return out;
+  }
+  /* 放文字。从箭头尖往回逐段找，贴着靠箭头尖的那一头，离箭头尖（或线段另一头）LABEL_ANCHOR；
+     先上方（竖线先右侧），是禁区再下方（左侧）；一行放得下就不折，两头都碰到禁区或线段两头才开始折行（竖排折成几列）；
+     箭头尖那一头两侧都不行时沿这段线往回挪。禁区：画布内容、和别的线的空间重叠处、交汇点、已放好的文字。
+     都不行时退回箭头尖那一头、垫画布底色压在自己的线上 */
+  function placeArrowLabel(link, ctx) {
+    const text = link.text === undefined || link.text === null ? '' : String(link.text);
+    const pts = link.route.pts;
+    if (!text || pts.length < 2) return null;
+    const chars = Array.from(text);
+    const oneW = labelTextWidth(text) + 12;
+    const clear = (b) => !ctx.units.some((u) => rectsHit(b, u, ARROW_LABEL_GAP))
+      && !link.bad.some((r) => rectsHit(b, r, 2))
+      && !ctx.placed.some((p) => rectsHit(b, p, 8))
+      && ctx.marks.every((m) => {
+        const cx = Math.max(b.x, Math.min(m.p[0], b.x + b.w));
+        const cy = Math.max(b.y, Math.min(m.p[1], b.y + b.h));
+        return Math.hypot(m.p[0] - cx, m.p[1] - cy) >= m.r + 10;
+      });
+    let fallback = null;
+    /* 贴着线的那一排在每一段、两侧都放不下时，向外再退一排（隔开一排的高度），最多退两排：
+       从同一个口引出、画在一起的几支线，文字就这样挨着排 */
+    for (let lvl = 0; lvl < 3; lvl += 1) {
+      for (let i = pts.length - 2; i >= 0; i -= 1) {
+        const p = pts[i];
+        const q = pts[i + 1];
+        const horizontal = p[1] === q[1];
+        const toward = horizontal ? (q[0] > p[0] ? 1 : -1) : (q[1] > p[1] ? 1 : -1);       /* 指向箭头尖的方向 */
+        const len = horizontal ? Math.abs(q[0] - p[0]) : Math.abs(q[1] - p[1]);
+        const sides = horizontal ? [-1, 1] : [1, -1];                                       /* 横线先上方，竖线先右侧 */
+        const slim = horizontal ? ARROW_LABEL_LINE : LABEL_COL;                             /* 一行的高度、一列的宽度 */
+        const gap = ARROW_LABEL_GAP + lvl * (slim + 8);                                     /* 文字框离线多远 */
+        for (let d = 0; d <= len - LABEL_ANCHOR * 2; d += 12) {
+          const maxLen = len - LABEL_ANCHOR - d - LABEL_ANCHOR;                             /* 这一头到线段另一头之间能用多长 */
+          for (let s = 0; s < 2; s += 1) {
+            /* 文字框贴着靠箭头尖的那一头：along 是沿线的长度，thick 是垂直于线的厚度 */
+            const boxOf = (along, thick) => (horizontal
+              ? { x: toward > 0 ? q[0] - LABEL_ANCHOR - d - along : q[0] + LABEL_ANCHOR + d, y: sides[s] < 0 ? p[1] - gap - thick : p[1] + gap, w: along, h: thick }
+              : { x: sides[s] > 0 ? p[0] + gap : p[0] - gap - thick, y: toward > 0 ? q[1] - LABEL_ANCHOR - d - along : q[1] + LABEL_ANCHOR + d, w: thick, h: along });
+            const made = (box, rows, ok) => ({ x: box.x, y: box.y, w: box.w, h: box.h, rows: rows, vertical: !horizontal, side: sides[s], onLine: !ok });
+            const one = horizontal ? oneW : chars.length * ARROW_LABEL_LINE;
+            if (one <= maxLen) {
+              const box = boxOf(one, slim);
+              if (clear(box)) return made(box, [text], true);
+            }
+            /* 量出这一侧到这里为止的可用长度，再折行 */
+            let avail = 0;
+            for (let L = 12; L <= maxLen; L += 6) {
+              if (!clear(boxOf(L, slim))) break;
+              avail = L;
+            }
+            const rows = avail ? (horizontal ? wrapLabel(text, avail - 12) : splitColumns(text, avail)) : null;
+            /* 折了以后每行（每列）至少两个字：只剩一个字一行的太碎，不如换前一段线放 */
+            if (rows && rows.length > 1 && rows.length <= 3 && rows.every((row) => Array.from(row).length >= 2)) {
+              const box = boxOf(horizontal
+                ? Math.max.apply(null, rows.map((row) => labelTextWidth(row))) + 12
+                : Math.max.apply(null, rows.map((col) => col.length)) * ARROW_LABEL_LINE, slim * rows.length);
+              if (clear(box)) return made(box, rows, true);
+            }
+            if (!fallback) {
+              /* 兜底：贴着箭头尖、一侧各让 16px 的长度内放得下就一行（一列）；放不下才折 */
+              const full = Math.max(ARROW_LABEL_SIZE, avail, Math.min(one, len - LABEL_ANCHOR * 2));
+              const many = full < one ? (horizontal ? wrapLabel(text, Math.max(full - 12, ARROW_LABEL_SIZE)) : (splitColumns(text, full) || [text])) : [text];
+              fallback = made(boxOf(horizontal
+                ? Math.max.apply(null, many.map((row) => labelTextWidth(row))) + 12
+                : Math.max.apply(null, many.map((col) => col.length)) * ARROW_LABEL_LINE, slim * many.length), many, false);
+            }
+          }
+        }
+      }
+    }
+    return fallback;
+  }
+
+  /* ===== 画出来 ===== */
+  /* 画一支线：路径、标记（出口圆点、分叉圆点、圆环）、箭头尖、文字。画法记在 el._arrow 上，导出图片、导出 HTML 画布据此重绘 */
+  function addFlowArrow(link, ctx) {
+    const pad = 12;                            /* 箭头和文字四周留的余量 */
+    const route = link.route;
+    const pts = route.pts;
+    const lab = link.label;
+    const marks = ctx.marks.filter((m) => (m.kind === 'exit' ? nearPt(m.p, route.P0, 2) : m.owner === link));
+    const xs = pts.map((p) => p[0]).concat(marks.map((m) => m.p[0]), lab ? [lab.x, lab.x + lab.w] : []);
+    const ys = pts.map((p) => p[1]).concat(marks.map((m) => m.p[1]), lab ? [lab.y, lab.y + lab.h] : []);
+    const left = Math.floor(Math.min.apply(null, xs) - pad);
+    const top = Math.floor(Math.min.apply(null, ys) - pad);
+    const w = Math.ceil(Math.max.apply(null, xs) + pad) - left;
+    const h = Math.ceil(Math.max.apply(null, ys) + pad) - top;
+    const local = pts.map((p) => [round2(p[0] - left), round2(p[1] - top)]);
+    const events = [];
+    link.events.forEach((ev) => { if (!events[ev.i]) events[ev.i] = []; events[ev.i].push(ev); });
+    const path = arrowPath(local, link.sharp, events);
+    /* 箭头尖是折线最后一点；三角形的底边在它后面 13px、宽 16px */
+    const tip = local[local.length - 1];
+    const back = local[local.length - 2];
+    const l = Math.hypot(tip[0] - back[0], tip[1] - back[1]);
+    const u = [(tip[0] - back[0]) / l, (tip[1] - back[1]) / l];
+    const bx = tip[0] - u[0] * 13;
+    const by = tip[1] - u[1] * 13;
+    const head = [round2(bx - u[1] * 8), round2(by + u[0] * 8), round2(tip[0]), round2(tip[1]), round2(bx + u[1] * 8), round2(by - u[0] * 8)];
+    const localMarks = marks.map((m) => ({ x: round2(m.p[0] - left), y: round2(m.p[1] - top), r: m.r, kind: m.kind }));
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    let labelHtml = '';
+    if (lab) {
+      /* 横排一折行一个 div；竖排一列一个 div，第一列贴着线，多出来的列向外排 */
+      labelHtml = `<div class="arrow-label${lab.onLine ? ' is-on-line' : ''}${lab.vertical ? ' is-vertical' : ''}" style="left:${round2(lab.x - left)}px;top:${round2(lab.y - top)}px;width:${round2(lab.w)}px;height:${lab.h}px;">`
+        + (lab.vertical
+          ? lab.rows.map((col, c) => `<div class="arrow-col" style="left:${(lab.side > 0 ? c : lab.rows.length - 1 - c) * LABEL_COL}px;">${Array.from(col).map((ch) => `<div>${esc(ch)}</div>`).join('')}</div>`).join('')
+          : lab.rows.map((row) => `<div>${esc(row)}</div>`).join(''))
+        + '</div>';
+    }
+    const el = document.createElement('div');
+    el.className = 'canvas-el canvas-arrow';
+    el.id = uid('flowArrow');
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+    el.style.width = w + 'px';
+    el.style.height = h + 'px';
+    /* 先画线和标记，文字在最后：垫了底色的文字才盖在线的上面 */
+    el.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" style="position:absolute;inset:0;overflow:visible;">
+        <path class="arrow-line${route.fallback ? ' is-fallback' : ''}" d="${path}" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        ${localMarks.map((m) => (m.kind === 'ring'
+          ? `<circle class="arrow-mark" data-kind="ring" cx="${m.x}" cy="${m.y}" r="${m.r}" fill="var(--bg)" stroke="var(--accent)" stroke-width="2.5"/>`
+          : `<circle class="arrow-mark" data-kind="${m.kind}" cx="${m.x}" cy="${m.y}" r="${m.r}" fill="var(--accent)"/>`)).join('')}
+        <path class="arrow-head" d="M${head[0]} ${head[1]} L${head[2]} ${head[3]} L${head[4]} ${head[5]} Z" fill="var(--accent)"/>
+      </svg>${labelHtml}`;
+    /* 文字颜色用属性赋值：写错的值被样式表忽略，仍按默认色显示 */
+    if (link.color && lab) el.querySelector('.arrow-label').style.color = String(link.color);
+    world.appendChild(el);
+    link.el = el;
+    el._arrow = {
+      path: path,
+      dashed: !!route.fallback,
+      marks: localMarks,
+      head: head,
+      label: lab ? { x: round2(lab.x - left), y: round2(lab.y - top), w: round2(lab.w), h: lab.h, rows: lab.rows, vertical: lab.vertical, side: lab.side, onLine: lab.onLine } : null,
+    };
+    window.画布连线.push({
+      from: link.from.num, to: link.to.num, text: link.text, main: !!link.main,
+      exit: { side: route.plan.exit[0], p: route.P0.slice() }, entry: { side: route.plan.entry[0], p: route.P1.slice() },
+      fromUnit: link.from.unit, toUnit: link.to.unit,
+      pts: pts.map((p) => [round2(p[0]), round2(p[1])]), bends: pts.length - 2,
+      cross: countCross(pts, link, ctx), fallback: !!route.fallback,
+      marks: marks.map((m) => ({ kind: m.kind, p: m.p.slice() })),
+      events: link.events.map((ev) => ({ p: ev.p.slice(), hop: ev.hop })),
+      label: lab,
+    });
+  }
+
+  /* 画一个流程框里的全部连线。
+     links：{ from, to, text, color, main }（main 是清单里的「箭头」，其余是「分支」）；
+     info：{ units 不穿过的画布内容, colX, colW 列的位置和宽度, maxCol 最后一列, gap 列间距, corridors 行与行之间的走廊 } */
+  function drawFlowArrows(links, info) {
+    links = links.filter((link) => link.from !== link.to);
+    if (!links.length) return;
+    const ctx = { info: info, units: info.units, done: [], laneOf: new Map(), corridorOf: new Map(), marks: [], placed: [] };
+    links.forEach((link, i) => {
+      link.idx = i;
+      link.plans = portPlans(link, ctx.units);
+      link.exit2 = null;
+      link.events = [];
+      link.sharp = [];
+      link.bands = null;
+    });
+    orderLanes(links, ctx);
+    orderCorridors(links, ctx);
+    /* 先走主线、后走分支：先走的线不让后写的 */
+    const order = links.map((link, i) => i).sort((p, q) => (links[p].main ? 0 : 1) - (links[q].main ? 0 : 1) || p - q);
+    order.forEach((i, rank) => { links[i].rank = rank; });
+    /* 第一轮：先走主线、后走分支，先走的线不让后写的 */
+    order.forEach((i) => {
+      links[i].route = routeLink(links[i], ctx);
+      ctx.done.push(links[i]);
+    });
+    secondExits(links, ctx);
+    /* 有的线改从第二个出口出，出来的位置变了：通道里竖干的次序按新位置重排 */
+    orderLanes(links, ctx);
+    orderCorridors(links, ctx);
+    /* 第二轮：每支线在其余线都不动的前提下重走一遍，全部线的交叉、重合确实少了才换
+       （第一轮先走的线当时还看不见后走的线，可能占了让后面非交叉不可的位置） */
+    order.forEach((i) => reroute(links[i], ctx));
+    const lines = links.filter((link) => link.route);
+    ctx.marks = markMeetings(lines);
+    window.画布连线.marks = (window.画布连线.marks || []).concat(ctx.marks.map((m) => ({ kind: m.kind, p: m.p.slice(), r: m.r })));
+    lines.forEach((link) => { link.bad = labelForbidden(link, lines); });
+    lines.slice().sort((p, q) => p.rank - q.rank).forEach((link) => {     /* 文字：主线先放，后放的让先放的 */
+      link.label = placeArrowLabel(link, ctx);
+      if (link.label && !link.label.onLine) ctx.placed.push(link.label);
+    });
+    lines.forEach((link) => addFlowArrow(link, ctx));
+    /* 带圆环的连线元素挪到最上面：后画的线不能从圆环里面穿过去 */
+    lines.filter((link) => link.el._arrow.marks.some((m) => m.kind === 'ring')).forEach((link) => world.appendChild(link.el));
   }
 
   /* ===== 箭头文字：量宽、折行、找位置（字号、行高和页面上显示的一致） ===== */
@@ -1680,238 +2758,6 @@
     }
     return rows.length ? rows : [''];
   }
-  /* 文字框和一条横平竖直的线段是否相交（四周留 4px 余量） */
-  function rectHitsSeg(r, p, q) {
-    const minX = Math.min(p[0], q[0]);
-    const maxX = Math.max(p[0], q[0]);
-    const minY = Math.min(p[1], q[1]);
-    const maxY = Math.max(p[1], q[1]);
-    return r.x < maxX + 4 && r.x + r.w > minX - 4 && r.y < maxY + 4 && r.y + r.h > minY - 4;
-  }
-  /* 文字框是否碰到已画好的箭头（线段或文字），或自己这支箭头的折线（竖段可能正好穿过文字） */
-  function rectBlocked(r, drawn, selfLine) {
-    if (selfLine && selfLine.some((p, i) => i && rectHitsSeg(r, selfLine[i - 1], p))) return true;
-    return (drawn || []).some((item) => {
-      if (item.line.some((p, i) => i && rectHitsSeg(r, item.line[i - 1], p))) return true;
-      const b = item.label;
-      return !!b && r.x < b.x + b.w + 8 && r.x + r.w > b.x - 8 && r.y < b.y + b.h + 8 && r.y + r.h > b.y - 8;
-    });
-  }
-  /* 在一条横向线段上方给文字找个位置：以中点为先，文字框（底边离线 ARROW_LABEL_GAP）被
-     折线穿过、或压到已放好的文字时，就从中点向两边各试几个位置。返回文字框中心的 x */
-  function labelSpot(x0, x1, y, textW, textH, drawn, selfLine) {
-    const lo = Math.min(x0, x1) + textW / 2 + 8;
-    const hi = Math.max(x0, x1) - textW / 2 - 8;
-    const mid = (lo + hi) / 2;
-    if (hi <= lo) return mid;
-    const box = (cx) => ({ x: cx - textW / 2, y: y - ARROW_LABEL_GAP - textH, w: textW, h: textH });
-    const hits = (cx) => rectBlocked(box(cx), drawn, selfLine);
-    if (!hits(mid)) return mid;
-    for (let step = 12; step <= (hi - lo) / 2 + 12; step += 12) {
-      if (mid + step <= hi && !hits(mid + step)) return mid + step;
-      if (mid - step >= lo && !hits(mid - step)) return mid - step;
-    }
-    return mid;                          /* 都不行就留在中点：文字底下垫画布底色，仍然可读 */
-  }
-  /* 箭头的折线：从哪出发、竖干在哪、从哪进目标卡。画之前先都算出来——判断一个转角是不是分叉点，
-     要看同一根竖干上别的箭头（见 addFlowArrow） */
-  function arrowShape(a, placed) {
-    const n = a.n || 0;
-    const total = a.total || 1;
-    const from = a.from;
-    const to = a.to;
-    const kind = arrowKind(from, to);
-    if (kind === 'none') return null;
-    const fromCX = from.x + from.w / 2;
-    const fromCY = from.y + from.h / 2;
-    const toCX = to.x + to.w / 2;
-    const toCY = to.y + to.h / 2;
-    const rightward = toCX > fromCX;
-    const upward = toCY < fromCY;
-    /* 竖干离本列边缘的距离：a.trunk 是这张卡的竖干在空隙里的次序（同一张卡的箭头共用一根，所以同一个值）；
-       没排竖干的旧调用退回按箭头次序逐支错开 */
-    const offset = 80 + Math.min(a.trunk === undefined ? n : a.trunk, 10) * 22;
-    let line;          /* 折线各端点（世界坐标），最后一点是箭头尖 */
-    let dir;           /* 箭头尖朝向 */
-    let spec;          /* 文字怎么放：left 是文字左边缘（竖线用）；x0 / x1 / y 是可以站文字的横线段 */
-    if (kind === 'h' || kind === 'hl') {
-      /* 同一行：从 from 右缘（to 在右）或左缘（to 在左）水平指向 to；一去一回两支时上下错开 */
-      const ly = fromCY - 22 + Math.min(n, 6) * 44;             /* 线的高度 */
-      const x0 = rightward ? from.x + from.w + 8 : from.x - 8;
-      const x1 = rightward ? to.x - 9 : to.x + to.w + 9;
-      if (Math.abs(x1 - x0) < 30) return null;
-      line = [[x0, ly], [x1, ly]];
-      dir = rightward ? 'right' : 'left';
-      /* 文字在线上方、两列之间的空隙里；比空隙宽就折行 */
-      spec = { x0, x1, y: ly, maxW: Math.abs(x1 - x0) - 14 };
-    } else if (kind === 'vd' || kind === 'vu') {
-      /* 同一列：从 from（连同标注）的下边缘向下、或上边缘向上，指向 to */
-      const down = kind === 'vd';
-      const x = fromCX - 20 + Math.min(n, 4) * 22;
-      const y0 = down ? from.bottom + 8 : from.y - 8;
-      const y1 = down ? to.y - 9 : to.bottom + 9;
-      if (Math.abs(y1 - y0) < 24) return null;
-      line = [[x, y0], [x, y1]];
-      dir = down ? 'down' : 'up';
-      /* 文字放在线的右侧（两段卡之间的空隙里），左边缘让过同一段里靠右的几条线；
-         一上一下两支同时存在时，文字一个放在前段、一个放在后段 */
-      const t = total > 1 ? 0.2 + (0.6 * n) / (total - 1) : 0.5;
-      spec = { left: fromCX - 20 + 22 * Math.min(Math.max(total - 1, n), 4) + 14, y: Math.min(y0, y1) + Math.abs(y1 - y0) * t };
-    } else {
-      /* 出发点：平时在离 from 中线 200px 处，不出卡片 */
-      let startY = upward ? Math.max(from.y + 24, fromCY - 200) : Math.min(from.y + from.h - 24, fromCY + 200);
-      const xEdge = rightward ? from.x + from.w : from.x;      /* 出发点：from 的右缘或左缘 */
-      const plan = kind === 'x' ? corridorPlan(from, to)
-        : (pathBlocked(from, to, rightward, placed) ? corridorPlan(from, to) : null);
-      /* 竖干在本列外侧的空隙里（离列缘 offset）：两列之间总是空的，不会穿到本列里比这张卡宽的叠放卡上 */
-      const xs = (rightward ? from.colX + from.colW : from.colX) + (rightward ? offset : -offset);
-      if (plan) {
-        /* 走走廊：from 的边缘 → from 所在列外侧的空隙 → 紧挨 to 那一行的行间空隙 → 从 to 的上边缘或下边缘进入 */
-        const yc = plan.yc + Math.min(n, 6) * 22;
-        /* 入口落在 to 靠右的四分之一处：避开 to 中线上可能有的竖直箭头 */
-        const xe = Math.min(to.x + to.w * 0.75 + Math.min(n, 6) * 22, to.x + to.w - 12);
-        line = [[xEdge, startY], [xs, startY], [xs, yc], [xe, yc], [xe, plan.fromTop ? to.y - 9 : to.y + to.h + 9]];
-        dir = plan.fromTop ? 'down' : 'up';
-        /* 文字站在行间空隙里那段长横线的上方，不骑在线上；太宽就折行 */
-        spec = { x0: xs, x1: xe, y: yc, maxW: Math.abs(xe - xs) - 18 };
-      } else {
-        /* to 的中线离得太近时把出发点挪到离它 40px 的位置，竖段不会缩成负数 */
-        startY = upward ? Math.max(startY, toCY + 40) : Math.min(startY, toCY - 40);
-        const xEnd = rightward ? to.x - 9 : to.x + to.w + 9;    /* 箭头尖：to 的左缘或右缘 */
-        if (Math.abs(xEnd - xs) < 40) return null;
-        line = [[xEdge, startY], [xs, startY], [xs, toCY], [xEnd, toCY]];
-        dir = rightward ? 'right' : 'left';
-        /* 文字站在最后那段横线的上方、靠近箭头尖的地方（扇出的每支终点高度不同，文字不会互相穿越） */
-        spec = { x0: xs, x1: xEnd, y: toCY, nearEnd: true, maxW: Math.abs(xEnd - xs) - 18 };
-      }
-    }
-    return { kind, line, dir, spec, rightward };
-  }
-
-  /* 一条线段是否从中间穿过某个点：点在线段上，但不在线段两端 */
-  function segPasses(p0, p1, p) {
-    const minX = Math.min(p0[0], p1[0]);
-    const maxX = Math.max(p0[0], p1[0]);
-    const minY = Math.min(p0[1], p1[1]);
-    const maxY = Math.max(p0[1], p1[1]);
-    if (p[0] < minX - 0.5 || p[0] > maxX + 0.5 || p[1] < minY - 0.5 || p[1] > maxY + 0.5) return false;
-    return (p[0] - minX > 0.5 && maxX - p[0] > 0.5) || (p[1] - minY > 0.5 && maxY - p[1] > 0.5);
-  }
-  const round2 = (v) => Math.round(v * 100) / 100;
-  /* 折线 → 路径（画布、导出图片、导出 HTML 画的是同一条）。普通转角用圆弧连过去，半径不超过相邻两段的一半；
-     junction 标出的转角是分叉点——那里还有别的线接着往前走，保持直角，两条线才分得开 */
-  function linePath(pts, junction, radius) {
-    let d = `M${round2(pts[0][0])} ${round2(pts[0][1])}`;
-    for (let i = 1; i < pts.length - 1; i += 1) {
-      const p = pts[i];
-      const a = pts[i - 1];
-      const b = pts[i + 1];
-      const l1 = Math.hypot(p[0] - a[0], p[1] - a[1]);
-      const l2 = Math.hypot(b[0] - p[0], b[1] - p[1]);
-      const r = l1 < 0.01 || l2 < 0.01 || junction[i - 1] ? 0 : Math.min(radius, l1 / 2, l2 / 2);
-      if (!r) {
-        d += ` L${round2(p[0])} ${round2(p[1])}`;
-        continue;
-      }
-      d += ` L${round2(p[0] - (p[0] - a[0]) / l1 * r)} ${round2(p[1] - (p[1] - a[1]) / l1 * r)}`
-        + ` Q${round2(p[0])} ${round2(p[1])} ${round2(p[0] + (b[0] - p[0]) / l2 * r)} ${round2(p[1] + (b[1] - p[1]) / l2 * r)}`;
-    }
-    const end = pts[pts.length - 1];
-    return d + ` L${round2(end[0])} ${round2(end[1])}`;
-  }
-
-  /* 画一支箭头：折线（带圆弧的路径）、分叉点的圆点、箭头尖、文字。
-     mates 是同一根竖干上别的箭头的折线：某个转角处有它们的线段从中间穿过，说明线到那里还接着往前走——这是分叉点 */
-  function addFlowArrow(a, shape, mates, drawn) {
-    const pad = 12;                          /* 箭头和文字四周留的余量 */
-    const line = shape.line;
-    const dir = shape.dir;
-    const spec = shape.spec;
-    const rightward = shape.rightward;
-    const color = a.color;
-    const text = a.text === undefined || a.text === null ? '' : String(a.text);
-    const junction = line.slice(1, -1).map((p) => mates.some((m) => m.line.some((q, i) => i && segPasses(m.line[i - 1], q, p))));
-
-    /* 文字：先按可用宽度折行，再定位置（站在横线上方，不被别的线穿过、不压已放好的文字） */
-    const rows = text.length ? (spec.maxW > 0 && labelTextWidth(text) > spec.maxW ? wrapLabel(text, spec.maxW) : [text]) : [];
-    const textW = rows.length ? Math.max(...rows.map(labelTextWidth)) : 0;
-    const textH = rows.length * ARROW_LABEL_LINE;
-    let lx = 0;                                      /* 文字框左上角（世界坐标） */
-    let ly = 0;
-    let onLine = false;                              /* 找不到空位时垫画布底色，线不从字中间穿过 */
-    if (rows.length) {
-      if (spec.left !== undefined) {
-        lx = spec.left;
-        ly = spec.y - textH / 2;
-      } else {
-        ly = spec.y - ARROW_LABEL_GAP - textH;
-        let cx;
-        if (spec.nearEnd) {
-          cx = rightward ? spec.x1 - 10 - textW / 2 : spec.x1 + 10 + textW / 2;
-          /* 文字宽到把竖段罩住时，退回在整段横线上找位置 */
-          if (rectBlocked({ x: cx - textW / 2, y: ly, w: textW, h: textH }, drawn, line)) {
-            cx = labelSpot(spec.x0, spec.x1, spec.y, textW, textH, drawn, line);
-          }
-        } else {
-          cx = labelSpot(spec.x0, spec.x1, spec.y, textW, textH, drawn, line);
-        }
-        lx = cx - textW / 2;
-        onLine = rectBlocked({ x: lx - 6, y: ly, w: textW + 12, h: textH }, drawn, line);
-      }
-    }
-
-    /* 元素的范围：包住折线和文字，四周留余量；折线换成元素内的坐标 */
-    const xs = line.map((p) => p[0]).concat(rows.length ? [lx - 6, lx + textW + 6] : []);
-    const ys = line.map((p) => p[1]).concat(rows.length ? [ly, ly + textH] : []);
-    const left = Math.floor(Math.min(...xs) - pad);
-    const top = Math.floor(Math.min(...ys) - pad);
-    const w = Math.ceil(Math.max(...xs) + pad) - left;
-    const h = Math.ceil(Math.max(...ys) + pad) - top;
-    const pts = line.map((p) => [p[0] - left, p[1] - top]);
-    /* 箭头尖是折线最后一点；三角形的底边在它后面 13px、宽 16px */
-    const tip = pts[pts.length - 1];
-    const back = { right: [-13, 0], left: [13, 0], down: [0, -13], up: [0, 13] }[dir];
-    const side = { right: [0, 8], left: [0, 8], down: [8, 0], up: [8, 0] }[dir];
-    const head = [
-      [tip[0] + back[0] + side[0], tip[1] + back[1] + side[1]],
-      tip,
-      [tip[0] + back[0] - side[0], tip[1] + back[1] - side[1]],
-    ];
-    const el = document.createElement('div');
-    el.className = 'canvas-el canvas-arrow';
-    el.id = uid('flowArrow');
-    el.style.left = left + 'px';
-    el.style.top = top + 'px';
-    el.style.width = w + 'px';
-    el.style.height = h + 'px';
-    el.dataset.labelX = lx - left;
-    el.dataset.labelY = ly - top;
-    el.dataset.labelW = textW + 12;
-    el.dataset.labelH = textH;
-    el.dataset.labelOnLine = onLine ? '1' : '0';
-    const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const point = (pt) => pt.join(' ');
-    /* 折线画成一条路径：普通转角是圆弧，分叉点是直角；每个分叉点上一个圆点 */
-    const path = linePath(pts, junction, ARROW_CORNER);
-    const dots = line.filter((p, i) => i > 0 && i < line.length - 1 && junction[i - 1])
-      .map((p) => [round2(p[0] - left), round2(p[1] - top)]);
-    /* 文字一般站在线的上方；实在找不到空位时才垫一层画布底色，线不从字中间穿过。每一折行是一个 div */
-    const labelHtml = rows.length
-      ? `<div class="arrow-label${onLine ? ' is-on-line' : ''}" style="left:${lx - 6 - left}px;top:${ly - top}px;width:${textW + 12}px;">${rows.map((t) => `<div>${esc(t)}</div>`).join('')}</div>`
-      : '';
-    el.innerHTML = `${labelHtml}
-      <svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" style="position:absolute;inset:0;overflow:visible;">
-        <path class="arrow-line" d="${path}" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        ${dots.map((p) => `<circle class="arrow-dot" cx="${p[0]}" cy="${p[1]}" r="${ARROW_DOT}" fill="var(--accent)"/>`).join('')}
-        <path class="arrow-head" d="M${point(head[0])} L${point(head[1])} L${point(head[2])} Z" fill="var(--accent)"/>
-      </svg>`;
-    /* 文字颜色用属性赋值：写错的值被样式表忽略，仍按默认色显示 */
-    if (color && rows.length) el.querySelector('.arrow-label').style.color = String(color);
-    world.appendChild(el);
-    makeDraggable(el);
-    return { line, label: rows.length ? { x: lx - 6, y: ly, w: textW + 12, h: textH } : null };
-  }
-
   /* ===== 首屏取景：按画布内容包围盒自动适配，左上角给目录按钮留安全区 ===== */
   function fitView() {
     const pageEls = Array.from(world.querySelectorAll('.canvas-el'));
@@ -1975,7 +2821,7 @@
       '<div style="position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;background:var(--bg);font:15px/2 var(--font-sans),sans-serif;color:var(--text-secondary);text-align:center;">' +
       '没找到页面清单文件 <b>页面清单.js</b><br>请确认它和 index.html 在同一文件夹，里面定义了 window.画布清单</div>');
   } else {
-    document.title = (manifest.标题 || 'MO 画布') + ' · 模板v1.11';
+    document.title = (manifest.标题 || 'MO 画布') + ' · 模板v1.12';
     buildDrawer(manifest);
     /* 先收每页的宽高，再按页卡宽度量标注高度，最后一次性排版。
        等得久（网络慢）才给提示；个别页面第一次没加载完时会重试，重试后还没结果的先按兜底尺寸排版，
@@ -2133,28 +2979,49 @@
         stroke: cssColor(line.getAttribute('stroke')),
       });
       const labelEl = el.querySelector('.arrow-label');
-      const pathEl = el.querySelector('.arrow-line');          /* 流程箭头的折线（带圆角）是一条路径；旧式连线是若干 line */
+      const pathEl = el.querySelector('.arrow-line');          /* 流程箭头的折线（带圆角、跨线弧、断口）是一条路径；旧式连线是若干 line */
+      const headAttrs = (head) => ({
+        points: (head.getAttribute('d').match(/-?[\d.]+/g) || []).map(Number),
+        fill: cssColor(head.getAttribute('fill')),
+      });
+      if (el._arrow) {
+        /* 流程箭头（v1.12）：画法在画的时候记在 el._arrow 上，这里直接取，不重新解析 DOM。
+           dots 是标记：出口圆点、分叉圆点（kind exit / dot，实心）和圆环（kind ring，画布底色填充、描边） */
+        const m = el._arrow;
+        return Object.assign(boxOf(el), {
+          rows: m.label ? m.label.rows : [],
+          labelColor: labelEl ? (labelEl.style.color || '') : '',
+          lines: [],
+          path: m.path,
+          pathStroke: pathEl ? cssColor(pathEl.getAttribute('stroke')) : '',
+          dashed: m.dashed,
+          dots: m.marks.map((mk) => ({
+            x: mk.x, y: mk.y, r: mk.r, kind: mk.kind,
+            fill: cssColor(mk.kind === 'ring' ? 'var(--bg)' : 'var(--accent)'),
+            stroke: mk.kind === 'ring' ? cssColor('var(--accent)') : '',
+          })),
+          /* 文字框（元素内坐标）。vertical：竖线的文字竖排，rows 是一列一列的文字，第一列贴线；side：文字在线的右侧（1）还是左侧（-1） */
+          label: m.label ? { x: m.label.x, y: m.label.y, w: m.label.w, h: m.label.h, legacy: false, onLine: m.label.onLine, vertical: !!m.label.vertical, side: m.label.side || 0 } : null,
+          heads: Array.from(el.querySelectorAll('.arrow-head')).map(headAttrs),
+        });
+      }
+      /* 旧式连线（模板早期的双向箭头 connector，现在没有调用方）：文字一行，没有记文字框，导出时居中、贴顶 */
       return Object.assign(boxOf(el), {
-        /* 文字逐行记录：流程箭头的文字在 .arrow-label 里，一折行一个 div；旧式连线只有一个 div */
         rows: labelEl
           ? Array.from(labelEl.children).map((row) => row.textContent.trim())
           : Array.from(el.children).filter((child) => child.tagName === 'DIV').map((child) => child.textContent.trim()),
         labelColor: labelEl ? (labelEl.style.color || '') : '',     /* 文字颜色：清单的 箭头文字色 / 分支 文字色，没写为空 */
-        /* 流程箭头的折线：路径（元素内坐标）和分叉点的圆点；旧式连线逐段记录 */
+        /* 线逐段记录，圆点按 .arrow-dot 取 */
         lines: Array.from(el.querySelectorAll('line')).map(lineAttrs),
         path: pathEl ? pathEl.getAttribute('d') : '',
         pathStroke: pathEl ? cssColor(pathEl.getAttribute('stroke')) : '',
         dots: Array.from(el.querySelectorAll('.arrow-dot')).map((dot) => ({
           x: +dot.getAttribute('cx'), y: +dot.getAttribute('cy'), r: +dot.getAttribute('r') || ARROW_DOT, fill: cssColor(dot.getAttribute('fill')),
         })),
-        /* 文字框的位置由 addFlowArrow 记在 data-label-* 上；旧式连线没有记录，按居中、贴顶处理 */
         label: labelEl
           ? { x: +el.dataset.labelX, y: +el.dataset.labelY, w: +el.dataset.labelW, h: +el.dataset.labelH, legacy: false, onLine: el.dataset.labelOnLine === '1' }
           : { x: el.offsetWidth / 2, y: 16, legacy: true, onLine: el.dataset.labelOnLine === '1' },
-        heads: Array.from(el.querySelectorAll('path')).filter((head) => head !== pathEl).map((head) => ({
-          points: (head.getAttribute('d').match(/-?[\d.]+/g) || []).map(Number),
-          fill: cssColor(head.getAttribute('fill')),
-        })),
+        heads: Array.from(el.querySelectorAll('path')).filter((head) => head !== pathEl).map(headAttrs),
       });
     });
     const titles = Array.from(world.querySelectorAll('.canvas-maintitle')).map((el) => Object.assign(boxOf(el), {
@@ -2280,10 +3147,13 @@
     });
   }
   function drawArrows(ctx, arrows, scale) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const lw = Math.max(2, 2 / scale);
+    ctx.lineWidth = lw;
+    /* 分四层画：线 → 标记 → 箭头尖 → 文字。标记（尤其是空心圆环）要盖在所有线的上面，和实时画布的叠放次序一致 */
     arrows.forEach((a) => {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineWidth = Math.max(2, 2 / scale);
       a.lines.forEach((line) => {
         ctx.strokeStyle = line.stroke;
         ctx.beginPath();
@@ -2292,20 +3162,33 @@
         ctx.stroke();
       });
       if (a.path) {
-        /* 流程箭头的折线（带圆角）是一条路径 */
+        /* 流程箭头的折线（带圆角、跨线弧、断口）是一条路径；走不通的兜底连线画成虚线 */
         ctx.strokeStyle = a.pathStroke;
-        ctx.lineJoin = 'round';
+        if (a.dashed) ctx.setLineDash([6 / scale, 6 / scale]);
+        ctx.save();
         ctx.translate(a.x, a.y);
         ctx.stroke(new Path2D(a.path));
-        ctx.translate(-a.x, -a.y);
+        ctx.restore();
+        ctx.setLineDash([]);
       }
+    });
+    arrows.forEach((a) => {
       (a.dots || []).forEach((dot) => {
-        /* 分叉点的圆点：线宽放大时（缩小导出）圆点跟着放大 */
-        ctx.fillStyle = dot.fill;
+        /* 标记：出口圆点、分叉圆点（实心）；多线相连的圆环（画布底色填充、描边）。线宽放大时（缩小导出）标记跟着放大 */
+        const ring = dot.kind === 'ring';
         ctx.beginPath();
-        ctx.arc(a.x + dot.x, a.y + dot.y, Math.max(dot.r, ctx.lineWidth * 1.25), 0, Math.PI * 2);
+        ctx.arc(a.x + dot.x, a.y + dot.y, Math.max(dot.r, lw * (ring ? 1.8 : 1.25)), 0, Math.PI * 2);
+        ctx.fillStyle = dot.fill;
         ctx.fill();
+        if (ring && dot.stroke) {
+          ctx.strokeStyle = dot.stroke;
+          ctx.lineWidth = Math.max(2.5, 2.5 / scale);
+          ctx.stroke();
+          ctx.lineWidth = lw;
+        }
       });
+    });
+    arrows.forEach((a) => {
       a.heads.forEach((head) => {
         if (head.points.length < 6) return;
         ctx.fillStyle = head.fill;
@@ -2316,38 +3199,57 @@
         ctx.closePath();
         ctx.fill();
       });
-      if (a.rows && a.rows.length) {
-        if (a.label.legacy) {
-          /* 旧式连线：一行文字，居中、贴顶 */
-          const t = a.rows.join(' ');
-          ctx.fillStyle = cssColor('var(--text-secondary)');
-          ctx.font = 12 / scale + 'px ' + FONT_SANS;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          const textX = a.x + a.label.x;
-          const textY = a.y + a.label.y;
-          if (a.label.onLine) {
-            const textW = ctx.measureText(t).width;
-            ctx.fillStyle = cssColor('var(--bg)');
-            ctx.fillRect(textX - textW / 2 - 6 / scale, textY - 8 / scale, textW + 12 / scale, 16 / scale);
-            ctx.fillStyle = cssColor('var(--text-secondary)');
-          }
-          ctx.fillText(t, textX, textY);
-        } else {
-          /* 流程箭头：按页面上量好的文字框画，字号、行高也和页面一致，折行逐行画 */
-          if (a.label.onLine) {            /* 找不到空位的文字：先垫一块画布底色把线遮住 */
-            ctx.fillStyle = cssColor('var(--bg)');
-            ctx.fillRect(a.x + a.label.x, a.y + a.label.y, a.label.w, a.label.h);
-          }
-          ctx.fillStyle = a.labelColor || cssColor('var(--text-secondary)');
-          ctx.font = ARROW_LABEL_SIZE / scale + 'px ' + FONT_SANS;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          a.rows.forEach((row, i) => ctx.fillText(row, a.x + a.label.x + a.label.w / 2, a.y + a.label.y + ARROW_LABEL_LINE / 2 + ARROW_LABEL_LINE * i));
-        }
-      }
-      ctx.restore();
     });
+    arrows.forEach((a) => {
+      if (!a.rows || !a.rows.length) return;
+      if (a.label.legacy) {
+        /* 旧式连线：一行文字，居中、贴顶 */
+        const t = a.rows.join(' ');
+        ctx.fillStyle = cssColor('var(--text-secondary)');
+        ctx.font = 12 / scale + 'px ' + FONT_SANS;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const textX = a.x + a.label.x;
+        const textY = a.y + a.label.y;
+        if (a.label.onLine) {
+          const textW = ctx.measureText(t).width;
+          ctx.fillStyle = cssColor('var(--bg)');
+          ctx.fillRect(textX - textW / 2 - 6 / scale, textY - 8 / scale, textW + 12 / scale, 16 / scale);
+          ctx.fillStyle = cssColor('var(--text-secondary)');
+        }
+        ctx.fillText(t, textX, textY);
+        return;
+      }
+      /* 流程箭头：按页面上量好的文字框画，字号、行高也和页面一致，折行逐行画 */
+      if (a.label.onLine) {            /* 找不到空位的文字：先垫一块画布底色把线遮住 */
+        ctx.fillStyle = cssColor('var(--bg)');
+        ctx.fillRect(a.x + a.label.x, a.y + a.label.y, a.label.w, a.label.h);
+      }
+      ctx.fillStyle = a.labelColor || cssColor('var(--text-secondary)');
+      ctx.font = ARROW_LABEL_SIZE / scale + 'px ' + FONT_SANS;
+      ctx.textAlign = 'center';
+      /* 文字的竖直位置照页面的排法算：每行行高 ARROW_LABEL_LINE，字体的上下伸出居中在行里，基线 = 行顶 + (行高 − 上伸 − 下伸) / 2 + 上伸。
+         直接按字身中线对齐的话，「/」「，」这类不在字身正中的符号会比页面上偏高十来个像素。
+         字号是按输出密度折算过的，量出来的上伸、下伸要乘回密度才是画布单位 */
+      const metric = ctx.measureText('字');
+      const byBaseline = typeof metric.fontBoundingBoxAscent === 'number' && typeof metric.fontBoundingBoxDescent === 'number';
+      const ascent = metric.fontBoundingBoxAscent * scale;
+      const descent = metric.fontBoundingBoxDescent * scale;
+      const baseline = (k) => a.y + a.label.y + ARROW_LABEL_LINE * k
+        + (byBaseline ? (ARROW_LABEL_LINE - ascent - descent) / 2 + ascent : ARROW_LABEL_LINE / 2);
+      ctx.textBaseline = byBaseline ? 'alphabetic' : 'middle';
+      if (a.label.vertical) {
+        /* 竖线的文字竖排：一列一列画，一个字一格（行高同横排），列宽 LABEL_COL，第一列贴着线 */
+        const n = a.rows.length;
+        a.rows.forEach((col, c) => {
+          const cx = a.x + a.label.x + ((a.label.side < 0 ? n - 1 - c : c) + 0.5) * LABEL_COL;
+          Array.from(col).forEach((ch, k) => ctx.fillText(ch, cx, baseline(k)));
+        });
+      } else {
+        a.rows.forEach((row, i) => ctx.fillText(row, a.x + a.label.x + a.label.w / 2, baseline(i)));
+      }
+    });
+    ctx.restore();
   }
   function drawCards(ctx, cards, images, scale) {
     cards.forEach((card) => {
@@ -2702,7 +3604,7 @@
         bounds,
         snapshots: Object.fromEntries(snapshotData),
       });
-      const html = window.画布导出HTML.build(scene, { theme: collectThemeVars(), strings: EXPORT.viewer, version: 'v1.11' });
+      const html = window.画布导出HTML.build(scene, { theme: collectThemeVars(), strings: EXPORT.viewer, version: 'v1.12' });
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const now = new Date();
       const pad = (n) => String(n).padStart(2, '0');
