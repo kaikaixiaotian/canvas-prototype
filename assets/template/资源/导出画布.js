@@ -925,7 +925,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     return { a: a, el: el, box: box };
   });
   arrows.forEach(function (item) {
-    /* 标记：出口圆点、分叉圆点（实心）；多线相连的圆环（画布底色填充、描边） */
+    /* 标记：分叉圆点（实心）；多线相连的圆环（画布底色填充、描边） */
     (item.a.dots || []).forEach(function (dot) {
       var attrs = { cx: dot.x, cy: dot.y, r: dot.r, fill: dot.fill };
       if (dot.kind === 'ring') { attrs.stroke = dot.stroke; attrs['stroke-width'] = 2.5; }

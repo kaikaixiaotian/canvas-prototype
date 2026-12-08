@@ -703,7 +703,7 @@
   /* 箭头转角的圆角半径；分叉点（竖干上有分支拐出去的地方）圆点的半径 */
   const ARROW_CORNER = 18;
   const ARROW_DOT = 5;
-  /* 连线端口与走线（v1.12）：入口离中线的距离；第二个出口再让开的距离；箭头尖离目标卡边缘、出口圆点离本卡边缘；
+  /* 连线端口与走线（v1.12）：入口离中线的距离；第二个出口再让开的距离；箭头尖离目标卡边缘、出线点离本卡边缘；
      线离画布内容的最小距离；通道里竖干离列边缘的距离和彼此的间距；跨线弧的半径、断口的半长 */
   const PORT_OFF = 80;
   const PORT_OFF2 = 160;
@@ -712,6 +712,10 @@
   const ARROW_CLEAR = 24;
   const LANE_EDGE = 40;
   const LANE_GAP = 22;
+  /* 出口出来只要要拐弯，第一段至少这么长（v1.13）；空间不够时才放宽。不直接改 LANE_EDGE——它在别处还有别的含义 */
+  const EXIT_RUN = 160;
+  /* 进目标卡只要要拐弯，最后一段至少这么长（v1.13，和 EXIT_RUN 对称）；空间不够时才放宽 */
+  const ENTRY_RUN = 160;
   const HOP_R = 8;
   const GAP_HALF = 6;
   /* 挑走法时的评分，一律折成「多走多少像素」：一处交叉、和不相连的线重合一段、多拐一个弯、端口方案每往后排一位各记多少 */
@@ -1053,6 +1057,7 @@
     const flowFirstX = ORIGIN_X;
     let flowTop = ORIGIN_Y;
     const laidUnits = [];           /* 已经排好的各个框里，每张卡连同标注的整体：后面几个框的连线不穿过 */
+    const laidNames = [];           /* 已经排好的各个框里，卡片名称放大后（最多 8 倍）占的地方：连线也要避开 */
     /* 画布大标题：清单写了「名称」才显示。画在第一个虚线框的框名上方，左缘与各框名对齐；
        重排（页面尺寸、标注高度变化后）会先清掉旧的再重建。文字里的 \n 换行。
        先于各个框画出来：连线把它当作不能穿过的画布内容 */
@@ -1527,6 +1532,28 @@
         obstacles.push(p.unit);
         laidUnits.push(p.unit);
       });
+      /* 名称占位（v1.13）：卡片下方那行名称，缩小看时按 --page-label-scale 放大（最多 8 倍），连线也要避开。
+         占位按放大到 8 倍算：x 是卡元素左缘，y 从卡元素底边下方 32px（名称的 bottom）减去名称自身高度起，
+         宽是名称布局宽（.page-label 的 offsetWidth 不受 transform 影响）× 8、收到不超过卡宽，高是名称高 × 8。
+         名称元素这时都已在 DOM 里，尺寸集中一次读完；读不到名称元素时按「字数 × 11 + 16」估宽、高 15 */
+      const nameOfIdx = {};
+      cards.forEach((spec, i) => {
+        const el = els[i];
+        if (!el) return;
+        const label = el.querySelector('.page-label');
+        const lw = label ? label.offsetWidth : Array.from(String((spec.num || '') + (spec.label || ''))).length * 11 + 16;
+        const lh = label ? label.offsetHeight : 15;
+        const rect = {
+          num: spec.num,
+          x: el.offsetLeft,
+          y: el.offsetTop + el.offsetHeight + 32 - lh,
+          w: Math.min(lw * 8, el.offsetWidth),
+          h: lh * 8,
+        };
+        nameOfIdx[i] = rect;
+        laidNames.push(rect);
+      });
+      placed.forEach((p) => { if (p && nameOfIdx[p.specIdx]) p.name = nameOfIdx[p.specIdx]; });
       /* 行与行之间的走廊：跨行连线走这里 */
       const corridors = [];
       for (let k = 0; k + 1 < rowIndices.length; k += 1) {
@@ -1536,6 +1563,7 @@
       }
       drawFlowArrows(arrows, {
         units: obstacles,
+        names: laidNames,
         colX: colX,
         colW: colWidth,
         maxCol: Math.max.apply(null, grid.map((cell) => cell.col)),
@@ -1551,6 +1579,8 @@
     window.画布连线.units = laidUnits.concat(
       Array.from(world.querySelectorAll('.group-frame')).map((el) => Object.assign(rectOf(el), { h: GROUP_LABEL_SPACE })),
       Array.from(world.querySelectorAll('.canvas-maintitle')).map(rectOf));
+    /* 各张卡的名称占位（带卡的编号），自动检查用 */
+    window.画布连线.names = laidNames;
 
   }
 
@@ -1597,13 +1627,20 @@
     return el;
   }
 
-  /* ===== 流程连线（v1.12）：定端口 → 排次序、选车道 → 避开画布内容 → 标交汇点 → 放文字 =====
+  /* ===== 流程连线（v1.13）：定端口 → 排次序、选车道 → 避开画布内容 → 标交汇点 → 放文字 =====
      from / to 是两张页面卡在画布上的位置（placed[i]：x、y、w、h 是页卡；bottom 含编号留白和标注）。
-     端口：出口在一条边的正中，同一条边的出线共用；逆向的回线从下半区出（上下两条边是右半区）。
-     入口离中线 80px，上半区、下半区各一个，同半区进来的线共用；对齐的顺向直线落在对方的正中。
+     端口：出口在一条边的正中，没有圆点，方向只靠箭头尖；同一条边的出线共用，逆向的回线从下半区出（上下两条边是右半区）。
+     出口方向：目标跨行又跨列的，隔两列及以上从朝向目标那一行的边出（在下底边、在上顶边），走两行之间的走廊，只隔一列从左、右缘出一拐下去；同行从左、右缘出，同列从上、下边出。
+     入口不变：正中一个、偏上偏下 80px 各一个，同半区进来的线共用；对齐的顺向直线落在对方的正中（卡片的「尾巴」）。
      每条边最多两个出口。第二个出口只在一种情况下开：从正中出去必然和进本卡这一侧半区的线交叉，这时在那条线的外侧另开一个。
-     走法：直线 → 一次拐 → 经通道的折线 → 跨行走廊（含从侧面进）→ 绕开中间的卡；都走不通时用通用正交寻路；
-     仍然不通画虚线并在控制台提示，不静默穿过卡片。
+     底边上的出口、入口避开本卡的名称占位（按放大 8 倍的占位算），挪到占位右边 24px 处，放不下就不从底边出、进（尾巴除外）。
+     走法：直线 → 一次拐 → 经通道的折线 → 跨行走廊（含从侧面进）→ 绕开中间的卡；出口出来、进目标之前只要要拐弯，
+     第一段至少 160px（EXIT_RUN）、最后一段至少 160px（ENTRY_RUN），
+     空间不够、免不了交叉时才放宽，放宽取拐弯最少那一档里两段中较短的那段最长的；免不了交叉时按代价挑（拐弯、交叉重合、长短折在代价里，
+     同样拐弯同样交叉里短的那段长的优先），比严格那遍挑中的便宜才用；都走不通时用通用正交寻路，仍不通画虚线并在控制台提示。
+     障碍：只走卡片之间的空隙，名称占位也是障碍；所有走法都得穿名称时才穿过去并提示，实在不通画虚线，不静默穿过卡片。
+     同列上下正对着的竖直直线（尾巴）保持正中，允许经过起点卡、终点卡（连同标注卡）自己的名称。
+     合并：同一张卡引出的几支先并成一条再分头拐；汇到同一张卡同一个入口、但不同卡的几支尽早并成一条干线，既不同源也不同目标的不并。
      交汇点：相连（共用出口、入口或一段线）的两线画实心圆点，三线及以上画空心圆环；不相连的线交叉时后让先、分支让主线，
      让的那支画跨线弧，密集处改断口。文字见 placeArrowLabel。 */
   const SIDE_OUT = { r: [1, 0], l: [-1, 0], t: [0, -1], b: [0, 1] };        /* 一条边朝外的方向 */
@@ -1623,7 +1660,7 @@
     const half = Math.max(0, (side === 'l' || side === 'r' ? c.h : c.w) / 2 - ARROW_CLEAR);
     return Math.max(-half, Math.min(half, off));
   }
-  /* 卡片某条边上的一个点，gap 是离边缘的距离：出线那一头是出口圆点，进线那一头是箭头尖 */
+  /* 卡片某条边上的一个点，gap 是离边缘的距离：出线那一头是线的起点，进线那一头是箭头尖 */
   function sidePoint(c, side, off, gap) {
     const o = clampOff(c, side, off);
     if (side === 'r') return [c.x + c.w + gap, c.y + c.h / 2 + o];
@@ -1631,6 +1668,24 @@
     if (side === 't') return [c.x + c.w / 2 + o, c.y - gap];
     return [c.x + c.w / 2 + o, c.bottom + gap];
   }
+  /* 底边上的口避开本卡的名称占位（v1.13）：离原来的位置最近、又在线的安全距离（ARROW_CLEAR）之外的点，
+     就是挪到占位右边、恰好让出安全距离的地方（取整后仍要不碰到，必要时向上取整）；原来就碰不到的不动。
+     挪过去超出 clampOff 的范围时返回 null：这条边对这个口不可用 */
+  function dodgeName(c, side, off) {
+    if (side !== 'b' || !c.name) return off;
+    const r = c.name;
+    const mid = c.x + c.w / 2;
+    const x = mid + off;
+    if (x + ARROW_CLEAR <= r.x || x - ARROW_CLEAR >= r.x + r.w) return off;      /* 碰不到占位，不用挪 */
+    /* 先取整再比：拿没取整的值比会差出不到 1px，取整后被 clampOff 夹回去又碰到占位 */
+    const moved = Math.ceil(r.x + r.w + ARROW_CLEAR - mid);
+    return moved <= Math.max(0, c.w / 2 - ARROW_CLEAR) ? moved : null;
+  }
+  /* 一个口（[边, 离中线]）过 dodgeName：放不下返回 null，挪了返回新的口 */
+  const dodgePort = (c, port) => {
+    const off = dodgeName(c, port[0], port[1]);
+    return off === null ? null : (off === port[1] ? port : [port[0], off]);
+  };
 
   /* ===== 定端口：这支线从 from 的哪条边、哪个口出，进 to 的哪条边、哪个口。按优先级列出几套 ===== */
   function portPlans(link, units) {
@@ -1669,16 +1724,31 @@
       plans.push({ exit: [out, 0], entry: [dx > 0 ? 'l' : 'r', half], pair: 'fan' });
       plans.push({ exit: [out, 0], entry: [out, half], pair: 'fan' });   /* 正对的那条边进不去时，从同一侧绕 */
     } else {
-      /* 不同行又不同列：走两行之间的走廊，从目标的上边缘或下边缘进；目标卡这一侧紧挨着叠放卡时不往两张卡中间插，先试从侧面进 */
+      /* 不同行又不同列：隔两列及以上从朝向目标那一行的边出（目标在下从底边出、在上从顶边出），走两行之间的走廊；
+         左右缘出线的两套排在后面并记 late 罚分（tryPlan 里按 (pi + late) × PLAN_COST 加价）——
+         罚分取 600 × 2：隔两列及以上时，底边 / 顶边那套 2～3 个拐弯的走廊走法压得过左右缘那套 1 拐弯的
+         （1 拐要先多付 1800 排位分，2 拐只多花 600 的拐弯钱），但底边 / 顶边那套要 4 个拐弯以上才能不交叉时
+         （4 拐的 1200 加上绕远的长度压不过 1800），就让左右缘那套赢；
+         只隔一列照 v1.12 的次序：左右缘两套在前（出一拐直接下去更自然，硬走走廊会挤成三拐），底边 / 顶边那套在后。
+         入口沿用原来的选择——目标卡这一侧紧挨着叠放卡时不往两张卡中间插、先从侧面进，否则从上、下边缘进 */
       const out = dx > 0 ? 'r' : 'l';
       const down = t.row > f.row;
       const edge = { exit: [out, 0], entry: [down ? 't' : 'b', dx > 0 ? -PORT_OFF : PORT_OFF], pair: 'cross' };
       const side = { exit: [out, 0], entry: [dx > 0 ? 'l' : 'r', down ? -PORT_OFF : PORT_OFF], pair: 'cross' };
       const crowded = stackedBeside(t, down ? 't' : 'b', units, [f.unit, t.unit]);
-      plans.push(crowded ? side : edge);
-      plans.push(crowded ? edge : side);
-      plans.push({ exit: [down ? 'b' : 't', 0], entry: side.entry, pair: 'cross' });
+      const through = { exit: [down ? 'b' : 't', 0], entry: (crowded ? side : edge).entry, pair: 'cross' };
+      if (Math.abs(t.col - f.col) >= 2) {
+        plans.push(through);
+        plans.push(Object.assign({ late: 2 }, crowded ? side : edge));
+        plans.push(Object.assign({ late: 2 }, crowded ? edge : side));
+      } else {
+        plans.push(crowded ? side : edge);
+        plans.push(crowded ? edge : side);
+        plans.push(through);
+      }
     }
+    /* 口都保持原始位置（v1.13）：底边上的口避不避开名称占位，等走线时按「名称算不算障碍」再定（tryPlan 里做），
+       这样名称不算障碍的那一遍还能用回原始的口 */
     return plans;
   }
   /* 一张卡的某一侧是不是紧挨着叠放的卡（上、下 420px 之内有压着它 x 范围的整体） */
@@ -1700,10 +1770,10 @@
     return Math.min(p[0], q[0]) - clear < r.x + r.w && Math.max(p[0], q[0]) + clear > r.x
       && Math.min(p[1], q[1]) - clear < r.y + r.h && Math.max(p[1], q[1]) + clear > r.y;
   }
-  /* 整条折线是否避开画布内容。出发那一小段可以伸进本卡的安全边（从出口圆点往里数，只让得到边的这一截），
+  /* 整条折线是否避开画布内容。出发那一小段可以伸进本卡的安全边（从出线点往里数，只让得到边的这一截），
      到达那一小段可以伸进目标卡的安全边（只让得到箭头尖的这一截）：线就是贴着它的边出来、进去的。
      伸进去更长的不要——那是从背面穿过卡片再拐进端口，或者贴着卡的边缘滑行 */
-  function pathClear(pts, units, own) {
+  function pathClear(pts, units, own, names, exempt) {
     for (let i = 0; i + 1 < pts.length; i += 1) {
       const a = pts[i];
       const b = pts[i + 1];
@@ -1724,8 +1794,40 @@
         const hi = k ? u.y + u.h : u.x + u.w;
         if (Math.min(e, hi + ARROW_CLEAR) - Math.max(s, lo) > allow) return false;
       }
+      /* 名称占位也是障碍（v1.13），exempt 里的豁免（同列直线两端卡自己的名称）不算 */
+      if (names) {
+        for (let n = 0; n < names.length; n += 1) {
+          const r = names[n];
+          if (!r || (exempt && exempt.indexOf(r) >= 0)) continue;
+          if (lineHitsRect(a, b, r, ARROW_CLEAR)) return false;
+        }
+      }
     }
     return true;
+  }
+  /* 同列上下正对的竖直直线（straightOnly）是卡片的「尾巴」：允许穿过起点卡、终点卡自己的名称占位，
+     连同挂在两张卡整体底边下面的全部名称占位（标注卡的，v1.13）。names 是 ctx.names，拿它来挑底边下的占位 */
+  const tailNames = (link, plan, names) => {
+    if (!(plan.straightOnly && !isHoriz(SIDE_OUT[plan.exit[0]]))) return null;
+    const ends = [link.from.unit, link.to.unit];
+    const out = [link.from.name, link.to.name];
+    (names || []).forEach((r) => {
+      if (!r || out.indexOf(r) >= 0) return;
+      /* 顶边不高于整体底边、左缘落在整体的横向范围里：挂在整体底边下面的（标注卡的名称） */
+      if (ends.some((u) => r.y >= u.y + u.h - 1 && r.x >= u.x && r.x < u.x + u.w)) out.push(r);
+    });
+    return out;
+  };
+  /* 这条折线穿过了哪些名称占位，返回卡的编号列表（尾巴豁免的不算） */
+  function namesHitBy(pts, names, exempt) {
+    const out = [];
+    (names || []).forEach((r) => {
+      if (!r || (exempt && exempt.indexOf(r) >= 0)) return;
+      for (let i = 0; i + 1 < pts.length; i += 1) {
+        if (lineHitsRect(pts[i], pts[i + 1], r, ARROW_CLEAR)) { out.push(r.num); break; }
+      }
+    });
+    return out;
   }
   /* 两段横平竖直的线段的交点。共线的不算，返回 null */
   function segCross(a, b, c, d) {
@@ -1743,9 +1845,25 @@
   const segInside = (p, a, b) => (a[1] === b[1]
     ? p[0] > Math.min(a[0], b[0]) + 1 && p[0] < Math.max(a[0], b[0]) - 1
     : p[1] > Math.min(a[1], b[1]) + 1 && p[1] < Math.max(a[1], b[1]) - 1);
+  /* 两根折线的外接矩形不搭界：既不会有交点也共不了线。量外接矩形便宜，先把远处的线挡掉
+     （结果和逐段算完全一样，少扫很多段；性能修复） */
+  const bboxApart = (pts, line) => {
+    let ax0 = pts[0][0], ax1 = ax0, ay0 = pts[0][1], ay1 = ay0;
+    for (let i = 1; i < pts.length; i += 1) {
+      if (pts[i][0] < ax0) ax0 = pts[i][0]; else if (pts[i][0] > ax1) ax1 = pts[i][0];
+      if (pts[i][1] < ay0) ay0 = pts[i][1]; else if (pts[i][1] > ay1) ay1 = pts[i][1];
+    }
+    let bx0 = line[0][0], bx1 = bx0, by0 = line[0][1], by1 = by0;
+    for (let j = 1; j < line.length; j += 1) {
+      if (line[j][0] < bx0) bx0 = line[j][0]; else if (line[j][0] > bx1) bx1 = line[j][0];
+      if (line[j][1] < by0) by0 = line[j][1]; else if (line[j][1] > by1) by1 = line[j][1];
+    }
+    return ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0;
+  };
   /* 两条折线共线重叠的部分：每一项 { h, at, lo, hi }（h：是不是横线；at：另一个坐标；lo～hi：重叠范围） */
   function sharedRuns(pts, line) {
     const out = [];
+    if (bboxApart(pts, line)) return out;
     for (let i = 0; i + 1 < pts.length; i += 1) {
       for (let j = 0; j + 1 < line.length; j += 1) {
         const a = pts[i];
@@ -1765,15 +1883,18 @@
     return out;
   }
   const onRun = (p, run) => Math.abs(p[run.h ? 1 : 0] - run.at) <= 0.5 && p[run.h ? 0 : 1] >= run.lo - 3 && p[run.h ? 0 : 1] <= run.hi + 3;
-  /* 这条折线和一条已经走好的线的交叉数：交点至少落在其中一段的中间，并且不在两条线共线重叠的部分（那是在汇合） */
-  function crossingsWith(pts, other) {
+  /* 这条折线和一条已经走好的线的交叉数：交点至少落在其中一段的中间，并且不在两条线共线重叠的部分（那是在汇合）。
+     skip 是相连点（圆点、圆环）的位置：落在它 3px 以内的交点不算，那是相接不是交叉（markMeetings 同一口径，v1.13） */
+  function crossingsWith(pts, other, skip) {
     const line = other.pts || other.route.pts;
+    if (bboxApart(pts, line)) return 0;              /* 外接矩形不搭界就没有交叉（性能修复） */
     const runs = sharedRuns(pts, line);
     let n = 0;
     for (let i = 0; i + 1 < pts.length; i += 1) {
       for (let j = 0; j + 1 < line.length; j += 1) {
         const p = segCross(pts[i], pts[i + 1], line[j], line[j + 1]);
         if (!p || (!segInside(p, pts[i], pts[i + 1]) && !segInside(p, line[j], line[j + 1]))) continue;
+        if (skip && skip.some((q) => nearPt(p, q, 3))) continue;
         if (!runs.some((run) => onRun(p, run))) n += 1;
       }
     }
@@ -1800,7 +1921,7 @@
   /* ===== 列出候选走法 =====
      xs、ys 是可以走竖线、横线的位置（v 是坐标，pen 越小越优先）。从少拐到多拐：
      直线 → 一次拐 → 两次拐（经通道）→ 三次拐（经走廊）→ 四次拐（绕开中间的卡）。
-     P0 是出口圆点、nE 是出来那一小段的方向；P1 是箭头尖、aN 是进去那一小段的方向 */
+     P0 是出线点、nE 是出来那一小段的方向；P1 是箭头尖、aN 是进去那一小段的方向 */
   function shapeCandidates(P0, nE, P1, aN, xs, ys) {
     const out = [[], [], [], [], []];                       /* 按拐弯数分开放 */
     const add = (pts, pen) => {
@@ -1880,9 +2001,13 @@
       if (got) got.pen = Math.min(got.pen, pen);
       else list.push({ v: v, pen: pen });
     };
-    const lanes = (ch, own) => {
+    const lanes = (ch, own, pen) => {
       const k = own ? (ctx.laneOf.get(own.owner + '|' + ch) || 0) : -1;      /* 这张卡在这条通道里排到的车道 */
-      for (let i = 0; i < 8; i += 1) push(xs, laneX(info, ch, i), k < 0 ? 300 : (i === k ? 0 : 300 + 40 * Math.abs(i - k)));
+      const base = pen === undefined ? 300 : pen;   /* 从上、下边出线的（没有自己的竖干车道），目标那一侧的通道给低些的加分（v1.13） */
+      /* 排到较高车道号时也要把那根（和它旁边一根）列进候选（v1.13）：不够 8 根就按需要多列几根，
+         超出通道范围的候选本来就会被 pathClear 挡掉 */
+      const n = Math.max(8, k + 2);
+      for (let i = 0; i < n; i += 1) push(xs, laneX(info, ch, i), k < 0 ? base : (i === k ? 0 : base + 40 * Math.abs(i - k)));
     };
     const es = plan.exit[0];
     const ns = plan.entry[0];
@@ -1894,7 +2019,9 @@
       const chE = es === 'r' ? f.col : (es === 'l' ? f.col - 1 : null);
       const chN = ns === 'l' ? t.col - 1 : (ns === 'r' ? t.col : null);
       if (chE !== null) lanes(chE, link.trunk);
-      if (chN !== null && chN !== chE) lanes(chN, null);
+      /* 从上、下边出的跨行线没有竖干车道，最后拐进端口的那根竖线全靠这条通道：加分给低些（不高于 100），
+         别让它比左右缘出线的走法多付上千分；其余照旧（v1.13） */
+      if (chN !== null && chN !== chE) lanes(chN, null, chE === null ? 100 : undefined);
       if (es === 't' || es === 'b' || ns === 't' || ns === 'b') {
         /* 从上、下出线或进线：列两侧的通道 */
         [f, t].forEach((c) => {
@@ -1915,10 +2042,11 @@
       }
       if (mine !== undefined) push(ys, mine, c === near ? 0 : 200);       /* 排给自己的车道不在上面几个里时也列上 */
     });
-    /* 卡片上下的空隙；同一行里的线还可以从这一行的上方、下方绕过去（虚线框内侧的留白） */
-    push(ys, f.bottom + LANE_EDGE, es === 'b' ? 0 : 200);
+    /* 卡片上下的空隙；同一行里的线还可以从这一行的上方、下方绕过去（虚线框内侧的留白）。
+       卡片底下有名称占位时（v1.13），贴着卡底的那条横线导引挪到占位下方安全距离处，不从占位里穿过，加分不变 */
+    push(ys, f.name ? f.name.y + f.name.h + ARROW_CLEAR : f.bottom + LANE_EDGE, es === 'b' ? 0 : 200);
     push(ys, f.y - LANE_EDGE, es === 't' ? 0 : 200);
-    push(ys, t.bottom + LANE_EDGE, 200);
+    push(ys, t.name ? t.name.y + t.name.h + ARROW_CLEAR : t.bottom + LANE_EDGE, 200);
     push(ys, t.y - LANE_EDGE, 200);
     if (f.row === t.row) {
       push(ys, f.rowTop - LANE_EDGE, 200);
@@ -1936,7 +2064,7 @@
     if (!alt) return null;
     return pathClear(
       [sidePoint(link.from, plan.exit[0], plan.exit[1], EXIT_GAP), sidePoint(link.to, plan.entry[0], plan.entry[1], TIP_GAP)],
-      ctx.units, [link.from.unit, link.to.unit]) ? null : alt;
+      ctx.units, [link.from.unit, link.to.unit], ctx.names, tailNames(link, plan, ctx.names)) ? null : alt;
   }
 
   /* ===== 排次序：通道里竖干的先后 =====
@@ -1953,6 +2081,21 @@
       const es = plan.exit[0];
       const detour = plan.pair === 'detour';
       const rightward = detour ? plan.entry[0] === 'r' : es === 'r';   /* 这张卡在通道的左边：出来的那小段从卡的边缘走到竖干 */
+      const ch = rightward ? f.col : f.col - 1;
+      /* 从右缘出的竖干（v1.13）：卡边到竖干的这一小段要留够 EXIT_RUN，车道号有下限——按卡的实际边缘算
+         （卡可能比列窄），取落在「卡右缘 + EXIT_GAP + EXIT_RUN」及更右的最小车道号。
+         同列绕行的竖干是第二段（第一段是竖的），不受这个限制。
+         进线同在这条通道里、从目标右缘进的（v1.13，和出口的下限对称；含同列绕行从右半区进的）：
+         竖干到目标右缘的最后一段要留够 ENTRY_RUN，下限取落在「目标右缘 + TIP_GAP + ENTRY_RUN」及更右的最小车道号。
+         从左缘进的（目标在通道右边）合这一条的车道在目标那侧的反方向，下限表达不了，
+         由走线时严、宽两遍的滤选去保证（tryPlan） */
+      const exitFloor = rightward && !detour
+        ? Math.max(0, Math.ceil((f.x + f.w + EXIT_GAP + EXIT_RUN - laneX(ctx.info, f.col, 0)) / LANE_GAP))
+        : 0;
+      const entryFloor = plan.entry[0] === 'r' && ch === t.col
+        ? Math.max(0, Math.ceil((t.x + t.w + TIP_GAP + ENTRY_RUN - laneX(ctx.info, t.col, 0)) / LANE_GAP))
+        : 0;
+      const laneFloor = Math.max(exitFloor, entryFloor);
       let y0;
       let y1;
       if (detour) {
@@ -1969,8 +2112,9 @@
       }
       link.trunk = {
         owner: f.specIdx + '|' + (detour ? 'd' + plan.entry[0] : es),
-        ch: rightward ? f.col : f.col - 1,
+        ch: ch,
         idx: idx,
+        kMin: laneFloor,
         lo: Math.min(y0, y1),
         hi: Math.max(y0, y1),
         hor: detour
@@ -2004,6 +2148,8 @@
       sorted.order.forEach((owner) => {
         let need = 0;
         sorted.keep.forEach((c) => { if (c.hi === owner && lane.has(c.lo)) need = Math.max(need, lane.get(c.lo) + 1); });
+        /* rightward 的竖干车道号不能低于下限（v1.13）：受约束时取「前一根 + 1」和下限里较大的 */
+        list.forEach((it) => { if (it.owner === owner) need = Math.max(need, it.kMin); });
         lane.set(owner, need);
       });
       lane.forEach((k, owner) => ctx.laneOf.set(owner + '|' + ch, k));
@@ -2037,12 +2183,23 @@
     links.forEach((link) => {
       const plan = link.plans[0];
       const own = link.trunk;
-      if (!own || plan.pair !== 'cross') return;
+      const es = plan.exit[0];
+      /* 跨行线在走廊里都有份：左右缘出线的按竖干的车道量位置；从上、下边出的没有竖干，
+         顺着走的方向量出口的 x（出口挪开名称占位后按挪过的算）（v1.13） */
+      if (!own && !(plan.pair === 'cross' && (es === 'b' || es === 't'))) return;
+      if (own && plan.pair !== 'cross') return;
       const cor = corridorNear(ctx.info, link.to.row, link.from.row);
       if (!cor) return;
       const dir = link.to.x > link.from.x ? 1 : -1;
+      let pos;
+      if (own) pos = dir * laneX(ctx.info, own.ch, ctx.laneOf.get(own.owner + '|' + own.ch) || 0);   /* 顺着走的方向量：越大越靠前 */
+      else {
+        const rawOff = link.exit2 && link.exit2.side === es ? link.exit2.off : plan.exit[1];
+        const off = dodgeName(link.from, es, rawOff);
+        pos = dir * sidePoint(link.from, es, off === null ? rawOff : off, EXIT_GAP)[0];
+      }
       cor.lane.set(link, {
-        pos: dir * laneX(ctx.info, own.ch, ctx.laneOf.get(own.owner + '|' + own.ch) || 0),   /* 顺着走的方向量：越大越靠前 */
+        pos: pos,
         dir: dir,
         above: link.from.row < link.to.row,
         rank: link.idx,
@@ -2069,12 +2226,18 @@
      仍然不通画虚线并在控制台提示 */
   function routeLink(link, ctx) {
     const own = [link.from.unit, link.to.unit];
-    let best = null;
-    for (let p = 0; p < link.plans.length; p += 1) {
-      const got = tryPlan(link, link.plans[p], p, ctx, own, false);
-      if (got && (!best || got.cost < best.cost)) best = got;
+    /* 先把名称占位当障碍走（v1.13）；全都走不通，按名称不算障碍再走一遍，穿过了名称记进 nameHits 并在控制台提示；
+       仍然不通才画虚线兜底。
+       网格寻路挪到最后关头（性能修复）：先把名称算不算障碍 × 首末段严不严格这四种组合的非网格走法都试完，
+       只要有一支过得了避障的候选（带交叉、重合的也算，和 v1.12 一样：带交叉的非网格走法优先于网格寻路）就不上网格；
+       四种组合下连一个候选都没有，才调通用正交寻路——先按名称算障碍，再按不算 */
+    let best = walkPlans(link, ctx, own, true);
+    if (!best) {
+      best = walkPlans(link, ctx, own, false) || gridPlans(link, ctx, own, true) || gridPlans(link, ctx, own, false);
+      const hits = best ? namesHitBy(best.pts, ctx.names, tailNames(link, best.plan, ctx.names)) : [];
+      /* 一处都没穿过就不用记 nameHits；控制台提示挪到画出来的时候打（addFlowArrow），routeLink 两轮各走一遍会打两遍（v1.13） */
+      if (best && hits.length) best.nameHits = hits;
     }
-    for (let p = 0; p < link.plans.length && !best; p += 1) best = tryPlan(link, link.plans[p], p, ctx, own, true);
     if (!best) {
       /* 还是不通：不画成穿过卡片的样子，画虚线 */
       const plan = link.plans[0];
@@ -2089,12 +2252,82 @@
     }
     return best;
   }
-  /* pi 是这套方案排在第几位：越靠后加分越多 */
-  function tryPlan(link, plan, pi, ctx, own, useGrid) {
+  /* 把几套端口方案的非网格走法都试一遍。withNames：名称占位算不算障碍。
+     先按「第一段 ≥ EXIT_RUN、最后一段 ≥ ENTRY_RUN」走（v1.13）：所有方案里都找不到不交叉、不重合的走法时才放宽，
+     改成「原来那一档的干净走法里两段中较短的那段最长的」。段加长不能以多绕远为代价：
+     严格那遍挑中的走法干净、又是排最前的那套方案、拐弯不超过 2 个时，放宽那遍翻不了盘，不跑这一遍（省时间）；
+     挑中的走法拐了 3 个以上的弯、或干净走法排在有罚分的后面几套时，跑一遍放宽的比代价
+     （拐弯、排位罚分 (pi + late) × PLAN_COST、长短都折在代价里，排位靠后的要先多付排位分，
+     跨行线「底边 / 顶边那套 2～3 拐压过左右缘那套 1 拐」靠的就是它），放宽那遍更便宜才换，一样便宜用严格那条；
+     严格那遍挑中的走法带交叉、重合时（不管它有没有干净走法），放宽那遍也要跑、也按代价比：
+     放宽那遍有更便宜的干净走法换干净的，没有就更便宜才换它挑出的兜底（兜底的挑法见 tryPlan）；
+     严格那遍连干净走法都没有时，放宽那遍有干净的就直接用（照旧不比代价），
+     两边都没有干净走法，兜底比严格挑中的便宜才换，一样便宜用严格那条。
+     网格寻路不在这里调（性能修复）：带交叉的非网格走法也优先于网格寻路，
+     四种组合（见 routeLink）的非网格候选全都没有时才上网格 */
+  function walkPlans(link, ctx, own, withNames) {
+    const strict = walkOnce(link, ctx, own, withNames, false);
+    if (!strict.best) return walkOnce(link, ctx, own, withNames, true).best;
+    if (strict.clean) {
+      /* 严格那遍挑中的走法本身就是干净的：排最前的那套方案、拐弯又不超过 2 个时，放宽那遍的干净走法
+         得从靠后的方案里翻盘（先多付排位分），拐弯上占不到这么大的便宜，一般不会更便宜，不用比（省时间）；
+         其余情形（拐了 3 个以上的弯、或干净走法排在后面几套）跑一遍放宽的比一比 */
+      if (!strict.best.cross && !strict.best.overlap) {
+        if (strict.best.pts.length - 2 <= 2 && strict.best.plan === link.plans[0]) return strict.best;
+        const relaxed = walkOnce(link, ctx, own, withNames, true);
+        if (relaxed.clean && relaxed.best.cost < strict.best.cost) return relaxed.best;
+        return strict.best;
+      }
+      /* 严格那遍有干净走法、但挑中的是更便宜的带交叉、重合走法：放宽那遍照跑，
+         更便宜的干净走法、更便宜的兜底都换，一样便宜（或更贵）用严格挑中的这条 */
+      const relaxed = walkOnce(link, ctx, own, withNames, true);
+      if (relaxed.best && relaxed.best.cost < strict.best.cost) return relaxed.best;
+      if (relaxed.alt && relaxed.alt.cost < strict.best.cost) return relaxed.alt;
+      return strict.best;
+    }
+    /* 严格那遍连一个干净走法都没有：放宽那遍有干净的就直接用；两边都没有，
+       兜底比严格挑中的便宜才换（兜底的挑法见 walkOnce、tryPlan），一样便宜用严格这条 */
+    const relaxed = walkOnce(link, ctx, own, withNames, true);
+    if (relaxed.best) return relaxed.best;
+    return relaxed.alt && relaxed.alt.cost < strict.best.cost ? relaxed.alt : strict.best;
+  }
+  /* 一遍：各套方案的非网格候选都试。relax：第一段、最后一段分别不到 EXIT_RUN / ENTRY_RUN 的收不收进来；
+     saw 是这一遍的记账：clean 记「见没见到过干净的走法」，alt 记放宽那遍挑不出干净走法时的兜底
+     （挑选规则见 tryPlan：同类候选里两段中较短的那段长的优先，跨类比代价），放宽与否按整个一遍算，不看最后挑中的那条。
+     通用正交寻路不在这遍里兜底（性能修复）：见 routeLink、gridPlans */
+  function walkOnce(link, ctx, own, withNames, relax) {
+    let best = null;
+    const saw = { clean: false, alt: null };
+    for (let p = 0; p < link.plans.length; p += 1) {
+      const got = tryPlan(link, link.plans[p], p, ctx, own, false, withNames, relax, saw);
+      if (got && (!best || got.cost < best.cost)) best = got;
+    }
+    if (best) saw.clean = saw.clean || (!best.cross && !best.overlap);
+    return { best: best, alt: saw.alt, clean: saw.clean };
+  }
+  /* 最后关头的通用正交寻路：四种组合的非网格走法连一个过得了避障的候选都没有时才到这里（性能修复）。
+     几套端口方案按先后试，寻到一套就算数（和原来 walkOnce 里的网格兜底一样）。withNames：名称占位算不算障碍 */
+  function gridPlans(link, ctx, own, withNames) {
+    for (let p = 0; p < link.plans.length; p += 1) {
+      const got = tryPlan(link, link.plans[p], p, ctx, own, true, withNames, false, null);
+      if (got) return got;
+    }
+    return null;
+  }
+  /* pi 是这套方案排在第几位：越靠后加分越多。relax、saw 见 walkOnce */
+  function tryPlan(link, plan, pi, ctx, own, useGrid, withNames, relax, saw) {
     const es = plan.exit[0];
-    const exitOff = link.exit2 && es === link.exit2.side && plan.pair !== 'back' ? link.exit2.off : plan.exit[1];
+    const rawOff = link.exit2 && es === link.exit2.side && plan.pair !== 'back' ? link.exit2.off : plan.exit[1];
+    /* 名称占位算障碍的这一遍：出口、入口避开本卡的名称占位（第二个出口同样），放不下这套方案不可用；
+       不算障碍的那一遍用原始的口（v1.13）——portPlans 里避不开而「删掉」的方案，这一遍还能找回来。
+       同列上下正对的直线（straightOnly）是卡片的尾巴，口保持原位，允许穿过两端卡自己的名称占位 */
+    const dodge = withNames && !plan.straightOnly;
+    const exitOff = dodge ? dodgeName(link.from, es, rawOff) : rawOff;
+    if (exitOff === null) return null;
+    const entry = dodge ? dodgePort(link.to, plan.entry) : plan.entry;
+    if (entry === null) return null;
     const P0 = sidePoint(link.from, es, exitOff, EXIT_GAP);
-    const P1 = sidePoint(link.to, plan.entry[0], plan.entry[1], TIP_GAP);
+    const P1 = sidePoint(link.to, entry[0], entry[1], TIP_GAP);
     const nE = SIDE_OUT[es];
     /* 对着的两个口差着不到一小段（锚点挪过、两张卡宽高不同）：两个口取中间的位置，线仍是直的 */
     if (plan.pair === 'fwd' || plan.pair === 'back') {
@@ -2103,20 +2336,53 @@
     }
     const aN = [-SIDE_OUT[plan.entry[0]][0], -SIDE_OUT[plan.entry[0]][1]];
     const guide = guideLines(link, plan, ctx);
+    const names = withNames ? ctx.names : null;            /* 名称占位和画布内容一样是障碍；豁免的是同列直线的「尾巴」 */
+    const exempt = tailNames(link, plan, ctx.names);
     let best = null;
     if (useGrid) {
-      const pts = gridRoute(P0, nE, P1, aN, guide, own, link, ctx);
+      const pts = gridRoute(P0, nE, P1, aN, guide, own, link, ctx, names, exempt);
       if (pts) best = { pts: pts, plan: plan, P0: P0, P1: P1, cross: 0, cost: 0 };
     } else {
-      /* 拐弯少的那一档里有不交叉、不重合的走法就只在这一档里挑；这一档非要交叉（或重合）不可时，多拐几档但不交叉的走法也拿出来比 */
+      /* 拐弯少的那一档里有不交叉、不重合的走法就只在这一档里挑；这一档非要交叉（或重合）不可时，多拐几档但不交叉的走法也拿出来比。
+         出口出来、进目标之前只要要拐弯，第一段至少 EXIT_RUN、最后一段至少 ENTRY_RUN（v1.13；直线不受影响）：不到的候选先不要，
+         严、宽两遍什么时候各跑一遍由 walkPlans 定，放宽的这一档里选两段中较短的那段最长的 */
       const groups = shapeCandidates(P0, nE, P1, aN, guide.xs, guide.ys);
+      const firstRun = (c) => Math.abs(c.pts[1][0] - c.pts[0][0]) + Math.abs(c.pts[1][1] - c.pts[0][1]);
+      const lastRun = (c) => {
+        const p = c.pts[c.pts.length - 1];
+        const q = c.pts[c.pts.length - 2];
+        return Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]);
+      };
       groups.slice(0, plan.straightOnly ? 1 : groups.length).some((group) => {
         group.forEach((c) => {
-          if (!pathClear(c.pts, ctx.units, own)) return;
+          if (!relax && c.bends > 0 && (firstRun(c) < EXIT_RUN - 0.5 || lastRun(c) < ENTRY_RUN - 0.5)) return;
+          if (!pathClear(c.pts, ctx.units, own, names, exempt)) return;
           const cross = countCross(c.pts, link, ctx);
           const overlap = countOverlap(c.pts, P0, P1, link, ctx);
-          const cost = cross * CROSS_COST + overlap * OVERLAP_COST + c.bends * BEND_COST + pi * PLAN_COST + c.pen + c.len;
-          if (!best || cost < best.cost) best = { pts: c.pts, plan: plan, P0: P0, P1: P1, cross: cross, overlap: overlap, cost: cost };
+          const clean = !cross && !overlap;
+          const cost = cross * CROSS_COST + overlap * OVERLAP_COST + c.bends * BEND_COST + (pi + (plan.late || 0)) * PLAN_COST + c.pen + c.len;
+          if (clean && saw) saw.clean = true;
+          if (relax) {
+            const run = Math.min(firstRun(c), lastRun(c));
+            /* 放宽：有干净的走法只挑干净的，第一、最后两段里较短的那段最长的优先（一样长按原来的代价）；
+               没有干净走法时记一条兜底（saw.alt，见 walkPlans）：同一套方案、同样拐弯、
+               同样交叉数、同样重合数的候选算同一类，同类的两段中短的那段长的优先（一样长按代价）；
+               不同类的按代价比——一次重合的代价是一次交叉的八倍（OVERLAP_COST 对 CROSS_COST），
+               交叉、重合的总数少不代表代价低（一处重合比两处交叉贵） */
+            if (clean) {
+              if (!best || run > best.run + 0.5 || (Math.abs(run - best.run) <= 0.5 && cost < best.cost)) {
+                best = { pts: c.pts, plan: plan, P0: P0, P1: P1, cross: cross, overlap: overlap, cost: cost, run: run };
+              }
+            } else if (saw && (!saw.alt
+              || (saw.alt.plan !== plan || saw.alt.cross !== cross
+                || saw.alt.overlap !== overlap || saw.alt.bends !== c.bends
+                ? cost < saw.alt.cost
+                : run > saw.alt.run + 0.5 || (Math.abs(run - saw.alt.run) <= 0.5 && cost < saw.alt.cost)))) {
+              saw.alt = { pts: c.pts, plan: plan, P0: P0, P1: P1, cross: cross, overlap: overlap, cost: cost, run: run, bends: c.bends };
+            }
+          } else if (!best || cost < best.cost) {
+            best = { pts: c.pts, plan: plan, P0: P0, P1: P1, cross: cross, overlap: overlap, cost: cost };
+          }
         });
         return !!best && !best.cross && !best.overlap;
       });
@@ -2206,15 +2472,25 @@
   }
 
   /* 通用正交寻路：网格线取卡片四周留好安全距离的位置，加上通道、走廊里的车道。拐一次弯按 300px 计，
-     压到一条已经走好的线按 1500px 计。只在上面几种走法都走不通时才用 */
-  function gridRoute(P0, nE, P1, aN, guide, own, link, ctx) {
-    const S = [P0[0] + nE[0] * 40, P0[1] + nE[1] * 40];          /* 出来的那一小段先走完 */
+     压到一条已经走好的线按 1500px 计。只在四种组合的非网格走法都走不通时才用（见 gridPlans）。
+     出来那一小段先按 EXIT_RUN 试（v1.13），寻不到路再按原来的 40；进去的那一小段不变 */
+  function gridRoute(P0, nE, P1, aN, guide, own, link, ctx, names, exempt) {
+    return gridSearch(P0, nE, P1, aN, guide, own, link, ctx, names, exempt, EXIT_RUN + EXIT_GAP)
+      || gridSearch(P0, nE, P1, aN, guide, own, link, ctx, names, exempt, 40);
+  }
+  function gridSearch(P0, nE, P1, aN, guide, own, link, ctx, names, exempt, stub) {
+    const S = [P0[0] + nE[0] * stub, P0[1] + nE[1] * stub];      /* 出来的那一小段先走完 */
     const G = [P1[0] + aN[0] * 40, P1[1] + aN[1] * 40];          /* 找到这儿，再走进去那一小段 */
     const gx = [S[0], G[0]];
     const gy = [S[1], G[1]];
     ctx.units.forEach((u) => {
       gx.push(u.x - ARROW_CLEAR - 6, u.x + u.w + ARROW_CLEAR + 6);
       gy.push(u.y - ARROW_CLEAR - 6, u.y + u.h + ARROW_CLEAR + 6);
+    });
+    (names || []).forEach((r) => {                               /* 名称占位的边也进网格（豁免的「尾巴」不列） */
+      if (!r || (exempt && exempt.indexOf(r) >= 0)) return;
+      gx.push(r.x - ARROW_CLEAR - 6, r.x + r.w + ARROW_CLEAR + 6);
+      gy.push(r.y - ARROW_CLEAR - 6, r.y + r.h + ARROW_CLEAR + 6);
     });
     guide.xs.forEach((l) => gx.push(l.v));
     guide.ys.forEach((l) => gy.push(l.v));
@@ -2237,6 +2513,10 @@
       const b = [X[x + dx], Y[y + dy]];
       let ok = true;
       for (let i = 0; i < ctx.units.length && ok; i += 1) ok = !lineHitsRect(a, b, ctx.units[i], ARROW_CLEAR);
+      for (let i = 0; names && i < names.length && ok; i += 1) {
+        const r = names[i];
+        if (r && !(exempt && exempt.indexOf(r) >= 0)) ok = !lineHitsRect(a, b, r, ARROW_CLEAR);
+      }
       passMemo.set(k, ok);
       return ok;
     };
@@ -2308,14 +2588,104 @@
     const path = [];
     for (let k = goal; k !== undefined; k = from.get(k)) path.unshift(posOf.get(k).slice());
     const pts = tidy([P0].concat(path, [P1])).pts;
-    return pathClear(pts, ctx.units, own) && !countOverlap(pts, P0, P1, link, ctx) ? pts : null;
+    return pathClear(pts, ctx.units, own, names, exempt) && !countOverlap(pts, P0, P1, link, ctx) ? pts : null;
+  }
+
+  /* ===== 归并：汇到同一个入口的线尽早并成一条干线（v1.13）=====
+     几支线汇到同一张卡的同一个人口时，各自在走廊里占一条车道、并排走到入口前才叠到一起：这里把后走的支线
+     贴到先走的线上——两支之间有同方向、共线平行的段（横对横、竖对竖），沿线重叠够长（≥ MERGE_RUN）就并：
+     贴的那段挪到对方的车道上（前一段顺着原来的方向伸长或缩短，缩短后剩下的长度要够），
+     从重叠开始的地方起逐点改成对方的点，一直到箭头尖。
+     并出来的折线要过 tidy、每段 ≥ MIN_SEG、避得开画布内容和名称占位、不新增交叉、不和不相连的线重合，
+     和对方共线 ≥ MERGE_RUN 才算并上；可行的配对里选共用最长的（并列取横向偏移最小的）。
+     出口也相同的（同一张卡引出的）不并、虚线兜底的不并、既不同源也不同目标的不并。
+     只改 pts（记进 route.merge），不再重走线；交汇处的圆点、圆环由 markMeetings 照常标 */
+  function mergeSameEntry(lines, ctx) {
+    const MERGE_RUN = 160;                     /* 并线要满足：沿线方向重叠（并好后共线）至少这么长 */
+    const groups = [];                         /* 按入口分组：P1 相距 2px 以内算同一个口 */
+    lines.forEach((link) => {
+      if (link.route.fallback) return;
+      const g = groups.find((grp) => nearPt(grp.p1, link.route.P1, 2));
+      if (g) g.links.push(link);
+      else groups.push({ p1: link.route.P1.slice(), links: [link] });
+    });
+    groups.forEach((grp) => {
+      if (grp.links.length < 2) return;
+      const members = grp.links.slice().sort((p, q) => p.rank - q.rank || p.idx - q.idx);
+      const done = [members[0]];               /* 先走的是干线；后面的每支不管并没并成，都算「已经处理过的」 */
+      members.slice(1).forEach((link) => {
+        const mine = link.route.pts;
+        const tipL = mine[mine.length - 1];
+        let best = null;
+        done.forEach((trunk) => {
+          if (nearPt(link.route.P0, trunk.route.P0, 2)) return;            /* 出口也相同：同一张卡引出的，不并 */
+          if (link.from !== trunk.from && link.to !== trunk.to) return;    /* 既不同源也不同目标的永远不并 */
+          const theirs = trunk.route.pts;
+          const tipT = theirs[theirs.length - 1];
+          /* 试这支的第 s 段（s ≥ 1，前一段还在）贴到对方第 t 段的车道上 */
+          for (let s = 1; s + 1 < mine.length; s += 1) {
+            const a = mine[s];
+            const b = mine[s + 1];
+            const h = a[1] === b[1];
+            const k = h ? 0 : 1;               /* 沿线方向的坐标 */
+            const m = h ? 1 : 0;               /* 车道所在的坐标 */
+            const dL = Math.sign(b[k] - a[k]);
+            if (!dL) continue;
+            for (let t = 0; t + 1 < theirs.length; t += 1) {
+              const c = theirs[t];
+              const d = theirs[t + 1];
+              if ((c[1] === d[1]) !== h) continue;                         /* 横对横、竖对竖 */
+              const dT = Math.sign(d[k] - c[k]);
+              if (dT !== dL) continue;                                     /* 同方向走 */
+              if ((tipL[k] - a[k]) * dL <= 0 || (tipT[k] - c[k]) * dT <= 0) continue;    /* 都朝着箭头尖走 */
+              const lo = Math.max(Math.min(a[k], b[k]), Math.min(c[k], d[k]));
+              const hi = Math.min(Math.max(a[k], b[k]), Math.max(c[k], d[k]));
+              if (hi - lo < MERGE_RUN) continue;                           /* 沿线重叠不够长 */
+              const prev = mine[s - 1];
+              if (prev[k] !== a[k]) continue;                              /* 前一段得和这段垂直 */
+              const dPrev = Math.sign(a[m] - prev[m]);
+              const prevLen = (c[m] - prev[m]) * dPrev;                    /* 挪到对方车道后前一段的长度 */
+              /* 挪过去的点要在前一段的前方（只能顺着原来的方向伸到对方的车道上）；
+                 出口出来的第一段要保持 EXIT_RUN，其余段缩短后剩下的至少 MIN_SEG */
+              if (!dPrev || prevLen < (s === 1 ? EXIT_RUN : MIN_SEG)) continue;
+              /* 交汇点：顺着走的方向刚进入重叠的地方。从这儿起逐点改成对方的点，一直到箭头尖 */
+              const at = dL > 0 ? lo : hi;
+              const moved = h ? [a[0], c[1]] : [c[0], a[1]];
+              const joint = h ? [at, c[1]] : [c[0], at];
+              const joined = tidy(mine.slice(0, s).concat([moved], [joint], theirs.slice(t + 1))).pts;
+              /* 并出来的折线要过得了这些检查，有一项不行就不并这一对 */
+              let ok = true;
+              for (let i = 0; ok && i + 1 < joined.length; i += 1) {
+                ok = Math.abs(joined[i + 1][0] - joined[i][0]) + Math.abs(joined[i + 1][1] - joined[i][1]) >= MIN_SEG;
+              }
+              if (ok) ok = pathClear(joined, ctx.units, [link.from.unit, link.to.unit], ctx.names, tailNames(link, link.route.plan, ctx.names));
+              if (ok) ok = countCross(joined, link, ctx) <= countCross(mine, link, ctx);    /* 不新增交叉 */
+              if (ok) ok = !countOverlap(joined, link.route.P0, link.route.P1, link, ctx);  /* 不和不相连的线重合 */
+              const shared = ok ? sharedRuns(joined, theirs).reduce((mx, r) => Math.max(mx, r.hi - r.lo), 0) : 0;
+              if (ok && shared < MERGE_RUN) ok = false;                    /* 和对方共线要够长 */
+              if (!ok) continue;
+              /* 可行的配对里选共用最长的（并列取横向偏移最小的） */
+              const off = Math.abs(c[m] - a[m]);
+              if (!best || shared > best.shared + 0.5 || (Math.abs(shared - best.shared) <= 0.5 && off < best.off)) {
+                best = { pts: joined, into: trunk.idx, at: joint, shared: shared, off: off };
+              }
+            }
+          }
+        });
+        if (best) {
+          link.route.pts = best.pts;
+          link.route.merge = { into: best.into, at: [round2(best.at[0]), round2(best.at[1])] };
+        }
+        done.push(link);
+      });
+    });
   }
 
   /* ===== 标交汇点 =====
      相连：两条线共线重叠（共用出口、入口或一段线）。重叠段的一头，一支拐走或到头、另一支接着直走，
      或者两支从这里拐向不同的方向，就是一个相连点：两线画实心圆点，三线及以上画空心圆环，画在排在最前面的那条线上。
      交叉：不相连的线相交。每一处交叉里排在最前面的那条线直走，其余的线在这里让路——画跨线弧；
-     三线以上交叉、同一条线上挨着的交叉、压在转角或出口圆点上的改成断口。排在前面 = 主线在前、先写的在前 */
+     三线以上交叉、同一条线上挨着的交叉、压在转角或紧挨出口的改成断口。排在前面 = 主线在前、先写的在前 */
   function markMeetings(lines) {
     const joints = [];
     const addJoint = (p, a, b) => {
@@ -2389,14 +2759,10 @@
         ev.hop = !ev.many;
         if (l.events.some((other) => other !== ev && nearPt(other.p, ev.p, HOP_R * 3))) ev.hop = false;              /* 挨着的交叉 */
         l.route.pts.forEach((v, i) => {
-          if (i === 0 && nearPt(v, ev.p, ARROW_CORNER + 6)) ev.hop = false;                                    /* 出口圆点旁边 */
+          if (i === 0 && nearPt(v, ev.p, ARROW_CORNER + 6)) ev.hop = false;                                    /* 紧挨着出口的那一小段 */
           if (i > 0 && i + 1 < l.route.pts.length && nearPt(v, ev.p, ARROW_CORNER + HOP_R)) ev.hop = false;      /* 转角上 */
         });
       });
-    });
-    /* 出口：实心小圆点。几支线共用一个出口的只记一个 */
-    lines.forEach((l) => {
-      if (!marks.some((m) => m.kind === 'exit' && nearPt(m.p, l.route.P0, 2))) marks.push({ p: [l.route.P0[0], l.route.P0[1]], kind: 'exit', r: 4, owner: l });
     });
     return marks;
   }
@@ -2530,7 +2896,7 @@
   }
   /* 放文字。从箭头尖往回逐段找，贴着靠箭头尖的那一头，离箭头尖（或线段另一头）LABEL_ANCHOR；
      先上方（竖线先右侧），是禁区再下方（左侧）；一行放得下就不折，两头都碰到禁区或线段两头才开始折行（竖排折成几列）；
-     箭头尖那一头两侧都不行时沿这段线往回挪。禁区：画布内容、和别的线的空间重叠处、交汇点、已放好的文字。
+     箭头尖那一头两侧都不行时沿这段线往回挪。禁区：画布内容、和别的线的空间重叠处、别的线的线身、交汇点、已放好的文字。
      都不行时退回箭头尖那一头、垫画布底色压在自己的线上 */
   function placeArrowLabel(link, ctx) {
     const text = link.text === undefined || link.text === null ? '' : String(link.text);
@@ -2538,8 +2904,26 @@
     if (!text || pts.length < 2) return null;
     const chars = Array.from(text);
     const oneW = labelTextWidth(text) + 12;
+    /* 别的线的线身也不能压（v1.13）：文字放上去会被别人的线穿过。禁区带（link.bad）只盖
+       和别的线空间交叠的地方，文字挪出带子以后还可能正好停在别人的线上。
+       和这支线同一对出入口的线除外（画在一起，文字挨着排，见 labelForbidden）。
+       先把每条线的包盒和段矩形算好，挑位时先看包盒（多数候选一步就排掉） */
+    const strokes = (ctx.done || []).filter((o) => o !== link && o.route
+      && !(nearPt(o.route.P0, link.route.P0, 2) && nearPt(o.route.P1, link.route.P1, 2)))
+      .map((o) => {
+        const ps = o.route.pts;
+        const bb = { x: Math.min.apply(null, ps.map((p) => p[0])), y: Math.min.apply(null, ps.map((p) => p[1])), w: 0, h: 0 };
+        bb.w = Math.max.apply(null, ps.map((p) => p[0])) - bb.x;
+        bb.h = Math.max.apply(null, ps.map((p) => p[1])) - bb.y;
+        return {
+          bb: bb,
+          segs: ps.slice(0, -1).map((p, i) => ({ x: Math.min(p[0], ps[i + 1][0]), y: Math.min(p[1], ps[i + 1][1]), w: Math.abs(ps[i + 1][0] - p[0]), h: Math.abs(ps[i + 1][1] - p[1]) })),
+        };
+      });
     const clear = (b) => !ctx.units.some((u) => rectsHit(b, u, ARROW_LABEL_GAP))
+      && !(ctx.names || []).some((u) => rectsHit(b, u, ARROW_LABEL_GAP))      /* 文字也不压名称占位（v1.13） */
       && !link.bad.some((r) => rectsHit(b, r, 2))
+      && !strokes.some((st) => rectsHit(b, st.bb, 4) && st.segs.some((r) => rectsHit(b, r, 3)))   /* 不压别的线的线身（外扩 3px） */
       && !ctx.placed.some((p) => rectsHit(b, p, 8))
       && ctx.marks.every((m) => {
         const cx = Math.max(b.x, Math.min(m.p[0], b.x + b.w));
@@ -2602,13 +2986,13 @@
   }
 
   /* ===== 画出来 ===== */
-  /* 画一支线：路径、标记（出口圆点、分叉圆点、圆环）、箭头尖、文字。画法记在 el._arrow 上，导出图片、导出 HTML 画布据此重绘 */
+  /* 画一支线：路径、标记（分叉圆点、圆环）、箭头尖、文字。画法记在 el._arrow 上，导出图片、导出 HTML 画布据此重绘 */
   function addFlowArrow(link, ctx) {
     const pad = 12;                            /* 箭头和文字四周留的余量 */
     const route = link.route;
     const pts = route.pts;
     const lab = link.label;
-    const marks = ctx.marks.filter((m) => (m.kind === 'exit' ? nearPt(m.p, route.P0, 2) : m.owner === link));
+    const marks = ctx.marks.filter((m) => m.owner === link);
     const xs = pts.map((p) => p[0]).concat(marks.map((m) => m.p[0]), lab ? [lab.x, lab.x + lab.w] : []);
     const ys = pts.map((p) => p[1]).concat(marks.map((m) => m.p[1]), lab ? [lab.y, lab.y + lab.h] : []);
     const left = Math.floor(Math.min.apply(null, xs) - pad);
@@ -2664,25 +3048,38 @@
       head: head,
       label: lab ? { x: round2(lab.x - left), y: round2(lab.y - top), w: round2(lab.w), h: lab.h, rows: lab.rows, vertical: lab.vertical, side: lab.side, onLine: lab.onLine } : null,
     };
-    window.画布连线.push({
+    /* 记录里的交叉数和 markMeetings 一个口径：落在相连点（圆点、圆环）3px 以内的交点不算（v1.13）。
+       走线时算代价用的 countCross 保持原样——那时相连点还没标出来，口径变了会改走线结果 */
+    const joints = ctx.marks.filter((m) => m.kind === 'dot' || m.kind === 'ring').map((m) => m.p);
+    const cross = ctx.done.reduce((n, other) => (other !== link && other.route ? n + crossingsWith(pts, other.route, joints) : n), 0);
+    const rec = {
       from: link.from.num, to: link.to.num, text: link.text, main: !!link.main,
       exit: { side: route.plan.exit[0], p: route.P0.slice() }, entry: { side: route.plan.entry[0], p: route.P1.slice() },
       fromUnit: link.from.unit, toUnit: link.to.unit,
       pts: pts.map((p) => [round2(p[0]), round2(p[1])]), bends: pts.length - 2,
-      cross: countCross(pts, link, ctx), fallback: !!route.fallback,
+      cross: cross, fallback: !!route.fallback,
       marks: marks.map((m) => ({ kind: m.kind, p: m.p.slice() })),
       events: link.events.map((ev) => ({ p: ev.p.slice(), hop: ev.hop })),
       label: lab,
-    });
+    };
+    /* 名称不算障碍的第二遍才走通的线，记下穿过了哪些卡的名称占位，并在控制台提示一遍
+       （提示原来在 routeLink 里，第一轮、第二轮重走各打一遍会重复，挪到这里 v1.13） */
+    if (route.nameHits) {
+      rec.nameHits = route.nameHits;
+      console.warn('[画布] 连线穿过了卡片名称：' + (link.from.num || '') + ' → ' + (link.to.num || '') + ' ' + (link.text || ''));
+    }
+    /* 并线信息（v1.13）：这支线贴到了哪支干线上、从哪里开始共线 */
+    if (route.merge) rec.merge = route.merge;
+    window.画布连线.push(rec);
   }
 
   /* 画一个流程框里的全部连线。
      links：{ from, to, text, color, main }（main 是清单里的「箭头」，其余是「分支」）；
-     info：{ units 不穿过的画布内容, colX, colW 列的位置和宽度, maxCol 最后一列, gap 列间距, corridors 行与行之间的走廊 } */
+     info：{ units 不穿过的画布内容, names 卡片名称占位（也不穿过）, colX, colW 列的位置和宽度, maxCol 最后一列, gap 列间距, corridors 行与行之间的走廊 } */
   function drawFlowArrows(links, info) {
     links = links.filter((link) => link.from !== link.to);
     if (!links.length) return;
-    const ctx = { info: info, units: info.units, done: [], laneOf: new Map(), corridorOf: new Map(), marks: [], placed: [] };
+    const ctx = { info: info, units: info.units, names: info.names || [], done: [], laneOf: new Map(), corridorOf: new Map(), marks: [], placed: [] };
     links.forEach((link, i) => {
       link.idx = i;
       link.plans = portPlans(link, ctx.units);
@@ -2709,6 +3106,7 @@
        （第一轮先走的线当时还看不见后走的线，可能占了让后面非交叉不可的位置） */
     order.forEach((i) => reroute(links[i], ctx));
     const lines = links.filter((link) => link.route);
+    mergeSameEntry(lines, ctx);              /* 汇到同一个入口的线尽早并成一条干线（v1.13） */
     ctx.marks = markMeetings(lines);
     window.画布连线.marks = (window.画布连线.marks || []).concat(ctx.marks.map((m) => ({ kind: m.kind, p: m.p.slice(), r: m.r })));
     lines.forEach((link) => { link.bad = labelForbidden(link, lines); });
@@ -2821,7 +3219,7 @@
       '<div style="position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;background:var(--bg);font:15px/2 var(--font-sans),sans-serif;color:var(--text-secondary);text-align:center;">' +
       '没找到页面清单文件 <b>页面清单.js</b><br>请确认它和 index.html 在同一文件夹，里面定义了 window.画布清单</div>');
   } else {
-    document.title = (manifest.标题 || 'MO 画布') + ' · 模板v1.12';
+    document.title = (manifest.标题 || 'MO 画布') + ' · 模板v1.13';
     buildDrawer(manifest);
     /* 先收每页的宽高，再按页卡宽度量标注高度，最后一次性排版。
        等得久（网络慢）才给提示；个别页面第一次没加载完时会重试，重试后还没结果的先按兜底尺寸排版，
@@ -2986,7 +3384,7 @@
       });
       if (el._arrow) {
         /* 流程箭头（v1.12）：画法在画的时候记在 el._arrow 上，这里直接取，不重新解析 DOM。
-           dots 是标记：出口圆点、分叉圆点（kind exit / dot，实心）和圆环（kind ring，画布底色填充、描边） */
+           dots 是标记：分叉圆点（kind dot，实心）和圆环（kind ring，画布底色填充、描边） */
         const m = el._arrow;
         return Object.assign(boxOf(el), {
           rows: m.label ? m.label.rows : [],
@@ -3174,7 +3572,7 @@
     });
     arrows.forEach((a) => {
       (a.dots || []).forEach((dot) => {
-        /* 标记：出口圆点、分叉圆点（实心）；多线相连的圆环（画布底色填充、描边）。线宽放大时（缩小导出）标记跟着放大 */
+        /* 标记：分叉圆点（实心）；多线相连的圆环（画布底色填充、描边）。线宽放大时（缩小导出）标记跟着放大 */
         const ring = dot.kind === 'ring';
         ctx.beginPath();
         ctx.arc(a.x + dot.x, a.y + dot.y, Math.max(dot.r, lw * (ring ? 1.8 : 1.25)), 0, Math.PI * 2);
@@ -3604,7 +4002,7 @@
         bounds,
         snapshots: Object.fromEntries(snapshotData),
       });
-      const html = window.画布导出HTML.build(scene, { theme: collectThemeVars(), strings: EXPORT.viewer, version: 'v1.12' });
+      const html = window.画布导出HTML.build(scene, { theme: collectThemeVars(), strings: EXPORT.viewer, version: 'v1.13' });
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const now = new Date();
       const pad = (n) => String(n).padStart(2, '0');

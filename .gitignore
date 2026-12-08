@@ -6,6 +6,10 @@
 node_modules/
 scripts/package-lock.json
 
+# 打包出来的发布压缩包（scripts/build-release.js 生成）：发到 GitHub Releases，不进仓库
+releases/*
+!releases/README.md
+
 # 系统与编辑器
 .DS_Store
 Thumbs.db
