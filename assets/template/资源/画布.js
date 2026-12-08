@@ -1636,7 +1636,7 @@
      底边上的出口、入口避开本卡的名称占位（按放大 8 倍的占位算），挪到占位右边 24px 处，放不下就不从底边出、进（尾巴除外）。
      走法：直线 → 一次拐 → 经通道的折线 → 跨行走廊（含从侧面进）→ 绕开中间的卡；出口出来、进目标之前只要要拐弯，
      第一段至少 160px（EXIT_RUN）、最后一段至少 160px（ENTRY_RUN），
-     空间不够、免不了交叉时才放宽，放宽取拐弯最少那一档里两段中较短的那段最长的；免不了交叉时按代价挑（拐弯、交叉重合、长短折在代价里，
+     空间不够、免不了交叉时才放宽，放宽取拐弯最少那一档里「第一段、最后一段、到旁边并行线的间距三者里最小」大的；免不了交叉时按代价挑（拐弯、交叉重合、长短折在代价里，
      同样拐弯同样交叉里短的那段长的优先），比严格那遍挑中的便宜才用；都走不通时用通用正交寻路，仍不通画虚线并在控制台提示。
      障碍：只走卡片之间的空隙，名称占位也是障碍；所有走法都得穿名称时才穿过去并提示，实在不通画虚线，不静默穿过卡片。
      同列上下正对着的竖直直线（尾巴）保持正中，允许经过起点卡、终点卡（连同标注卡）自己的名称。
@@ -2254,7 +2254,7 @@
   }
   /* 把几套端口方案的非网格走法都试一遍。withNames：名称占位算不算障碍。
      先按「第一段 ≥ EXIT_RUN、最后一段 ≥ ENTRY_RUN」走（v1.13）：所有方案里都找不到不交叉、不重合的走法时才放宽，
-     改成「原来那一档的干净走法里两段中较短的那段最长的」。段加长不能以多绕远为代价：
+     改成「原来那一档的干净走法里第一段、最后一段、到旁边并行线的间距三者里最小的那条」。段加长不能以多绕远为代价：
      严格那遍挑中的走法干净、又是排最前的那套方案、拐弯不超过 2 个时，放宽那遍翻不了盘，不跑这一遍（省时间）；
      挑中的走法拐了 3 个以上的弯、或干净走法排在有罚分的后面几套时，跑一遍放宽的比代价
      （拐弯、排位罚分 (pi + late) × PLAN_COST、长短都折在代价里，排位靠后的要先多付排位分，
@@ -2293,7 +2293,7 @@
   }
   /* 一遍：各套方案的非网格候选都试。relax：第一段、最后一段分别不到 EXIT_RUN / ENTRY_RUN 的收不收进来；
      saw 是这一遍的记账：clean 记「见没见到过干净的走法」，alt 记放宽那遍挑不出干净走法时的兜底
-     （挑选规则见 tryPlan：同类候选里两段中较短的那段长的优先，跨类比代价），放宽与否按整个一遍算，不看最后挑中的那条。
+     （挑选规则见 tryPlan：同类候选里第一段、最后一段、到旁边并行线段的间距三者里最小的大者优先，跨类比代价），放宽与否按整个一遍算，不看最后挑中的那条。
      通用正交寻路不在这遍里兜底（性能修复）：见 routeLink、gridPlans */
   function walkOnce(link, ctx, own, withNames, relax) {
     let best = null;
@@ -2345,7 +2345,7 @@
     } else {
       /* 拐弯少的那一档里有不交叉、不重合的走法就只在这一档里挑；这一档非要交叉（或重合）不可时，多拐几档但不交叉的走法也拿出来比。
          出口出来、进目标之前只要要拐弯，第一段至少 EXIT_RUN、最后一段至少 ENTRY_RUN（v1.13；直线不受影响）：不到的候选先不要，
-         严、宽两遍什么时候各跑一遍由 walkPlans 定，放宽的这一档里选两段中较短的那段最长的 */
+         严、宽两遍什么时候各跑一遍由 walkPlans 定，放宽的这一档里按「第一段、最后一段、到旁边并行线段的间距三者里最小」大的优先 */
       const groups = shapeCandidates(P0, nE, P1, aN, guide.xs, guide.ys);
       const firstRun = (c) => Math.abs(c.pts[1][0] - c.pts[0][0]) + Math.abs(c.pts[1][1] - c.pts[0][1]);
       const lastRun = (c) => {
@@ -2353,6 +2353,7 @@
         const q = c.pts[c.pts.length - 2];
         return Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]);
       };
+      const others = relax ? parallelOthers(P0, P1, link, ctx) : null;      /* 放宽才需要：一套方案把「旁边线」挑一遍 */
       groups.slice(0, plan.straightOnly ? 1 : groups.length).some((group) => {
         group.forEach((c) => {
           if (!relax && c.bends > 0 && (firstRun(c) < EXIT_RUN - 0.5 || lastRun(c) < ENTRY_RUN - 0.5)) return;
@@ -2363,10 +2364,10 @@
           const cost = cross * CROSS_COST + overlap * OVERLAP_COST + c.bends * BEND_COST + (pi + (plan.late || 0)) * PLAN_COST + c.pen + c.len;
           if (clean && saw) saw.clean = true;
           if (relax) {
-            const run = Math.min(firstRun(c), lastRun(c));
-            /* 放宽：有干净的走法只挑干净的，第一、最后两段里较短的那段最长的优先（一样长按原来的代价）；
+            const run = Math.min(firstRun(c), lastRun(c), nearParallelGap(c.pts, others));
+            /* 放宽：有干净的走法只挑干净的，第一段、最后一段、到旁边并行线段的间距三者里最小的大者优先（一样按原来的代价）；
                没有干净走法时记一条兜底（saw.alt，见 walkPlans）：同一套方案、同样拐弯、
-               同样交叉数、同样重合数的候选算同一类，同类的两段中短的那段长的优先（一样长按代价）；
+               同样交叉数、同样重合数的候选算同一类，同类的三者里最小的大者优先（一样按代价）；
                不同类的按代价比——一次重合的代价是一次交叉的八倍（OVERLAP_COST 对 CROSS_COST），
                交叉、重合的总数少不代表代价低（一处重合比两处交叉贵） */
             if (clean) {
@@ -2404,6 +2405,71 @@
       n += sharedRuns(pts, other.route.pts).filter((run) => run.hi - run.lo > 1).length;
     });
     return n;
+  }
+  /* 放宽遍用：把「不算画在一起」的已走好的线挑出来（起点、终点都相同的不算——判定和 placeArrowLabel 里的 strokes 一致，
+     那几支会并成干线，文字挨着排），每条的外接盒和描好的段（{ h, at, lo, hi }）缓存在 route 上，一套方案只挑一遍 */
+  const gapSegs = new WeakMap();
+  function parallelOthers(P0, P1, link, ctx) {
+    const out = [];
+    const done = ctx.done;
+    for (let s = 0; s < done.length; s += 1) {
+      const other = done[s];
+      if (other === link || !other.route) continue;
+      if (nearPt(other.route.P0, P0, 2) && nearPt(other.route.P1, P1, 2)) continue;    /* 画在一起的线（共用两口）不算 */
+      let got = gapSegs.get(other.route);
+      if (!got) {
+        const line = other.route.pts;
+        let x0 = line[0][0], x1 = x0, y0 = line[0][1], y1 = y0;
+        for (let j = 1; j < line.length; j += 1) {
+          if (line[j][0] < x0) x0 = line[j][0]; else if (line[j][0] > x1) x1 = line[j][0];
+          if (line[j][1] < y0) y0 = line[j][1]; else if (line[j][1] > y1) y1 = line[j][1];
+        }
+        const segs = [];
+        for (let j = 0; j + 1 < line.length; j += 1) {
+          const c = line[j];
+          const d = line[j + 1];
+          const h = c[1] === d[1];
+          segs.push({ h: h, at: h ? c[1] : c[0], lo: h ? Math.min(c[0], d[0]) : Math.min(c[1], d[1]), hi: h ? Math.max(c[0], d[0]) : Math.max(c[1], d[1]) });
+        }
+        got = { x0: x0, x1: x1, y0: y0, y1: y1, segs: segs };
+        gapSegs.set(other.route, got);
+      }
+      out.push(got);
+    }
+    return out;
+  }
+  /* 放宽遍用：这条候选折线到「旁边并行线段」的最近距离。others 是 parallelOthers 挑好的已走好的线；
+     只和方向相同的段（都是竖的或都是横的）比，取垂直方向上的间距；只统计两者在延伸方向上有重叠、并且间距小于 EXIT_RUN 的；
+     外接盒不搭界的线先挡掉（和 bboxApart 一个口径）。几乎重合（间距 3px 内）的不算——那是共线共用的干线，另有规则。
+     没有这样的并行线段时按 EXIT_RUN 算，等于不起作用 */
+  function nearParallelGap(pts, others) {
+    let best = EXIT_RUN;
+    let ax0 = pts[0][0], ax1 = ax0, ay0 = pts[0][1], ay1 = ay0;
+    for (let i = 1; i < pts.length; i += 1) {
+      if (pts[i][0] < ax0) ax0 = pts[i][0]; else if (pts[i][0] > ax1) ax1 = pts[i][0];
+      if (pts[i][1] < ay0) ay0 = pts[i][1]; else if (pts[i][1] > ay1) ay1 = pts[i][1];
+    }
+    for (let s = 0; s < others.length; s += 1) {
+      const o = others[s];
+      if (ax1 < o.x0 || o.x1 < ax0 || ay1 < o.y0 || o.y1 < ay0) continue;
+      const segs = o.segs;
+      for (let i = 0; i + 1 < pts.length; i += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const h = a[1] === b[1];
+        const at = h ? a[1] : a[0];
+        const lo = h ? Math.min(a[0], b[0]) : Math.min(a[1], b[1]);
+        const hi = h ? Math.max(a[0], b[0]) : Math.max(a[1], b[1]);
+        for (let j = 0; j < segs.length; j += 1) {
+          const t = segs[j];
+          if (t.h !== h) continue;
+          const gap = Math.abs(at - t.at);
+          if (gap >= best || gap >= EXIT_RUN || gap <= 3) continue;
+          if (Math.min(hi, t.hi) - Math.max(lo, t.lo) > 0) best = gap;
+        }
+      }
+    }
+    return best;
   }
 
   /* 全部线的交叉数，加上和不相连的线重合的段数（重合按 OVERLAP_COST 折成交叉数） */
