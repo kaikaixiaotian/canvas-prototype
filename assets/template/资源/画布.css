@@ -46,14 +46,24 @@
 
 
   /* ===== canvas viewport ===== */
+  /* 光标：默认箭头（普通拖动不平移）；按住 Ctrl/⌘ 显示「可抓取」（画布-交互.js
+     加 chord 类），拖动中「抓取中」（核心加 panning 类 / body 加 is-panning） */
   .canvas-viewport {
     position: fixed;
     inset: 0;
     overflow: hidden;
-    cursor: grab;
+    cursor: default;
   }
+  .canvas-viewport.chord { cursor: grab; }
   .canvas-viewport.panning { cursor: grabbing; }
   body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: none !important; }
+
+  /* ===== 触屏：画布页不让浏览器自己缩放、不发生过卷 =====
+     touch-action 限平移：浏览器不会在画布页上捏合缩放、双击缩放（画布有自己的缩放）；
+     画布空白处的触摸由核心的 touchstart preventDefault 接管（单指平移、双指捏合自己算），
+     卡片 iframe 里只有「落在滚动区上的单指」放行给浏览器原生滚动（见 画布桥.js）。
+     overscroll-behavior: none：画布页不出现过卷，不触发下拉刷新和左右滑动前进后退 */
+  html, body { touch-action: pan-x pan-y; overscroll-behavior: none; }
 
   .canvas-world {
     position: absolute;
@@ -66,348 +76,72 @@
   .canvas-viewport {
     --grid-color: rgba(255,255,255,0.04);
   }
+  /* 滚轮连续缩放、拖拽平移进行中（引擎加 is-gesturing）：去掉点阵背景图，
+     背景的重排挪到停稳后做一次，手势期间少一大块栅格开销 */
+  .canvas-viewport.is-gesturing {
+    background: none !important;
+  }
 
-  /* ===== draggable elements ===== */
+  /* ===== 画布元素（页卡、虚线框、画布大标题、连线；不可拖动，点击穿透到画布平移） ===== */
   .canvas-el {
     position: absolute;
-    cursor: grab;
+    cursor: default;
     transition: box-shadow var(--transition-normal), transform var(--transition-fast);
   }
-  .canvas-el:hover { z-index: 10; }
-  .canvas-el.dragging {
-    cursor: grabbing;
-    z-index: 999;
-    box-shadow: var(--shadow-drag) !important;
-    transform: scale(1.01);
-    transition: none;
+  /* ===== 触屏没有 hover：卡片和画布的悬停效果只在能悬停的设备（鼠标 / 触控板）上生效 =====
+     触屏上轻点一下，浏览器会把点到的元素链标成 :hover、保持到下一次点别处（卡片滚动区上的
+     轻点拦不掉：那一次要交给浏览器原生滚动，随后的兼容鼠标事件照常派发）。不按设备区分，
+     点过的卡片会一直浮着、快捷键提示会一直挂在手机上。卡片浮起（下面两条）和画布快捷键
+     提示（.canvas-viewport:hover ~ .top-right-cluster .kbd-hint）、缩放按钮的悬停反馈都包在 (hover: hover) 里；
+     工具栏 / 目录抽屉 / 导出按钮的悬停反馈保持原样 */
+  @media (hover: hover) {
+    .canvas-el:hover { z-index: 10; }
   }
 
-  /* ===== section header ===== */
-  .section-header {
-    position: absolute;
-    pointer-events: none;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    white-space: nowrap;
-  }
-  .section-header .section-num {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    color: var(--accent);
-    opacity: 0.8;
-  }
-  .section-header .section-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--text-tertiary);
-  }
-  .section-header .section-line {
-    flex: none;
-    width: 48px;
-    height: 1px;
-    background: linear-gradient(90deg, var(--accent) 0%, transparent 100%);
-    opacity: 0.3;
-  }
-
-  /* ===== title ===== */
-  .canvas-title {
-    position: absolute;
-    pointer-events: none;
-    font-weight: 700;
-    line-height: 1.1;
-    letter-spacing: -0.025em;
-    color: var(--text);
-  }
-
-  /* ===== text block ===== */
-  .canvas-text {
-    position: absolute;
-    line-height: 1.7;
-    letter-spacing: 0.005em;
-    color: var(--text-secondary);
-    min-width: 200px;
-    max-width: 560px;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  /* ===== tag ===== */
-  .canvas-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 14px;
-    border-radius: 100px;
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: 0.02em;
-    color: var(--text-secondary);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    transition: border-color var(--transition-fast), background var(--transition-fast);
-    white-space: nowrap;
-  }
-  .canvas-tag:hover {
-    border-color: var(--border-hover);
-    background: var(--surface-raised);
-  }
-  .canvas-tag .tag-dot {
-    width: 5px; height: 5px;
-    border-radius: 50%;
-    background: var(--accent);
-    flex-shrink: 0;
-  }
-
-  /* ===== context card ===== */
-  .context-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sm);
-    overflow: hidden;
-    min-width: 220px;
-    transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
-  }
-  .context-card:hover {
-    border-color: var(--border-hover);
-    box-shadow: var(--shadow-md);
-  }
-  .context-card .card-head {
-    padding: 16px 20px 12px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .context-card .card-head .head-indicator {
-    width: 3px;
-    height: 16px;
-    border-radius: 2px;
-    background: var(--accent);
-    flex-shrink: 0;
-  }
-  .context-card .card-head h3 {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--text);
-  }
-  .context-card .card-content {
-    padding: 0 20px 20px;
-    font-size: 13px;
-    line-height: 1.7;
-    color: var(--text-secondary);
-  }
-  .context-card .card-content ul {
-    list-style: none;
-    padding: 0;
-  }
-  .context-card .card-content li {
-    padding: 4px 0;
-    padding-left: 12px;
-    position: relative;
-  }
-  .context-card .card-content li::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 11px;
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: var(--text-tertiary);
-  }
-
-  /* ===== design system card ===== */
-  .ds-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sm);
-    overflow: hidden;
-    transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
-  }
-  .ds-card:hover {
-    border-color: var(--border-hover);
-    box-shadow: var(--shadow-md);
-  }
-  .ds-card .ds-head {
-    padding: 16px 20px 12px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--text-tertiary);
-  }
-  .ds-card .ds-body {
-    padding: 0 20px 20px;
-  }
-
-  /* color type */
-  .ds-card .color-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
-    gap: 8px;
-  }
-  .ds-card .color-chip {
-    aspect-ratio: 1;
-    border-radius: var(--radius-sm);
-    position: relative;
-    transition: transform var(--transition-fast);
-  }
-  .ds-card .color-chip:hover { transform: scale(1.08); }
-  .ds-card .color-chip .chip-label {
-    position: absolute;
-    bottom: -18px;
-    left: 50%;
-    transform: translateX(-50%);
-    font-family: var(--font-mono);
-    font-size: 9px;
-    color: var(--text-tertiary);
-    white-space: nowrap;
-  }
-
-  /* typography type */
-  .ds-card .type-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .ds-card .type-row {
-    display: flex;
-    align-items: baseline;
-    gap: 16px;
-  }
-  .ds-card .type-label {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    color: var(--text-tertiary);
-    min-width: 36px;
-    flex-shrink: 0;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-  .ds-card .type-sample {
-    color: var(--text);
-    line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* ===== color swatch (standalone) ===== */
-  .color-swatch-group {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 20px;
-  }
-  .swatch-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-  }
-  .swatch-circle {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255,255,255,0.08);
-    transition: transform var(--transition-fast), box-shadow var(--transition-fast);
-  }
-  .swatch-circle:hover {
-    transform: scale(1.1);
-    box-shadow: var(--shadow-md);
-  }
-  .swatch-name {
-    font-size: 10px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    text-align: center;
-  }
-  .swatch-hex {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    color: var(--text-tertiary);
-    text-align: center;
-  }
-
-  /* ===== type sample (standalone) ===== */
-  .type-sample-group {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    min-width: 400px;
-  }
-  .type-sample-row {
-    display: flex;
-    align-items: baseline;
-    gap: 20px;
-  }
-  .type-sample-meta {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    color: var(--text-tertiary);
-    min-width: 48px;
-    flex-shrink: 0;
-    letter-spacing: 0.04em;
-  }
-  .type-sample-text {
-    color: var(--text);
-    line-height: 1.25;
-  }
-
-  /* ===== note (sticky) ===== */
-  .canvas-note {
-    background: var(--note-bg);
-    border: 1px solid var(--note-border);
-    border-radius: var(--radius-md);
-    padding: 16px 18px;
-    min-width: 200px;
-    max-width: 300px;
-    box-shadow: var(--shadow-sm);
-    transition: box-shadow var(--transition-normal), transform var(--transition-fast);
-  }
-  .canvas-note:hover {
-    box-shadow: var(--shadow-md);
-  }
-  .canvas-note .note-tag {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--accent);
-    opacity: 0.7;
-    margin-bottom: 8px;
-  }
-  .canvas-note .note-body {
-    font-size: 13px;
-    line-height: 1.65;
-    color: var(--text-secondary);
-  }
+  /* ===== Ctrl/⌘ 按着（画布-交互.js 给 world 加 is-chord-pan）=====
+     卡片 iframe 不接收鼠标：按下直接落在父页面、平移走核心原生路径（chord 时
+     光标可抓取）。样式表里的规则能压过页面桥写在 iframe 内联样式上的
+     pointer-events:auto；panHold 让它保持到这次指针松开（拖动中途松开 Ctrl
+     不会把事件漏回 iframe） */
+  #world.is-chord-pan iframe { pointer-events: none !important; }
+  #world.is-chord-pan .canvas-el,
+  #world.is-chord-pan .design-page,
+  #world.is-chord-pan .design-page:hover { cursor: grab; }
 
   /* ===== design page ===== */
+  /* 阴影收小 + 自身隔离（contain: paint 让卡片成为独立的绘制块，栅格任务明显变少；
+     它裁的是后代的绘制，不裁元素自己的阴影，卡片下方的名称在卡片元素上、也不受影响） */
   .design-page {
     background: #fff;
     border-radius: var(--radius-md);
     overflow: hidden;
-    box-shadow: var(--shadow-lg);
+    box-shadow: 0 2px 8px rgba(0,0,0,.18);
     transition: box-shadow var(--transition-normal);
+    contain: paint;
   }
-  .design-page:hover {
-    box-shadow: 0 16px 56px rgba(0,0,0,0.5), 0 6px 16px rgba(0,0,0,0.35);
-    cursor: pointer;
+  @media (hover: hover) {
+    .design-page:hover {
+      box-shadow: 0 4px 14px rgba(0,0,0,.26);
+      cursor: pointer;
+    }
   }
-  .design-page .page-content {
+  /* ===== 懒加载占位：iframe 还没创建的卡片，明显的灰底 + 页面名称居中显示，和已加载的白底页面卡一眼区分 ===== */
+  .page-ph {
     width: 100%;
     height: 100%;
+    background: #a9a7a2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 24px;
+  }
+  .page-ph-name {
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: rgba(0,0,0,0.5);
   }
   .page-label {
     position: absolute;
@@ -509,20 +243,6 @@
     stroke-dasharray: 6 6;
   }
 
-  /* ===== diagram ===== */
-  .canvas-diagram {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-    box-shadow: var(--shadow-sm);
-  }
-  .canvas-diagram .diagram-content {
-    width: 100%;
-    height: 100%;
-    padding: 20px;
-  }
-
   /* ===== zoom controls ===== */
   .zoom-controls {
     position: fixed;
@@ -549,9 +269,11 @@
     justify-content: center;
     transition: background var(--transition-fast), color var(--transition-fast);
   }
-  .zoom-btn:hover {
-    background: rgba(255,255,255,0.06);
-    color: var(--text);
+  @media (hover: hover) {
+    .zoom-btn:hover {
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+    }
   }
   .zoom-btn:active {
     background: rgba(255,255,255,0.03);
@@ -585,11 +307,30 @@
     -webkit-backdrop-filter: blur(12px);
   }
 
-  /* ===== export image (top-right) ===== */
-  .export-launcher {
+  /* ===== 右上角操作行：快捷键提示行 + 导出按钮排成一行 =====
+     fixed 在原导出按钮的位置（top 20 / right 24），flex 布局让提示行右缘始终贴着按钮左缘
+     （间距 12px、垂直居中），按钮文字换语言宽度变了也对齐——都不用脚本量宽。
+     max-width 防止窄窗口时整行伸出屏幕左缘、压住左上角目录按钮：目录按钮实测宽 99.5px
+     （left 20，窄屏 12；条目数再多一位数也不超 115px），左缘留到 144px 处有余量。
+     容器自己不接收鼠标（隐藏时和空隙处不挡画布悬停），按钮和诊断文字收回事件 */
+  .top-right-cluster {
     position: fixed;
     top: 20px; right: 24px;
     z-index: 1200;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: calc(100vw - 168px);
+    pointer-events: none;
+  }
+
+  /* ===== export image (top-right) ===== */
+  /* 按钮在右上角操作行（.top-right-cluster）里排快捷键提示右侧，高度 38px、
+     视觉位置不变；flex-shrink: 0 保证按钮永不被压缩（否则窄窗口下「导出」两个字
+     中间会被折行、标签裁字）。容器 pointer-events: none，按钮自己收回事件 */
+  .export-launcher {
+    pointer-events: auto;
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -720,39 +461,25 @@
   .export-toast.is-error { border-color: rgba(200,155,108,0.55); color: var(--text); }
   .export-toast a { color: var(--accent); white-space: nowrap; }
 
-  /* ===== 读取页面尺寸的提示：画布正中，网络慢要等的时候才出现 ===== */
-  .canvas-hint {
-    position: fixed;
-    left: 50%;
-    top: 50%;
-    z-index: 900;
-    transform: translate(-50%, -50%);
-    padding: 10px 16px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-md);
-    color: var(--text-secondary);
-    font-size: 13px;
-    line-height: 20px;
-    pointer-events: none;
-  }
-
   /* ===== keyboard hint ===== */
-  /* 右上角留给「导出图片」按钮，快捷键提示排在其下方 */
+  /* 快捷键提示行在右上角操作行（.top-right-cluster）里排「导出」按钮左侧，同一行、
+     垂直居中；性能诊断和「页面不加载」提醒跟在行尾 */
   .kbd-hint {
-    position: fixed;
-    top: 66px; right: 24px;
-    z-index: 100;
     font-size: 10px;
     color: var(--text-tertiary);
     display: flex;
     gap: 12px;
+    min-width: 0;
+    overflow: hidden;
     opacity: 0;
     transition: opacity 0.4s ease;
     pointer-events: none;
   }
-  .canvas-viewport:hover ~ .kbd-hint { opacity: 1; }
+  @media (hover: hover) {
+    .canvas-viewport:hover ~ .top-right-cluster .kbd-hint { opacity: 1; }
+  }
+  /* 缩放低于懒加载门槛（引擎加 is-forced）：「页面不加载」提醒出现，整行提示不用悬停也可见 */
+  .kbd-hint.is-forced { opacity: 1; }
   .kbd-hint kbd {
     font-family: var(--font-mono);
     padding: 2px 6px;
@@ -761,15 +488,46 @@
     border-radius: 4px;
     font-size: 10px;
   }
-  /* ===== 画布内嵌页视图固定 =====
-     独立页用 body[data-view] 切换 MO / 消息视图；画布嵌入后没有 body 上下文，
-     因此按页面前缀固定可见视图，避免 MO 页面同时显示消息视图。 */
-  .pg-mo .view-msg,
-  .pg-single-jump .view-msg,
-  .pg-multi-jump .view-msg,
-  .pg-detail .view-msg { display: none !important; }
-  .pg-msg .view-mo { display: none !important; }
-
+  /* 行内项放不下时省略号收缩（诊断项本来就有同样的一套）；flex-shrink: 10 让
+     快捷键提示和诊断先收缩，行尾的「页面不加载」提醒最后才动 */
+  .kbd-hint > span:not(.is-zoom-hint) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 10;
+  }
+  /* 性能诊断（渲染方式 / 存活页面数）：跟在快捷键提示后面，悬停可看完整渲染器字符串 */
+  .kbd-hint .diag-info {
+    pointer-events: auto;
+    cursor: help;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .kbd-hint .diag-info[hidden] { display: none; }
+  /* 「页面不加载」提醒：小徽章样式，和普通提示区分；允许折行——窄窗口整行放不下时
+     它折成两行而不是被省略号截断，is-forced 时完整可见（overflow-wrap 让它的
+     最小宽度不卡在整句上，flex 才能把它压到提示行的盒子里） */
+  .kbd-hint .diag-info.is-zoom-hint {
+    padding: 2px 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text-secondary);
+    cursor: default;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* 窄窗口依次收起次要的项：≤600px 先收性能诊断（快捷键提示还在），
+     ≤520px 再收快捷键提示，只剩「页面不加载」提醒（is-forced 时可见） */
+  @media (max-width: 600px) {
+    .kbd-hint .diag-info:not(.is-zoom-hint) { display: none; }
+  }
+  @media (max-width: 520px) {
+    .kbd-hint > span:not(.diag-info) { display: none; }
+  }
   /* ===== project directory drawer ===== */
   .dir-launcher {
     position: fixed;
@@ -1000,6 +758,17 @@
     font-size: 9.5px;
     letter-spacing: 0;
   }
+  /* 组内小标题（「原型」一组末尾的「未分组」）：分隔线加一行小字 */
+  .dir-subhead {
+    margin: 10px 9px 4px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    color: var(--text-tertiary);
+  }
 
   .dir-item {
     display: flex;
@@ -1125,3 +894,352 @@
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
+
+  /* ===== 笔记区（画布-笔记.js）：紧贴在被选中卡片右侧的 Markdown 笔记面板 =====
+     放在 #world 里跟画布一起缩放平移。不带 canvas-el class：取景（fitView /
+     fitAllView）、导出（collectScene）和测试都以 .canvas-el 找卡，面板不能混进去。
+     z-index 30 高于卡片（悬停时 10）；user-select: text 盖过画布页的全局禁选；
+     touch-action: pan-y 让面板上的手指交给浏览器原生滚内容（画布核心为它留了例外）。
+     ② 紧贴原型：左边不留间距，和原型之间只用一条深灰竖线区分（border-left 2px，
+     深灰 #4b4b4b / 底色偏暗时浅灰 #8c8c8c，由 画布-笔记.js 按底色明暗写入
+     --np-divider——两种底色上都和面板 / 原型区分得开）；靠原型那一侧不留圆角，
+     阴影只往右侧投，且用 clip-path 把左边缘之外的溢出裁掉（inset 左分量 0 =
+     左边线之外不画，原型右缘上不会压出暗渐变）。① 底色跟页面右缘（画布-笔记.js
+     写入 --np-bg / --np-fg，取不到时默认白底深字），文字 / 线条 / 代码块底 / 链接
+     全部从这对颜色派生（color-mix），浅底深字、深底浅字都成立 */
+  .note-panel {
+    --np-bg: #ffffff;
+    --np-fg: #1f1f1f;
+    --np-divider: #4b4b4b;
+    --np-line: color-mix(in srgb, var(--np-fg) 14%, transparent);
+    position: absolute;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    background: var(--np-bg);
+    border: 1px solid var(--border-hover);
+    border-left: 2px solid var(--np-divider);
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    box-shadow: 10px 0 26px rgba(0,0,0,0.35), 3px 0 10px rgba(0,0,0,0.28);
+    clip-path: inset(-60px -60px -60px 0);
+    overflow: hidden;
+    user-select: text;
+    -webkit-user-select: text;
+    touch-action: pan-y;
+    cursor: auto;
+  }
+  .note-panel[hidden] { display: none; }
+  .note-panel-head {
+    flex: 0 0 auto;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--np-line);
+  }
+  .note-panel-crumb {
+    font-size: 11px;
+    line-height: 16px;
+    color: color-mix(in srgb, var(--np-fg) 62%, transparent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-panel-name {
+    margin-top: 3px;
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 600;
+    color: var(--np-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-panel-key {
+    margin-top: 5px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 15px;
+    color: color-mix(in srgb, var(--np-fg) 55%, transparent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--np-fg) 20%, transparent) transparent;
+  }
+  .note-panel-body::-webkit-scrollbar { width: 8px; }
+  .note-panel-body::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--np-fg) 20%, transparent);
+    background-clip: padding-box;
+  }
+  .note-panel-body::-webkit-scrollbar-track { background: transparent; }
+  .note-panel-empty {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 16px;
+    text-align: center;
+  }
+  .note-panel-empty-title { font-size: 13px; line-height: 19px; color: color-mix(in srgb, var(--np-fg) 82%, transparent); }
+  .note-panel-empty-hint { max-width: 300px; font-size: 11px; line-height: 17px; color: color-mix(in srgb, var(--np-fg) 58%, transparent); }
+  .note-panel-foot {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 9px 16px 11px;
+    border-top: 1px solid var(--np-line);
+  }
+  .note-panel-foot:empty { display: none; }
+  .note-panel-foot p { font-size: 11px; line-height: 16px; color: color-mix(in srgb, var(--np-fg) 60%, transparent); }
+  .note-panel-foot .note-panel-missing { color: color-mix(in srgb, var(--accent, #c89b6c) 60%, var(--np-fg)); }
+
+  /* ===== 笔记正文：笔记渲染.js 输出的元素样式 =====
+     字号按「面板通常在 50%–90% 的画布缩放下阅读」定：正文 16px、行高 1.7，
+     标题相应更大（67% 缩放下正文约 10.7px 屏幕字号）；颜色全部从 --np-fg /
+     --np-bg 派生，浅底深字、深底浅字都成立 */
+  .note-panel-body .note-md { font-size: 16px; line-height: 1.7; color: var(--np-fg); word-break: break-word; }
+  .note-panel-body .note-md > :first-child { margin-top: 0; }
+  .note-panel-body .note-md > :last-child { margin-bottom: 0; }
+  .note-panel-body .note-md h1,
+  .note-panel-body .note-md h2,
+  .note-panel-body .note-md h3,
+  .note-panel-body .note-md h4,
+  .note-panel-body .note-md h5,
+  .note-panel-body .note-md h6 { margin: 16px 0 10px; font-weight: 600; line-height: 1.45; color: var(--np-fg); }
+  .note-panel-body .note-md h1 { font-size: 26px; }
+  .note-panel-body .note-md h2 { font-size: 22px; }
+  .note-panel-body .note-md h3 { font-size: 19px; }
+  .note-panel-body .note-md h4 { font-size: 17px; }
+  .note-panel-body .note-md h5 { font-size: 16px; }
+  .note-panel-body .note-md h6 { font-size: 16px; color: color-mix(in srgb, var(--np-fg) 78%, transparent); }
+  .note-panel-body .note-md p { margin: 10px 0; }
+  .note-panel-body .note-md ul,
+  .note-panel-body .note-md ol { margin: 10px 0; padding-left: 26px; }
+  .note-panel-body .note-md li { margin: 3px 0; }
+  .note-panel-body .note-md blockquote {
+    margin: 8px 0;
+    padding: 6px 12px;
+    border-left: 3px solid color-mix(in srgb, var(--accent, #c89b6c) 55%, var(--np-fg));
+    background: color-mix(in srgb, var(--np-fg) 5%, transparent);
+    color: color-mix(in srgb, var(--np-fg) 82%, transparent);
+  }
+  .note-panel-body .note-md blockquote p { margin: 2px 0; }
+  .note-panel-body .note-md pre {
+    margin: 10px 0;
+    padding: 10px 12px;
+    background: color-mix(in srgb, var(--np-fg) 7%, var(--np-bg));
+    border: 1px solid var(--np-line);
+    border-radius: var(--radius-sm);
+    overflow-x: auto;
+  }
+  .note-panel-body .note-md code { font-family: var(--font-mono); font-size: 13.5px; }
+  .note-panel-body .note-md pre code { padding: 0; background: none; border: 0; }
+  .note-panel-body .note-md p code,
+  .note-panel-body .note-md li code,
+  .note-panel-body .note-md td code,
+  .note-panel-body .note-md th code,
+  .note-panel-body .note-md h1 code,
+  .note-panel-body .note-md h2 code,
+  .note-panel-body .note-md h3 code,
+  .note-panel-body .note-md h4 code,
+  .note-panel-body .note-md h5 code,
+  .note-panel-body .note-md h6 code {
+    padding: 1px 5px;
+    background: color-mix(in srgb, var(--np-fg) 8%, var(--np-bg));
+    border: 1px solid var(--np-line);
+    border-radius: 4px;
+  }
+  .note-panel-body .note-md table { border-collapse: collapse; margin: 10px 0; max-width: 100%; font-size: 15px; display: block; overflow-x: auto; }
+  .note-panel-body .note-md th,
+  .note-panel-body .note-md td { border: 1px solid color-mix(in srgb, var(--np-fg) 18%, transparent); padding: 5px 9px; text-align: left; }
+  .note-panel-body .note-md th { background: color-mix(in srgb, var(--np-fg) 6%, transparent); font-weight: 600; }
+  .note-panel-body .note-md hr { margin: 12px 0; border: 0; border-top: 1px solid color-mix(in srgb, var(--np-fg) 20%, transparent); }
+  .note-panel-body .note-md a { color: color-mix(in srgb, var(--accent, #c89b6c) 45%, var(--np-fg)); }
+  .note-panel-body .note-md img { max-width: 100%; }
+  .note-panel-body .note-md del { color: color-mix(in srgb, var(--np-fg) 55%, transparent); }
+
+  /* ===== 蓝框 + 角标（画布-笔记.js 的装饰层）：由画布渲染，可以超出原型范围 =====
+     页面只上报几何（canvas-notes-geometry），这里画成 #world 里的 DOM：跟缩放平移、
+     不带 canvas-el class、z-index 40 高于卡片也高于面板——贴着页面边缘的角标要
+     完整露出来。装饰层自身 pointer-events:none，只有角标的命中区收指针 */
+  .note-decor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 40;
+    pointer-events: none;
+  }
+  /* 蓝框：选中矩形外侧 3px 的 2px 蓝边 + 一圈很淡的白边（深色底上也看得见）；
+     被滚动区裁掉的部分由 画布-笔记.js 用 clip-path 裁掉 */
+  .note-frame {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #1677ff;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.6);
+    pointer-events: none;
+  }
+  .note-frame[hidden] { display: none; }
+  /* 角标：wrap 定位在锚点（圆心）上；视觉圆 20px 画布坐标（缩放很小时跟着变小是
+     预期的），命中区直径 --hz 由画布-笔记.js 随缩放同步（屏幕上 max(28, 20×zoom+8)px）：
+     缩放小时保底点得中，放大时跟着视觉圆变大、外圈也在命中区里。角标用不带语义的
+     div（不设 tabindex），不用 button：手指 / 鼠标从角标上起手拖动照常进画布的平移
+     手势 */
+  .note-badge-wrap {
+    position: absolute;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+  .note-badge-hit {
+    position: absolute;
+    /* 尺寸 = var(--hz)（画布坐标，画布-笔记.js 按 max(28, 20×zoom + 8) / zoom 随缩放
+       同步）：屏幕上始终 max(28, 20×zoom + 8)px。不再用固定 scale(1 / zoom)——那个
+       在放大时把命中区压得比视觉圆还小，200% 时外圈按下会落进卡片 iframe */
+    width: calc(var(--hz, 28) * 1px);
+    height: calc(var(--hz, 28) * 1px);
+    left: calc(var(--hz, 28) * -0.5px);
+    top: calc(var(--hz, 28) * -0.5px);
+    border-radius: 50%;
+    background: transparent;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .note-badge {
+    position: absolute;
+    left: -10px;
+    top: -10px;
+    width: 20px;
+    height: 20px;
+    box-sizing: border-box;
+    border: 1px solid #bfbfbf;
+    border-radius: 50%;
+    background: transparent;
+    color: #bfbfbf;
+    font: 600 12px/18px system-ui, sans-serif;
+    text-align: center;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .note-badge-hit:hover + .note-badge,
+  .note-badge-hit:active + .note-badge { border-color: #8c8c8c; color: #8c8c8c; }
+
+  /* ===== 就地编辑（画布-笔记编辑.js，约定第 11 节）：面板头部右侧的保存状态
+     和「清空」===== 没有「编辑 / 保存 / 取消」按钮：点进正文就地编辑（编辑器
+     由 画布-笔记编辑.js 挂进面板正文），保存是自动的。新样式都挂在 .note-panel
+     的子元素上：#notePanel 的 className 必须仍然严格等于 "note-panel"（取景 /
+     导出 / 测试都以 .canvas-el 找卡、以 note-panel 面板名找面板） */
+  .note-panel-headside {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+  }
+  .note-panel-savestate {
+    font-size: 11px;
+    line-height: 18px;
+    color: color-mix(in srgb, var(--np-fg) 62%, transparent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .note-panel-savestate[hidden] { display: none; }
+  .note-panel-clear {
+    flex: 0 0 auto;
+    padding: 3px 12px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--np-fg);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--np-fg) 32%, transparent);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+  .note-panel-clear:hover { background: color-mix(in srgb, var(--np-fg) 8%, transparent); }
+  .note-panel-clear.is-armed { color: #e5504f; border-color: #e5504f; }
+  .note-panel-clear[hidden] { display: none; }
+  .note-panel-foot .note-panel-online { color: color-mix(in srgb, #d48806 60%, var(--np-fg)); }
+
+  /* ===== 段级编辑的阅读态标记与超宽滚动（约定 12.1 / 12.2）=====
+   * 阅读态的块级单元外层 .note-block（data-u / data-type），列表项 li[data-u]
+   * （内容在 .note-li-body 里，子列表跟在后面）。列表 / 表格 / 代码块的内层
+   * .note-block-scroll 做 overflow-x: auto（长网址、长词保持完整——word-break /
+   * overflow-wrap 恢复 normal，中文按字换行不受影响；放不下时这一块自己横向
+   * 滚动，纵向不裁切），外层不裁切；编辑列表项时 画布-笔记编辑.js 给这一块的
+   * 内层加 .note-block-noscroll（气泡不被内层裁掉），结束恢复。片段 iframe 在
+   * 画布的面板里 pointer-events: none（内容高度自适应、不需要在里面滚动；单击
+   * 片段就是单击它所在的单元；导出的 HTML 用同一份渲染结果，不受这个类影响）。
+   * 单元内部的间距与第一期整篇渲染保持一致：每块的首元素去上边距、末元素去
+   * 下边距 */
+  .note-panel-body .note-md .note-block { margin: 0; }
+  .note-panel-body .note-md .note-block > :first-child { margin-top: 0; }
+  .note-panel-body .note-md .note-block > :last-child { margin-bottom: 0; }
+  /* 标题按层级缩进：一级和正文齐，之后每深一级往右 16px。缩进写在块上而不是标题
+     元素上——编辑标题时编辑框挂在这一块里，跟着一起缩进（层级来自渲染器的
+     data-level；引用、列表项里面的标题不带，不缩进） */
+  .note-panel-body .note-md .note-block[data-type="h"][data-level="2"] { margin-left: 16px; }
+  .note-panel-body .note-md .note-block[data-type="h"][data-level="3"] { margin-left: 32px; }
+  .note-panel-body .note-md .note-block[data-type="h"][data-level="4"] { margin-left: 48px; }
+  .note-panel-body .note-md .note-block[data-type="h"][data-level="5"] { margin-left: 64px; }
+  .note-panel-body .note-md .note-block[data-type="h"][data-level="6"] { margin-left: 80px; }
+  .note-panel-body .note-md .note-block-scroll { overflow-x: auto; }
+  .note-panel-body .note-md .note-block-scroll.note-block-noscroll { overflow-x: visible; }
+  .note-panel-body .note-md .note-block[data-type="list"] .note-block-scroll,
+  .note-panel-body .note-md .note-block[data-type="table"] .note-block-scroll,
+  .note-panel-body .note-md .note-block[data-type="code"] .note-block-scroll {
+    word-break: normal;
+    overflow-wrap: normal;
+  }
+  .note-panel-body .note-md .note-li-body { display: block; }
+  .note-panel-body .note-md iframe.note-frag { pointer-events: none; }
+
+  /* ===== 段级编辑（画布-笔记编辑.js，约定第 12 节）=====
+   * 编辑器挂载点 .note-edit-mount 只建一个，在隐藏的存放处（.note-edit-park，
+   * 挂在面板上、不随正文重建）和单元占位之间挪动。根字号按 --np-zoom 放大
+   * （画布-笔记.js 随画布缩放写入），屏幕上编辑器字号 ≥ 14px；高度随内容
+   * （封装 自适应高度），不在内部滚动，跟着面板滚。正在编辑的单元浅蓝底
+   * （从页面的强调色派生；页面底色深时也看得出来）。正文末尾常驻蓝框
+   * .note-newbox 是新内容的入口：空时显示「在这里写笔记…」，单击变编辑框 */
+  .note-panel-body .note-md .note-block .note-edit-mount,
+  .note-newbox .note-edit-mount {
+    font-size: clamp(14px, calc(14px / var(--np-zoom, 1)), 24px);
+  }
+  .note-edit-park[hidden] { display: none; }
+  .note-newbox {
+    margin-top: 10px;
+    min-height: 2.4em;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent, #c89b6c) 16%, var(--np-bg));
+    cursor: text;
+  }
+  .note-newbox[data-editing] { cursor: auto; }
+  .note-newbox .note-newbox-hint {
+    font-size: 13px;
+    line-height: 1.6;
+    color: color-mix(in srgb, var(--np-fg) 55%, transparent);
+  }
+  .note-newbox[data-editing] .note-newbox-hint { display: none; }
+  .note-newbox .note-edit-mount { min-height: 1.5em; }
+  /* 编辑中的单元：浅蓝底；列表项编辑时隐藏项内容（.note-li-editing），编辑器
+     挂载点放在 li-body 里，子列表留在下面 */
+  .note-panel-body .note-md [data-editing] {
+    background: color-mix(in srgb, var(--accent, #c89b6c) 16%, var(--np-bg));
+    border-radius: var(--radius-sm);
+  }
+  .note-panel-body .note-md .note-li-body.note-li-editing > :not(.note-edit-mount) { display: none; }
+  .note-panel-body .note-md .note-li-body.note-li-editing { background: color-mix(in srgb, var(--accent, #c89b6c) 16%, var(--np-bg)); border-radius: var(--radius-sm); }

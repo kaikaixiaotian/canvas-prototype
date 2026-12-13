@@ -10,6 +10,9 @@ scripts/package-lock.json
 releases/*
 !releases/README.md
 
+# 线上部署的包和工具状态（scripts/notes-sync.js deploy 生成）：stage 每次从零重建，站点地址也记在这里
+.zcode-site/
+
 # 系统与编辑器
 .DS_Store
 Thumbs.db

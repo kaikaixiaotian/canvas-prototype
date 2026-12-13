@@ -3,9 +3,11 @@
    从哪个目录运行都行——仓库根按脚本自己的位置推算。打出来的文件是
    releases/canvas-prototype-<版本号>.zip，版本号读自 SKILL.md 的 frontmatter，
    zip 顶层带 canvas-prototype/ 文件夹（技能安装时文件夹名必须是这个）。
-   打包前做两样检查，过不去就退出（退出码 1）：
+   打包前做三样检查，过不去就退出（退出码 1）：
      1. 已跟踪文件有改动没提交——压缩包只装已提交的内容，先提交再打包；
-     2. v<版本号> 标签已存在但不指向当前提交——压缩包会和标签对不上。
+     2. assets/、scripts/、references/ 下有未跟踪的新文件——git archive 只打已提交的内容，
+        这些文件既进不了包，第 1 条的已跟踪检查也看不见它们，先 git add 并提交再打包；
+     3. v<版本号> 标签已存在但不指向当前提交——压缩包会和标签对不上。
    它只打包，不提交、不打标签、不发布；打完把接下来的命令打印出来，人自己执行。
    压缩包不进 git：.gitignore 忽略 releases/ 下的 zip，只保留 README.md。 */
 "use strict";
@@ -67,6 +69,20 @@ const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
 if (dirty.trim()) {
   die("下面这些已跟踪文件改动还没提交，压缩包只包含已提交的内容，先提交再打包：\n" +
       dirty.replace(/\n+$/, "").split("\n").map((line) => "  " + line).join("\n"));
+}
+
+/* 未跟踪检查：assets/、scripts/、references/ 下有没提交的新文件也中止——
+   压缩包是 git archive HEAD，只包含已提交的内容，未跟踪的新文件进不了包，
+   上面那条已跟踪检查又看不见它们，不拦就会打出一个缺文件的包而检查全过 */
+const untracked = git(["status", "--porcelain", "--untracked-files=all"])
+  .split("\n")
+  .filter((line) => line.startsWith("?? "))
+  .map((line) => line.slice(3).trim())
+  .filter(Boolean);
+const untrackedInZip = untracked.filter((f) => /^(assets|scripts|references)\//.test(f));
+if (untrackedInZip.length) {
+  die("下面这些新文件还没被 git 跟踪，压缩包只包含已提交的内容，它们不会进包，先 git add 并提交再打包：\n" +
+      untrackedInZip.map((f) => "  " + f).join("\n"));
 }
 
 /* 标签检查：v<版本号> 已存在但不指向当前提交就中止，免得压缩包和标签对不上 */

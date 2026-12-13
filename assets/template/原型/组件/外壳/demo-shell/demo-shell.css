@@ -1,0 +1,23 @@
+/* ============================================================
+   示例外壳样式：左侧导航 + 顶栏 + 内容区，flex 撑满页面，自适应档位见 data-size。
+   类名以标签名 demo-shell 为前缀；颜色、字号、间距只用 令牌.css 里的变量。
+   ============================================================ */
+demo-shell{display:block;height:100%}
+.demo-shell__root{display:flex;width:100%;height:100%;min-height:0;background:var(--bg)}
+.demo-shell__side{display:flex;flex-direction:column;width:220px;flex:0 0 220px;min-height:0;background:var(--bg-raised);border-right:1px solid var(--border)}
+.demo-shell__brand{display:flex;align-items:center;gap:var(--space-3);height:56px;flex:0 0 56px;padding:0 var(--space-4);border-bottom:1px solid var(--border);font-size:var(--font-lg);font-weight:600}
+.demo-shell__logo{width:24px;height:24px;flex:0 0 24px;border-radius:var(--radius-sm);background:var(--brand)}
+.demo-shell__nav{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-3) var(--space-6);overflow:auto}
+.demo-shell__item{display:flex;align-items:center;gap:var(--space-3);height:36px;flex:0 0 36px;padding:0 var(--space-3);
+  border:0;border-radius:var(--radius-md);background:none;color:var(--ink-600);font-size:var(--font-md);cursor:pointer;text-align:left}
+.demo-shell__item:hover{background:var(--bg-muted);color:var(--ink-900)}
+.demo-shell__item.is-active{background:var(--brand-weak);color:var(--brand);font-weight:600}
+.demo-shell__main{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.demo-shell__top{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-3);height:56px;flex:0 0 56px;padding:0 var(--space-6);background:var(--bg-raised);border-bottom:1px solid var(--border)}
+.demo-shell__topextra{display:flex;align-items:center;gap:var(--space-3);min-width:0}
+.demo-shell__body{flex:1;min-height:0;padding:var(--space-6);overflow:auto}
+
+/* —— 预设档位：宽屏侧栏加宽；手机档收起侧栏 —— */
+.demo-shell__root[data-size="wide"] .demo-shell__side{width:240px;flex-basis:240px}
+.demo-shell__root[data-size="mobile"] .demo-shell__side{display:none}
+.demo-shell__root[data-size="mobile"] .demo-shell__body{padding:var(--space-4)}

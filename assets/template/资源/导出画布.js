@@ -8,6 +8,10 @@
      文档里的界面文字全部来自 options.strings，用 textContent / 属性赋值写入 DOM——
      清单里的文字不拼进 HTML，XSS 进不来；场景数据（含文字）放在
      type="application/json" 的 script 标签里，查看器读它再建 DOM。
+     笔记（第二期）：scene.notes 里是导出时渲染好的正文 HTML（图片 data 地址、
+     sandbox="allow-same-origin" 的 srcdoc 片段，没有 allow-scripts），查看器按头部
+     位置在卡片上画角标、点角标开只读笔记区（enote- 前缀类名，隐藏规则和画布一致）；
+     旧格式没有 scene.notes，查看器照常工作。
      约定：下面的查看器脚本字符串里不用反引号和插值（为了能放进本文件的模板字符串），
      也不出现字面的脚本收尾标签（文档里的收尾标签都拆成字符串拼接）。
      ═══════════════════════════════════════════════════════════ */
@@ -647,6 +651,203 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+/* ===== 笔记（第二期）：角标 + 只读笔记区。类名用 enote- 前缀，不和上面的类名混用 =====
+   外观对齐实时画布的 .note-panel / .note-badge（画布.css 那份样式表不在导出文件里，
+   这里按默认浅色重写一份）：白底深字、贴卡右缘一条 2px 深灰竖线、透明底浅灰线条的
+   「圆圈 + 数字」角标；面板 z-index 30、角标 40，和实时画布一样「角标在笔记区之上」 */
+.enote-badge-wrap {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid #bfbfbf;
+  border-radius: 50%;
+  background: transparent;
+  color: #bfbfbf;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+}
+.enote-badge-wrap:hover { border-color: #8c8c8c; color: #8c8c8c; }
+.enote-badge-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.enote-panel {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 1px solid rgba(0,0,0,0.12);
+  border-left: 2px solid #4b4b4b;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  box-shadow: 10px 0 26px rgba(0,0,0,0.18), 3px 0 10px rgba(0,0,0,0.14);
+  overflow: hidden;
+  color: #1f1f1f;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+.enote-panel[hidden] { display: none; }
+.enote-head {
+  flex: 0 0 auto;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid rgba(31,31,31,0.14);
+}
+.enote-crumb {
+  font-size: 11px;
+  line-height: 16px;
+  color: rgba(31,31,31,0.62);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.enote-name {
+  margin-top: 3px;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  color: #1f1f1f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.enote-key {
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 15px;
+  color: rgba(31,31,31,0.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.enote-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(31,31,31,0.2) transparent;
+}
+.enote-body::-webkit-scrollbar { width: 8px; }
+.enote-body::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: rgba(31,31,31,0.2);
+  background-clip: padding-box;
+}
+/* 笔记正文：导出时渲染好的 HTML（渲染器只放行安全子集），排版同实时画布的 .note-md，
+   颜色按默认浅色（白底深字）固定 */
+.enote-body .note-md { font-size: 16px; line-height: 1.7; color: #1f1f1f; word-break: break-word; }
+.enote-body .note-md > :first-child { margin-top: 0; }
+.enote-body .note-md > :last-child { margin-bottom: 0; }
+/* ===== 段级结构（约定 12.1）：渲染结果可能给每个块级单元套一层
+   <div class="note-block" data-u="序号" data-type="p|h|quote|table|code|frag|hr|list">，
+   列表项里内容套 <div class="note-li-body">。两种结构都要成立：
+   · 无滚动的块（p / h / quote / hr / frag）：.note-block 自身无边距、无内边距，
+     内层元素的外边距照常塌穿到块外——块与块之间、首尾的间距和旧结构完全一样；
+   · 横滚的块（list / table / code）：overflow-x:auto 形成 BFC、内外边距不再塌穿，
+     所以内层 ul / ol / table / pre 的外边距清零，间距写在 .note-block 上
+     （数值 = 旧结构里这三种块的 10px 0）；文字照常换行，放不下时这一块自己
+     横向滚动，面板正文区不横向滚（旧结构没有 .note-block 包裹，宽内容由上面
+     .enote-body 的 overflow-x:auto 兜底）；
+   · .note-li-body 是无样式包裹层（div 本身就块级、无外边距），不改变列表项排版。 */
+.enote-body .note-md > .note-block { margin: 0; }
+.enote-body .note-md > .note-block[data-type="list"],
+.enote-body .note-md > .note-block[data-type="table"],
+.enote-body .note-md > .note-block[data-type="code"] {
+  margin: 10px 0;
+  overflow-x: auto;
+  /* 不断词：长网址 / 长词保持完整，放不下时这一块横向滚动（两个字段都可继承，
+     列表项、单元格、代码里的文字一并生效）；中文按字换行不受影响 */
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.enote-body .note-md > .note-block[data-type="list"] > ul,
+.enote-body .note-md > .note-block[data-type="list"] > ol,
+.enote-body .note-md > .note-block[data-type="table"] > table,
+.enote-body .note-md > .note-block[data-type="code"] > pre { margin: 0; }
+.enote-body .note-md > .note-block:first-child,
+.enote-body .note-md > .note-block:first-child > :first-child { margin-top: 0; }
+.enote-body .note-md > .note-block:last-child,
+.enote-body .note-md > .note-block:last-child > :last-child { margin-bottom: 0; }
+/* 标题按层级缩进（同实时画布）：一级和正文齐，之后每深一级往右 16px；层级来自
+   渲染器给标题块写的 data-level */
+.enote-body .note-md > .note-block[data-type="h"][data-level="2"] { margin-left: 16px; }
+.enote-body .note-md > .note-block[data-type="h"][data-level="3"] { margin-left: 32px; }
+.enote-body .note-md > .note-block[data-type="h"][data-level="4"] { margin-left: 48px; }
+.enote-body .note-md > .note-block[data-type="h"][data-level="5"] { margin-left: 64px; }
+.enote-body .note-md > .note-block[data-type="h"][data-level="6"] { margin-left: 80px; }
+.enote-body .note-md h1,
+.enote-body .note-md h2,
+.enote-body .note-md h3,
+.enote-body .note-md h4,
+.enote-body .note-md h5,
+.enote-body .note-md h6 { margin: 16px 0 10px; font-weight: 600; line-height: 1.45; color: #1f1f1f; }
+.enote-body .note-md h1 { font-size: 26px; }
+.enote-body .note-md h2 { font-size: 22px; }
+.enote-body .note-md h3 { font-size: 19px; }
+.enote-body .note-md h4 { font-size: 17px; }
+.enote-body .note-md h5 { font-size: 16px; }
+.enote-body .note-md h6 { font-size: 16px; color: rgba(31,31,31,0.78); }
+.enote-body .note-md p { margin: 10px 0; }
+.enote-body .note-md ul,
+.enote-body .note-md ol { margin: 10px 0; padding-left: 26px; }
+.enote-body .note-md li { margin: 3px 0; }
+.enote-body .note-md blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid rgba(31,31,31,0.45);
+  background: rgba(31,31,31,0.05);
+  color: rgba(31,31,31,0.82);
+}
+.enote-body .note-md blockquote p { margin: 2px 0; }
+.enote-body .note-md pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: rgba(31,31,31,0.07);
+  border: 1px solid rgba(31,31,31,0.14);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+}
+.enote-body .note-md code { font-family: var(--font-mono); font-size: 13.5px; }
+.enote-body .note-md pre code { padding: 0; background: none; border: 0; }
+.enote-body .note-md p code,
+.enote-body .note-md li code,
+.enote-body .note-md td code,
+.enote-body .note-md th code { padding: 1px 5px; background: rgba(31,31,31,0.08); border: 1px solid rgba(31,31,31,0.14); border-radius: 4px; }
+.enote-body .note-md table { border-collapse: collapse; margin: 10px 0; max-width: 100%; font-size: 15px; display: block; overflow-x: auto; }
+.enote-body .note-md th,
+.enote-body .note-md td { border: 1px solid rgba(31,31,31,0.18); padding: 5px 9px; text-align: left; }
+.enote-body .note-md th { background: rgba(31,31,31,0.06); font-weight: 600; }
+.enote-body .note-md hr { margin: 12px 0; border: 0; border-top: 1px solid rgba(31,31,31,0.2); }
+.enote-body .note-md a { color: #6b5742; }
+.enote-body .note-md img { max-width: 100%; }
+.enote-body .note-md del { color: rgba(31,31,31,0.55); }
+.enote-body .note-md mark { background: rgba(200,155,108,0.35); color: inherit; }
+.enote-body .note-md sub,
+.enote-body .note-md sup { font-size: 75%; line-height: 0; }
+/* x-html 片段：sandbox="allow-same-origin" 的 srcdoc iframe（没有 allow-scripts，
+   片段里的脚本不会执行、样式也出不来）；宽度撑满，高度由查看器脚本在 load 后
+   按内容调，读不到就用 260px、框内滚动 */
+.enote-body .note-md iframe.enote-frag {
+  display: block;
+  width: 100%;
+  height: 260px;
+  border: 1px solid rgba(31,31,31,0.14);
+  border-radius: var(--radius-sm);
+  background: #fff;
 }`;
 
   /* ═══ 查看器脚本（原样进导出文件）═══
@@ -735,8 +936,11 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     fly(tz, vw / 2 - (b.x + b.w / 2) * tz, vh / 2 - (b.y + b.h / 2) * tz);
   }
   /* 首屏取景：整张画布居中，左上角给目录按钮和标题块留安全区；
-     窄屏（手机）上左上角只有竖排的顶部控件，左边留 16px 就够，不然画布会被挤出屏幕右边 */
+     窄屏（手机）上左上角只有竖排的顶部控件，左边留 16px 就够，不然画布会被挤出屏幕右边。
+     「显示整个画布」（zoomReset）和双击空白都走这里：整图取景也是缩放，收起笔记区
+     （隐藏规则和 zoomAt 一致；首屏调用时笔记区还没开，等于空操作） */
   function fitView() {
+    closeNotePanel();
     var b = scene.bounds;
     if (!b || !(b.w > 0) || !(b.h > 0)) { apply(); return; }
     var narrow = viewport.clientWidth < 700;
@@ -771,6 +975,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   viewport.addEventListener('pointerdown', function (e) {
     if (e.button !== 0 || !e.isPrimary) return;
     if (interactive(e.target)) return;
+    if (noteOpen && notePanel.contains(e.target)) return;   /* 笔记区里按下：留给面板（选字 / 滚动），不平移 */
     panPending = true;
     panPointerId = e.pointerId;
     panStartX = e.clientX;
@@ -781,6 +986,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     if (!isPanning) {
       if (Math.hypot(e.clientX - panStartX, e.clientY - panStartY) < 4) return;
       isPanning = true;
+      closeNotePanel();                     /* 开始拖动平移：收起笔记区（隐藏规则和画布一致） */
       suppressDbl = performance.now() + 300;
       viewport.classList.add('panning');
       document.body.classList.add('is-panning');
@@ -797,6 +1003,9 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 
   /* ===== 滚轮：双指平移；Ctrl/⌘+滚轮与普通滚轮缩放（以指针为中心） ===== */
   viewport.addEventListener('wheel', function (e) {
+    /* 笔记区开着时落在面板上的滚轮留给面板自己滚内容，不缩放不平移 */
+    if (noteOpen && e.target instanceof Element && notePanel.contains(e.target)) return;
+    closeNotePanel();                       /* 滚轮就是缩放 / 平移意图：收起笔记区 */
     e.preventDefault();
     var rect = viewport.getBoundingClientRect();
     if (e.ctrlKey || e.metaKey) {
@@ -836,6 +1045,9 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   viewport.addEventListener('touchmove', function (e) {
     if (e.touches.length !== 2) return;
     e.preventDefault();
+    /* 两根手指落在笔记区上：交给浏览器滚面板，不参与捏合也不收起 */
+    if (noteOpen && e.target instanceof Element && notePanel.contains(e.target)) return;
+    closeNotePanel();                       /* 开始捏合 / 双指平移：收起笔记区 */
     var t0 = e.touches[0], t1 = e.touches[1];
     var dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
     var center = { x: (t0.clientX + t1.clientX) / 2, y: (t0.clientY + t1.clientY) / 2 };
@@ -861,6 +1073,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 
   /* ===== 缩放按钮与双击 ===== */
   function zoomAt(factor) {
+    closeNotePanel();                       /* 缩放：收起笔记区（隐藏规则和画布一致） */
     var cx = viewport.clientWidth / 2, cy = viewport.clientHeight / 2;
     var wx = (cx - panX) / zoom, wy = (cy - panY) / zoom;
     zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
@@ -870,10 +1083,14 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   }
   document.getElementById('zoomIn').addEventListener('click', function () { zoomAt(1.25); });
   document.getElementById('zoomOut').addEventListener('click', function () { zoomAt(0.8); });
+  /* 「显示整个画布」也是缩放：fitView 里收起笔记区（和 zoomAt 同一规则） */
   document.getElementById('zoomReset').addEventListener('click', function () { fitView(); });
-  /* 双击空白处回到整图（页卡上的双击在页卡里处理，不会到这里） */
+  /* 双击空白处回到整图（页卡上的双击在页卡里处理，不会到这里；角标上的双击也不动视图） */
   viewport.addEventListener('dblclick', function (e) {
     if (performance.now() < suppressDbl) return;
+    if (e.target instanceof Element && e.target.closest('.enote-badge-wrap')) return;
+    /* 只读笔记区里双击是选字，不是视图操作：不动视图 */
+    if (noteOpen && notePanel.contains(e.target)) return;
     if (e.target instanceof Element && e.target.closest('.canvas-el[id^="page-"]')) return;
     fitView();
   });
@@ -1025,6 +1242,167 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); focusCard(el); }
     });
     cardEls.push(el);
+  });
+
+  /* ===== 笔记（第二期）：角标 + 只读笔记区 =====
+     scene.notes 由导出时渲染好（正文已是 HTML：图片内嵌 data 地址、x-html 片段是
+     sandbox="allow-same-origin" 的 srcdoc iframe，没有 allow-scripts）。旧格式没有
+     scene.notes，这里照常工作、一个角标都不画。导出文件里没有真实页面，只有
+     「点角标」一个入口；同一时间只开一个。位置 / 尺寸 / 外观对齐实时画布的笔记区：
+     贴在卡片右侧（left = 卡左 + 卡宽、top = 卡顶）、宽 400、高 = 页面高，放在
+     #world 里跟画布一起缩放平移，深浅配色用默认的浅色（白底深字）。
+     角标位置：头部 位置 是组件在页面里的矩形（页面 CSS 像素、文档坐标）。导出画布
+     的卡片单位就是页面 CSS 像素（引擎按页面自身尺寸排卡：卡宽 = 页面宽、pageH =
+     页面高；卡元素多出的 40px 是下方编号留白，collectScene 里已拆成 pageH），换算
+     按「卡片在导出画布里的尺寸 ÷ 页面尺寸」写，页面尺寸取自卡片（w / pageH），
+     当前恒为 1:1。位置超出页面时夹回页面范围（笔记过期不把角标画飞）。
+     整页笔记（@page）和没有 位置 的笔记退到卡片右上角。
+     隐藏规则与画布一致：点别处（面板自己、角标、缩放按钮不算）、开始拖动或缩放
+     （平移起手、滚轮、捏合、缩放按钮）、按 Esc 都收起；目录抽屉开着时 Esc 先关抽屉 */
+  var notesByPage = (scene.notes && scene.notes.pages) ? scene.notes.pages : null;
+  var notePanel = null, notePanelCrumb = null, notePanelName = null, notePanelKey = null, notePanelBody = null;
+  var noteOpen = null;                    /* 当前打开：{ entry, card, cardIndex } 或 null */
+  function pageNameOfCard(c) {
+    var f = String(c.file || '');
+    var i = f.lastIndexOf('/');
+    return (i >= 0 ? f.slice(i + 1) : f).replace(/\.html$/i, '');
+  }
+  function buildNotePanel() {
+    notePanel = make('div', 'enote-panel', world);
+    notePanel.hidden = true;
+    var head = make('div', 'enote-head', notePanel);
+    notePanelCrumb = make('div', 'enote-crumb', head);
+    notePanelName = make('div', 'enote-name', head);
+    notePanelKey = make('div', 'enote-key', head);
+    notePanelBody = make('div', 'enote-body', notePanel);
+  }
+  function closeNotePanel() {
+    if (!noteOpen) return;
+    noteOpen = null;
+    notePanel.hidden = true;
+    notePanelBody.innerHTML = '';
+  }
+  /* srcdoc iframe 高度自适应：load 后读内容高度（allow-same-origin 下读得到，
+     读不到就用 260px、框内滚动）。iframe 没有 allow-scripts，片段里的脚本不会执行 */
+  function syncNoteFrames() {
+    var list = notePanelBody.querySelectorAll('iframe');
+    Array.prototype.forEach.call(list, function (f) {
+      var fit = function () {
+        var h = 0;
+        try {
+          var d = f.contentDocument;
+          if (d) h = Math.max(d.documentElement ? d.documentElement.scrollHeight : 0, d.body ? d.body.scrollHeight : 0);
+        } catch (err) { h = 0; }
+        f.style.height = (h > 0 ? h : 260) + 'px';
+      };
+      try {
+        if (f.contentDocument && f.contentDocument.readyState === 'complete') fit();
+        else f.addEventListener('load', fit);
+      } catch (err) { f.addEventListener('load', fit); }
+    });
+  }
+  /* 「卡片 + 笔记区」带进视野（参照实时画布 画布-笔记.js 的 ensurePanelVisible）：
+     缩得很小时点角标，笔记区可能整块落在视口外。整体 = 卡片左缘到笔记区右缘
+     （宽 = 卡宽 + 400）、上到页面底（高 = pageH）。量出来已在视口内（四周留
+     ENSURE_MARGIN）就不动；放得下（缩放不变时整体 ≤ 视口 − 2×边距）只平移、
+     把整体夹进视口（最少动）；放不下按整体取景（flyToBox 会连缩放一起调）。
+     这里的 fly / flyToBox 不派发指针事件，不会触发「开始拖动 / 缩放」的收起 */
+  var NOTE_PANEL_W = 400;
+  var ENSURE_MARGIN = 24;
+  function ensureNoteVisible(item) {
+    var c = item.card;
+    var vw = viewport.clientWidth, vh = viewport.clientHeight;
+    if (!vw || !vh) return;
+    var pageH = c.pageH > 0 ? c.pageH : (c.h > 40 ? c.h - 40 : c.h);
+    var box = { x: c.x, y: c.y, w: c.w + NOTE_PANEL_W, h: pageH };
+    var z = zoom > 0 ? zoom : 1;
+    var sx0 = box.x * z + panX, sy0 = box.y * z + panY;
+    var sx1 = (box.x + box.w) * z + panX, sy1 = (box.y + box.h) * z + panY;
+    /* 整体已在视口内（含边距）：不动 */
+    if (sx0 >= ENSURE_MARGIN && sy0 >= ENSURE_MARGIN &&
+        sx1 <= vw - ENSURE_MARGIN && sy1 <= vh - ENSURE_MARGIN) return;
+    if (box.w * z <= vw - ENSURE_MARGIN * 2 && box.h * z <= vh - ENSURE_MARGIN * 2) {
+      /* 放得下：只平移，最少动地夹回视口（区间可能倒挂，clamp 时兜住） */
+      var loX = ENSURE_MARGIN - box.x * z;
+      var hiX = vw - ENSURE_MARGIN - (box.x + box.w) * z;
+      var loY = ENSURE_MARGIN - box.y * z;
+      var hiY = vh - ENSURE_MARGIN - (box.y + box.h) * z;
+      var nx = Math.min(Math.max(panX, Math.min(loX, hiX)), Math.max(loX, hiX));
+      var ny = Math.min(Math.max(panY, Math.min(loY, hiY)), Math.max(loY, hiY));
+      if (nx !== panX || ny !== panY) fly(zoom, nx, ny);
+      return;
+    }
+    flyToBox(box, 60);
+  }
+  function openNote(item) {
+    var c = item.card;
+    noteOpen = item;
+    /* 头部文字用 textContent 写（清单文字不拼进 HTML）；正文是导出时渲染好的
+       HTML 字符串（渲染器已把白名单之外的 HTML 全部转义） */
+    notePanelCrumb.textContent = item.entry.path || item.entry.name || '';
+    notePanelName.textContent = item.entry.name || '';
+    notePanelKey.textContent = String(T.noteKeyLine || '组件标识：{key}').split('{key}').join(String(item.entry.key || ''));
+    notePanelBody.innerHTML = '<div class="note-md">' + String(item.entry.html || '') + '</div>';
+    notePanel.style.left = (c.x + c.w) + 'px';
+    notePanel.style.top = c.y + 'px';
+    notePanel.style.width = NOTE_PANEL_W + 'px';
+    notePanel.style.height = (c.pageH > 0 ? c.pageH : c.h) + 'px';
+    notePanel.hidden = false;
+    notePanelBody.scrollTop = 0;
+    syncNoteFrames();
+    ensureNoteVisible(item);
+  }
+  buildNotePanel();
+  (function buildNoteBadges() {
+    if (!notesByPage) return;
+    (scene.cards || []).forEach(function (c, ci) {
+      var list = notesByPage[pageNameOfCard(c)];
+      if (!list || !list.length) return;
+      var pw = c.w > 0 ? c.w : 1;           /* 页面宽 = 卡片宽（画布单位 = 页面 CSS 像素） */
+      var ph = c.pageH > 0 ? c.pageH : 1;   /* 页面高 = 卡片高 − 编号留白（collectScene 已拆开） */
+      list.forEach(function (entry, ei) {
+        if (!entry) return;
+        var ex = pw, ey = 0;                /* 默认 / 整页笔记（@page）：卡片右上角 */
+        var r = entry.rect;
+        if (r && r.w >= 0 && r.h >= 0) {
+          var rx = Math.min(Math.max(r.x, 0), pw);
+          var ry = Math.min(Math.max(r.y, 0), ph);
+          var rw = Math.min(Math.max(r.w, 0), pw - rx);
+          var rh = Math.min(Math.max(r.h, 0), ph - ry);
+          ex = rx + rw;                     /* 组件矩形的右上角（角标圆心，同实时画布） */
+          ey = ry;
+        }
+        var wrap = make('button', 'enote-badge-wrap', world);
+        wrap.type = 'button';
+        wrap.setAttribute('data-note-key', String(entry.key || ''));
+        wrap.setAttribute('data-note-page', pageNameOfCard(c));
+        wrap.setAttribute('aria-label', String(T.noteBadgeLabel || '打开笔记') + ' ' + (entry.n || ei + 1) + '：' + (entry.name || ''));
+        wrap.title = String(entry.name || '');
+        wrap.textContent = String(entry.n || ei + 1);
+        wrap.style.left = (c.x + ex * (c.w / pw)) + 'px';       /* 按「卡片尺寸 ÷ 页面尺寸」换算（当前恒 1:1） */
+        wrap.style.top = (c.y + ey * (c.pageH / ph)) + 'px';
+        wrap.addEventListener('click', function () { openNote({ entry: entry, card: c, cardIndex: ci }); });
+        wrap.addEventListener('dblclick', function (e) { e.stopPropagation(); });
+      });
+    });
+  })();
+  /* 点别处收起（捕获阶段，先于平移判定）：面板自己、角标、缩放按钮不算点到外面 */
+  document.addEventListener('pointerdown', function (e) {
+    if (!noteOpen) return;
+    var t = e.target;
+    if (!(t instanceof Element)) return;
+    if (notePanel.contains(t)) return;
+    if (t.closest('.enote-badge-wrap')) return;
+    if (t.closest('.zoom-controls')) return;      /* 缩放按钮由 zoomAt 收起 */
+    closeNotePanel();
+  }, true);
+  /* Esc 收起（目录抽屉开着时先让给抽屉） */
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !noteOpen) return;
+    var dirPanelEl = document.getElementById('dirPanel');
+    if (dirPanelEl && dirPanelEl.classList.contains('is-open')) return;
+    e.preventDefault();
+    closeNotePanel();
   });
 
   /* ===== 顶部界面文字 ===== */

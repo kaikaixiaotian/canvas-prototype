@@ -1,6 +1,9 @@
 
-/* ===== 项目目录抽屉：打开独立原型，体验完整交互 ===== */
+/* ===== 项目目录抽屉：打开独立原型，体验完整交互 =====
+   画布引擎的启动（生成目录条目）在 DOMContentLoaded 才跑（见 资源/画布.js），
+   本文件要等条目生成后才能数到它们：初始化同样推迟到 DOMContentLoaded（已过则立即执行） */
 (() => {
+  const boot = () => {
   const launcher = document.getElementById('dirLauncher');
   const panel = document.getElementById('dirPanel');
   const backdrop = document.getElementById('dirBackdrop');
@@ -107,4 +110,7 @@
   });
 
   filter();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();
