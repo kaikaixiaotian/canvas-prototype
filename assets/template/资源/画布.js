@@ -73,9 +73,8 @@
       },
     },
     /* 页面尺寸来自「页面索引.js」与页面自报，不再离屏测量，没有要等很久的提示了 */
-    /* 索引里有、清单没引用的原型页：画布末尾「未分组」框里，目录抽屉「原型」一组末尾也列出 */
+    /* 清单引用的页面文件不存在、分支「到」解析不到目标时的控制台提示 */
     ungrouped: {
-      title: '未分组',
       missing: '清单引用的页面文件不存在，已跳过：{path}',
       noTarget: '分支「到」解析不到目标，已忽略：{to}',
     },
@@ -590,9 +589,7 @@
   }
   E.cardByContentWindow = cardByContentWindow;
 
-  /* ===== 目录抽屉条目：由清单自动生成，不用再改 index.html =====
-     「原型」一组里，清单引用的页面在前；索引里有、清单没引用的页面列在末尾，
-     前面带一个「未分组」小标题（和画布末尾的「未分组」框对应） */
+  /* ===== 目录抽屉「原型」一组：由清单自动生成，不用再改 index.html；索引里有、清单没引用的页面不列 ===== */
   function buildDrawer(manifest) {
     const host = document.getElementById('dirGroups');
     if (!host) return;
@@ -614,15 +611,8 @@
       if (p.标注 && !annotMap.has(p.标注)) annotMap.set(p.标注, p);
     }));
     const pageItems = Array.from(pageMap.values()).map((p) => item(p.文件, 'dirIcPage', p.名称 || E.annotFileBase(p.文件).replace(/\.html$/, ''), '交互'));
-    const ungroupedItems = E.ungroupedPages().map((key) => {
-      const e = E.indexEntryOf(E.索引页面表, key) || {};
-      return item(key, 'dirIcPage', e.名称 || E.annotFileBase(key).replace(/\.html$/, ''), '交互');
-    });
-    const ungroupedHtml = ungroupedItems.length
-      ? '<div class="dir-subhead">' + esc(UI_STRINGS.ungrouped.title) + '</div>' + ungroupedItems.join('')
-      : '';
-    const pageSection = pageItems.length || ungroupedItems.length
-      ? '<section class="dir-group" data-dir-group><div class="dir-group-head"><span>原型</span><span class="dir-group-count">' + (pageItems.length + ungroupedItems.length) + '</span></div>' + pageItems.join('') + ungroupedHtml + '</section>'
+    const pageSection = pageItems.length
+      ? '<section class="dir-group" data-dir-group><div class="dir-group-head"><span>原型</span><span class="dir-group-count">' + pageItems.length + '</span></div>' + pageItems.join('') + '</section>'
       : '';
     const annotItems = Array.from(annotMap.values()).map((p) => item(p.标注, 'dirIcNote', annotName(p), '标注'));
     host.innerHTML = pageSection + section('标注', annotItems);

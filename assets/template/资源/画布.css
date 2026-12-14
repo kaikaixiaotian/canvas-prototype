@@ -758,18 +758,6 @@
     font-size: 9.5px;
     letter-spacing: 0;
   }
-  /* 组内小标题（「原型」一组末尾的「未分组」）：分隔线加一行小字 */
-  .dir-subhead {
-    margin: 10px 9px 4px;
-    padding-top: 8px;
-    border-top: 1px dashed var(--border);
-    font-size: 10px;
-    line-height: 14px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-    color: var(--text-tertiary);
-  }
-
   .dir-item {
     display: flex;
     align-items: center;

@@ -477,7 +477,7 @@ function checkManifest(root, scan) {
     err("清单", "页面清单.js", r.行号, "清单引用的文件不存在（" + r.键 + "）：" + r.路径);
   }
   for (const f of check.清单外原型) {
-    hint("清单", f, null, "清单没引用的原型页（显示在画布「未分组」框里）");
+    hint("清单", f, null, "清单没引用的原型页（画布不显示）");
   }
   for (const f of check.清单外标注) {
     hint("清单", f, null, "清单没引用的标注页");

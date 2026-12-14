@@ -1,11 +1,10 @@
 
 /* ═══════════════════════════════════════════════════════════
    画布引擎 · 排版：按「页面清单.js」（window.画布清单）把全部流程框排出来。
-   分组虚线框（addGroupFrame）、画布大标题、「未分组」框、按名称解析目标（分支/锚）、
+   分组虚线框（addGroupFrame）、画布大标题、按名称解析目标（分支/锚）、
    锚点挪卡、连线登记（drawFlowArrows 在 画布-连线.js）、重排入口（relayout）。
    挂到 window.画布引擎（E）上的跨模块接口：
      E.buildCanvas(manifest) / E.relayout()   启动、页面报尺寸重排时调用
-     E.ungroupedPages()                       目录抽屉列出未分组页面时调用
      E.MAIN_TITLE_SIZE / E.MAIN_TITLE_LINE    导出绘制大标题时用
    ═══════════════════════════════════════════════════════════ */
 (() => {
@@ -24,9 +23,6 @@
   const GROUP_PAD_BOTTOM = 200;
   const GROUP_LABEL_SPACE = 210;
   const GROUP_GAP = 400;
-  /* 「未分组」框的列数：索引里有、清单没引用的页面按名称排序后，从左到右、从上到下
-     排成网格，每行最多这么多张；列距、行距与其它流程框一致 */
-  const UNGROUPED_COLS = 4;
   /* 画布大标题（清单「名称」）：默认字号、行高，以及与第一个虚线框框名的间距。
      间距要给足：大标题和框名都带反向缩放（缩小画布时两段文字在屏幕上不变小），
      屏幕间距 = 间距×缩放，按 12.5% 缩放留到不重叠反推，这里取 160 */
@@ -56,20 +52,6 @@
     warnedKeys.add(key);
     console.warn('[画布] ' + text);
   }
-
-  /* 索引里有、清单没引用的原型页（不带参数的路径），按名称排序（名称相同按路径）。
-     画布把它们追加到最后一个流程框之后的「未分组」框里；没有索引（或清单引用了全部页面）时为空 */
-  function ungroupedPages() {
-    if (!E.索引页面表) return [];
-    const used = new Set();
-    E.manifest.流程框.forEach((frame) => (frame.页面 || []).forEach((page) => {
-      if (page.文件) used.add(String(page.文件).split('?')[0]);
-    }));
-    return Object.keys(E.索引页面表)
-      .filter((key) => key.indexOf('标注/') !== 0 && !used.has(key))
-      .sort((a, b) => String(E.索引页面表[a].名称 || '').localeCompare(String(E.索引页面表[b].名称 || ''), 'zh') || a.localeCompare(b, 'zh'));
-  }
-  E.ungroupedPages = ungroupedPages;
 
   /* 页卡 + 编号留白 + 标注，算一个整体 */
   const unitRect = (c) => ({ x: c.x, y: c.y, w: c.w, h: c.bottom - c.y });
@@ -151,28 +133,6 @@
         };
       }),
     }));
-    /* 索引里有、清单没引用的原型页：追加到最后一个流程框之后，放进「未分组」框（样式与普通流程框一致），按名称排序 */
-    const ungrouped = ungroupedPages();
-    if (ungrouped.length) {
-      canvasFrames.push({
-        title: E.UI_STRINGS.ungrouped.title,
-        titleColor: '', titleNote: '', titleNoteColor: '',
-        steps: ungrouped.map((key, i) => {
-          const size = E.pageSizeOf({ 文件: key });
-          E.laidOut.set(E.annotFileBase(key), size);
-          return {
-            file: key,
-            fileBase: E.annotFileBase(key).replace(/\.html$/, ''),
-            label: (E.索引页面表[key] && E.索引页面表[key].名称) || E.annotFileBase(key).replace(/\.html$/, ''),
-            labelColor: '', num: undefined, size, missing: false,
-            arrow: null, arrowColor: '',
-            /* 排成网格：每行 UNGROUPED_COLS 张，从左到右、从上到下（行高按该行最高的卡算，尺寸不一也不叠压） */
-            row: Math.floor(i / UNGROUPED_COLS), col: i % UNGROUPED_COLS, stack: undefined, anchor: undefined,
-            branch: [], annot: null,
-          };
-        }),
-      });
-    }
     /* 每张卡的行列和叠放次序：默认排在第 1 行、依次占下一列；
        换行：在换行后的第一张卡上写 行: 1（第 2 行）。上一张卡用「箭头」连到这张卡（跨行连线）时，
        这张卡跟着上一张卡所在的列往下排，两张卡在同一条竖线上，行内空出来的列就空着；
