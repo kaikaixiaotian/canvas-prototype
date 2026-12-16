@@ -43,6 +43,7 @@ function main() {
   run("P2 双轨对等验收", path.join(HERE, "test-declarative.js"), []);
   run("图标填充验收（时序 / Shadow DOM / 动态插入）", path.join(HERE, "test-icons.js"), []);
   run("P3 写路径安全 spike", path.join(HERE, "spike-write-path.js"), [runOut("spike-write-path-ci")]);
+  run("线上同步：笔记三方合并 / 站点文件 / 部署包 / 线上模式起服务", path.join(HERE, "test-notes-merge.js"), [runOut("test-notes-merge-ci")]);
   run("P3 拼装台端到端验收", path.join(HERE, "test-editor.js"), [runOut("test-editor-ci")]);
   run("P3 声明页拼装台验收", path.join(HERE, "test-page-builder.js"), [runOut("test-page-builder-ci")]);
   run("P4 CLI 端到端验收", path.join(HERE, "test-cli.js"), [runOut("test-cli-ci")]);

@@ -170,15 +170,24 @@ function listenSafePort(server, attempts) {
   });
 }
 
+/* 线上覆盖层里的路径：页面清单.js、页面索引.js、原型/<名>.page.js（线上写接口的落点）。
+   这些路径在静态读取时优先查覆盖根（数据目录），覆盖层没有该文件再回项目根。 */
+function 是覆盖路径(rel) {
+  return rel === "/页面清单.js" || rel === "/页面索引.js" ||
+    /^\/原型\/[^\/]+\.page\.js$/.test(rel);
+}
+
 /* 建只读静态服务。root = 项目根（绝对路径）；只允许读到项目目录里面的文件。
-   opts（可选）：{ api, inject, notesRoot }
+   opts（可选）：{ api, inject, notesRoot, 覆盖根 }
    - api(req, res, pathname)：返回 true 表示这个请求（比如 /api/ping、笔记接口）已处理；
      返回 false 落回静态处理。命令行入口用挂 /api/ping、/api/bye、/api/notes/*；
      serve.js 等不传，行为不变。
    - inject(req, 绝对路径, body)：返回处理后的响应体。命令行入口用它给 HTML 文档注入
      报活配置（见文件头），其它文件原样返回。
    - notesRoot：线上模式的笔记根（数据目录里的 笔记/）。给了它，URL 里的 /笔记/… 从
-     这里读（清单、附件在数据目录里，不在项目目录）；不给（本地模式）行为和原来一字不差。 */
+     这里读（清单、附件在数据目录里，不在项目目录）；不给（本地模式）行为和原来一字不差。
+   - 覆盖根：线上拼清单 / 拼页面保存的数据目录。给了它，页面清单.js / 页面索引.js /
+     原型/*.page.js 这三类路径先查覆盖根里的文件（存在才优先，没有回项目根）。 */
 function createStaticServer(root, opts) {
   root = path.resolve(root);
   const insideDir = (dir, file) => file === dir || file.startsWith(dir + path.sep);
@@ -227,12 +236,15 @@ function createStaticServer(root, opts) {
       return;
     }
     if (rel.endsWith("/")) rel += "index.html";   /* 目录请求补 index.html；不提供目录列表 */
-    /* 线上模式：/笔记/… 从笔记根读（opts.notesRoot），其它路径照旧从项目根读 */
+    /* 线上模式：/笔记/… 从笔记根读（opts.notesRoot）；页面清单 / 索引 / 声明页先查覆盖根
+       （opts.覆盖根 = 数据目录，线上写接口的落点，存在才优先）；其它路径照旧从项目根读 */
     let serveDir = root;
     let serveRel = rel;
     if (opts && opts.notesRoot && (rel === "/笔记" || rel.startsWith("/笔记/"))) {
       serveDir = opts.notesRoot;
       serveRel = rel.slice("/笔记".length) || "/";
+    } else if (opts && opts.覆盖根 && 是覆盖路径(rel) && fs.existsSync(path.join(opts.覆盖根, "." + rel))) {
+      serveDir = opts.覆盖根;
     }
     const file = path.resolve(serveDir, "." + serveRel);
     if (!insideDir(serveDir, file)) {
@@ -482,6 +494,7 @@ if (require.main === module) {
 
   const server = createStaticServer(ROOT, {
     notesRoot: ONLINE ? NOTES_ROOT : undefined,   /* 线上模式：/笔记/… 从数据目录读 */
+    覆盖根: ONLINE ? DATA_DIR : undefined,        /* 线上模式：清单 / 索引 / 声明页先查数据目录覆盖层 */
     /* HTML 文档（只有顶层文档：sec-fetch-dest 是 document、或没有这个头的老浏览器）
        在 </head> 前注入报活配置。项目根的 index.html 只注入配置（页面自己已经引用了
        资源/服务客户端.js）；其它 HTML（原型页、标注页、子目录 index.html）再补一个
@@ -739,7 +752,8 @@ if (require.main === module) {
           sendJson(res, 400, { ok: false, 错误: "清单不是合法的 JS：" + err.message });
           return;
         }
-        const file = path.join(ROOT, "页面清单.js");
+        /* 线上模式写数据目录覆盖层（部署包照常带项目原件，pull 按基线比对拉回本地）；本地照旧写项目根 */
+        const file = ONLINE ? path.join(DATA_DIR, "页面清单.js") : path.join(ROOT, "页面清单.js");
         try {
           notesLib.writeAtomic(file, json.清单, "utf8");   /* 同步；失败抛异常（含 EPERM 重试后） */
         } catch (err) {
@@ -845,12 +859,18 @@ if (require.main === module) {
           sendJson(res, 400, { ok: false, 错误: "原型目录不可写：" + err.message });
           return;
         }
-        const file = path.resolve(protoDir, m[1] + ".page.js");
-        if (path.dirname(file) !== protoDir) {
+        /* 线上模式落点在数据目录覆盖层（原型/<名>.page.js；名字合法性已由正则 + 保留名把关，
+           覆盖层目录在受控数据目录里，dirname 再核一遍双保险）；本地照旧写项目 原型/。
+           新建查重两边都查：覆盖层已有、或项目自带同名页面都不允许新建覆盖。 */
+        const protoDirEff = ONLINE ? path.join(DATA_DIR, "原型") : protoDir;
+        const file = ONLINE ? path.join(DATA_DIR, "原型", m[1] + ".page.js") : path.resolve(protoDir, m[1] + ".page.js");
+        if (path.dirname(file) !== protoDirEff) {
           sendJson(res, 400, { ok: false, 错误: "文件路径不允许离开 原型 目录" });
           return;
         }
-        if (json.新建 === true && (fs.existsSync(file) || fs.existsSync(path.join(protoDir, m[1] + ".html")))) {
+        if (json.新建 === true && (fs.existsSync(path.join(protoDirEff, m[1] + ".page.js")) ||
+            fs.existsSync(path.join(protoDirEff, m[1] + ".html")) ||
+            (ONLINE && (fs.existsSync(path.join(protoDir, m[1] + ".page.js")) || fs.existsSync(path.join(protoDir, m[1] + ".html")))))) {
           sendJson(res, 409, { ok: false, 错误: "同名页面已存在（.page.js 或 .html）；新建不会覆盖已有页面" });
           return;
         }
@@ -868,7 +888,11 @@ if (require.main === module) {
            新建页无需手工跑同步脚本就能在画布按声明尺寸显示。 */
         let 索引状态 = "已更新";
         try {
-          const idxFile = path.join(rootReal, "页面索引.js");
+          /* 线上：覆盖层已有索引用它做底稿，没有用项目自带索引做底稿；写入永远进覆盖层 */
+          const idxBase = ONLINE && fs.existsSync(path.join(DATA_DIR, "页面索引.js"))
+            ? path.join(DATA_DIR, "页面索引.js") : path.join(rootReal, "页面索引.js");
+          const idxFile = idxBase;
+          const idxOut = ONLINE ? path.join(DATA_DIR, "页面索引.js") : idxFile;
           if (fs.existsSync(idxFile)) {
             const sb = { window: {} };
             vm.createContext(sb);
@@ -890,7 +914,7 @@ if (require.main === module) {
             const idxText = "/* 页面索引：自动生成，请勿手改。由「sync-index.js」（2.0 补充 .page.js）生成于 " +
               idx.生成时间 + "。 */\nwindow.页面索引 = {\n  生成时间: " + JSON.stringify(idx.生成时间) +
               ",\n  页面: {\n" + body + "\n  },\n" + (idx.标注 ? "  标注: {\n" + annotBody + "\n  },\n" : "") + "};\n";
-            notesLib.writeAtomic(idxFile, idxText, "utf8");
+            notesLib.writeAtomic(idxOut, idxText, "utf8");
           } else {
             索引状态 = "未找到 页面索引.js，请运行同步脚本";
           }
