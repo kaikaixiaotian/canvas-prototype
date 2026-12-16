@@ -702,8 +702,8 @@
         var 是声明页 = /\.page\.js$/i.test(base);
         var scene = 当前场景值(cur.文件);
         $("fieldScene").hidden = false;
-        $("fScene").hidden = !是声明页;
-        $("sceneInput").hidden = 是声明页;
+        $("sceneInput").hidden = false;   /* 静态 HTML 上的初始 hidden 在此摘掉，之后由 data-scene-mode 的 CSS 接管显隐 */
+        $("fieldScene").setAttribute("data-scene-mode", 是声明页 ? "select" : "input");
         if (是声明页) {
           var 选项 = [T.下拉选项("", "完整页面", "不带状态参数")].concat(states.map(function (s) { return T.下拉选项(s, "状态：" + s, "?scene=" + s); }));
           T.填下拉($("fScene"), 选项, scene, "（文件里现在的状态）");

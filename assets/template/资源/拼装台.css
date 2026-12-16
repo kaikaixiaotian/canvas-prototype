@@ -76,6 +76,10 @@ select.wb-raw-value,option.wb-raw-value{color:var(--warn);font-style:italic}
 .wb-select__opt.is-dis{color:var(--muted);opacity:.65;cursor:not-allowed;background:transparent}
 .wb-select__opt.is-empty{color:#a0a8b4}
 .wb-select__opt.is-raw{color:var(--warn);font-style:italic}
+/* 状态区双形态：声明页只露状态下拉、HTML 页只露参数输入框——藏在 #fieldScene 的 data-scene-mode 上，
+   不能写在 select 本体（美化下拉的触发钮是 select 的兄弟节点，藏本体藏不到它） */
+#fieldScene[data-scene-mode="select"] #sceneInput{display:none}
+#fieldScene[data-scene-mode="input"] .wb-select,#fieldScene[data-scene-mode="input"] select{display:none}
 input[type=color]{padding:2px;min-height:30px;width:36px;height:30px;cursor:pointer;border-radius:8px;flex:0 0 auto}
 input[type=range]{padding:0;min-height:0;border:0;accent-color:var(--brand);box-shadow:none;height:22px}
 input[type=number]{padding-right:6px}

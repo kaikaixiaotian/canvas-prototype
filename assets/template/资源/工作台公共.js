@@ -150,12 +150,17 @@
     function 定位() {
       /* 先贴到 (0,0) 探测「固定定位真正的原点」：遇到 backdrop-filter / transform 这类
          会改写固定定位包含块的祖先时，probe 不在视口左上角，把差值补回去 */
-      pop.style.visibility = "hidden"; pop.style.left = "0px"; pop.style.top = "0px";
+      pop.style.maxHeight = ""; pop.style.visibility = "hidden"; pop.style.left = "0px"; pop.style.top = "0px";
       var probe = pop.getBoundingClientRect();
       var offX = probe.left, offY = probe.top;
       var r = btn.getBoundingClientRect();
-      var 下方空 = window.innerHeight - r.bottom - 6;
-      var y = 下方空 >= Math.min(pop.offsetHeight + 8, 160) || 下方空 >= r.top ? r.bottom + 6 : Math.max(6, r.top - pop.offsetHeight - 6);
+      var 上方 = r.top - 6, 下方 = window.innerHeight - r.bottom - 6;
+      var 高 = pop.offsetHeight;
+      var 朝上 = 下方 < 高 && 上方 > 下方;      /* 下方放不下、且上方更宽裕时才朝上弹 */
+      /* 剩余空间不足自然高度时限高（内部滚动），保证弹层完整落在窗口里，不再伸到屏幕外 */
+      pop.style.maxHeight = Math.max(120, Math.min(288, 朝上 ? 上方 : 下方)) + "px";
+      高 = pop.offsetHeight;
+      var y = 朝上 ? Math.max(6, r.top - 6 - 高) : r.bottom + 6;
       var x = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
       pop.style.left = (x - offX) + "px";
       pop.style.top = (y - offY) + "px";
