@@ -236,6 +236,11 @@
     var hit = window.画布目标.解析目标(清单, b.到, activeFrame);
     return hit ? hit.条目.名称 : String(b.到);
   }
+  /* 分支双形态归一：清单契约允许单分支写对象（分支: { 到, 文字 }）、多分支写数组；
+     拼装台统一按列表处理，别的地方不再各自判断 */
+  function 分支列表(p) {
+    return Array.isArray(p.分支) ? p.分支 : (p.分支 ? [p.分支] : []);
+  }
 
   /* ---------- 流程标签页与步骤列表 ---------- */
   function renderTabs() {
@@ -279,7 +284,8 @@
     var meta = T.el("div", "step__meta");
     if (p.标题色) { var dot = T.el("span", "dot"); dot.style.background = p.标题色; dot.title = "名字颜色 " + p.标题色; meta.appendChild(dot); }
     meta.appendChild(T.el("span", "fname", T.文件基名(p.文件) + (p.标注 ? " · 有标注" : "")));
-    if ((p.分支 || []).length) meta.appendChild(T.el("span", "badge", "分支 " + p.分支.length));
+    var 分支数 = 分支列表(p).length;
+    if (分支数) meta.appendChild(T.el("span", "badge", "分支 " + 分支数));
     main.appendChild(meta); row.appendChild(main);
     var tools = T.el("div", "step__tools");
     [["duplicate", "复制一份放在后面", false, function () { 复制页(fi, pi); }], ["trash", "从流程移出（不删页面文件）", true, function () { 移出(fi, pi); }]].forEach(function (x) {
@@ -332,7 +338,7 @@
     var plus = T.el("button", "step-after__plus"); plus.type = "button"; plus.innerHTML = 图标("plus", 12); plus.title = "在这一步后面插入页面"; plus.setAttribute("aria-label", "在这一步后面插入页面");
     plus.onclick = function (e) { e.stopPropagation(); 插入页面对话框(fi, pi + 1); };
     box.appendChild(plus);
-    (p.分支 || []).forEach(function (b) {
+    分支列表(p).forEach(function (b) {
       var pill = T.el("button", "step-branch" + (b.到 ? "" : " step-branch--warn")); pill.type = "button";
       var 名 = 分支名(b);
       pill.innerHTML = 图标("fork", 11) + "<b></b>" + (名 ? "<span></span>" : "");
@@ -547,7 +553,7 @@
     if (!branches.length) {
       var empty = T.el("div", "wb-empty"); empty.appendChild(document.createTextNode("还没有其他去向。"));
       var add0 = T.el("button", "text-btn"); add0.type = "button"; add0.textContent = "＋ 添加一条分支";
-      add0.onclick = function () { var cur = 当前页(); if (!cur) return; remember(true); if (!Array.isArray(cur.分支)) cur.分支 = []; cur.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
+      add0.onclick = function () { var cur = 当前页(); if (!cur) return; remember(true); if (!Array.isArray(cur.分支)) cur.分支 = cur.分支 ? [cur.分支] : []; cur.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
       empty.appendChild(add0); host.appendChild(empty); return;
     }
     branches.forEach(function (b, bi) {
@@ -667,7 +673,8 @@
         if (!p.文件) errs.push({ at: { frame: fi, page: pi }, text: at + "没有指定页面" });
         if (p.名称 && T.名称非法(p.名称)) errs.push({ at: { frame: fi, page: pi }, text: at + "的名字里有尖括号，请换成普通文字" });
         if (p.箭头 && T.名称非法(p.箭头)) errs.push({ at: { frame: fi, page: pi }, text: at + "的连线文字里有尖括号" });
-        (p.分支 || []).forEach(function (b) {
+        分支列表(p).forEach(function (b) {
+          if (b === null || typeof b !== "object") { errs.push({ at: { frame: fi, page: pi }, text: at + "有一条分支写法不对（要写 到: 目标）" }); return; }
           if (b.到 === undefined || b.到 === "") errs.push({ at: { frame: fi, page: pi }, text: at + "有一条分支还没选去向" });
           else if (!ok(b.到, fi)) errs.push({ at: { frame: fi, page: pi }, text: at + "的分支找不到目标页面：" + b.到 });
         });
@@ -836,7 +843,7 @@
   };
   $("fAnchor").onchange = function () { var p = 当前页(); if (!p) return; remember(true); if (this.value === "") delete p.锚; else p.锚 = this.value; 已改(true); };
   $("fAnnot").onchange = function () { var p = 当前页(); if (!p) return; remember(true); if (this.value === "") { delete p.标注; delete p.标注名称色; } else p.标注 = this.value; 已改(true); };
-  $("btnAddBranch").onclick = function () { var p = 当前页(); if (!p) return; remember(true); if (!Array.isArray(p.分支)) p.分支 = []; p.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
+  $("btnAddBranch").onclick = function () { var p = 当前页(); if (!p) return; remember(true); if (!Array.isArray(p.分支)) p.分支 = p.分支 ? [p.分支] : []; p.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
   $("btnUp").onclick = function () { if (sel) 移动(sel.frame, sel.page, -1); };
   $("btnDown").onclick = function () { if (sel) 移动(sel.frame, sel.page, 1); };
   $("btnDup").onclick = function () { if (sel) 复制页(sel.frame, sel.page); };
