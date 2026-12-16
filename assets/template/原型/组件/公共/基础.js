@@ -23,16 +23,63 @@
     } catch (err) {}
   }
 
-  /* —— 图标：只填一次；组件动态生成的内容可在生成后调 window.基础.fillIcons(元素) —— */
-  function fillIcons(root) {
-    (root || document).querySelectorAll("i[data-icon]").forEach(function (el) {
-      if (el.dataset.iconDone) return;
-      el.dataset.iconDone = "1";
-      var inner = window.图标 && window.图标[el.getAttribute("data-icon")];
-      if (!inner) return;                     /* 登记表里没有的名称：留空，别写占位字符 */
-      el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
-        ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
-    });
+  /* —— 图标：把 <i data-icon="名称"> 填成 <svg>；填不上的不记账，下次调用还能再试。
+     三条约定：
+     1. 登记表（图标.js）还没加载、或没有这个名称时，不写 data-icon-done —— 之前先记账后查表，
+        登记表晚到就永远填不上（声明页把组件脚本排在基础.js 前面时最容易踩）。
+     2. 穿透 Shadow DOM：组件开 shadowRoot 时 document.querySelectorAll 扫不到里面的图标。
+     3. 组件动态生成的内容不用自己记得调 fillIcons：下面挂了 MutationObserver 自动兜底。 —— */
+  var 缺图标提示 = {};
+  function 填一个(el) {
+    var 名称 = el.getAttribute("data-icon") || "";
+    var 表 = window.图标;
+    var inner = 表 && 表[名称];
+    if (!inner) {
+      /* 登记表没到：静默等下次；登记表到了但没这个名称：提示一次（多为 原型/图标/ 缺 svg） */
+      if (表 && window.console && !缺图标提示[名称]) {
+        缺图标提示[名称] = true;
+        console.warn("[图标] 登记表里没有「" + 名称 + "」：原型/图标/ 下缺这个 svg，或图标.js 没重新生成");
+      }
+      return false;
+    }
+    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+      ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+    el.dataset.iconDone = "1";
+    return true;
+  }
+  function 填充(root, 深度) {
+    if (!root || (深度 || 0) > 8) return;
+    if (root.nodeType === 1 && root.matches && root.matches("i[data-icon]") && !root.dataset.iconDone) 填一个(root);
+    if (!root.querySelectorAll) return;
+    root.querySelectorAll("i[data-icon]").forEach(function (el) { if (!el.dataset.iconDone) 填一个(el); });
+    /* Shadow DOM：带 shadowRoot 的宿主要进去扫一层 */
+    root.querySelectorAll("*").forEach(function (el) { if (el.shadowRoot) 填充(el.shadowRoot, (深度 || 0) + 1); });
+  }
+
+  /* —— 动态内容兜底：页面 / 组件后来插进来的图标自动填，不用谁记得调 fillIcons —— */
+  var 待处理 = [];
+  var 排队中 = false;
+  function 排队(node) {
+    待处理.push(node);
+    if (排队中) return;
+    排队中 = true;
+    var 跑 = function () {
+      排队中 = false;
+      var 批 = 待处理;
+      待处理 = [];
+      if (!window.图标) return;                 /* 登记表还没到：observer 不动，等 fillIcons 显式调用 */
+      批.forEach(function (n) { if (n.isConnected !== false) 填充(n, 0); });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(跑);
+    else setTimeout(跑, 16);
+  }
+  function 观察图标() {
+    if (typeof MutationObserver !== "function" || !document.documentElement) return;
+    new MutationObserver(function (records) {
+      records.forEach(function (r) {
+        Array.prototype.forEach.call(r.addedNodes, function (n) { if (n.nodeType === 1) 排队(n); });
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   /* —— 画布显示模式：卡片里静态展示，页面据此呈现初始状态、不读 localStorage。
@@ -60,10 +107,11 @@
   });
 
   /* 供组件和页面脚本使用：window.基础.fillIcons(元素) */
-  window.基础 = { fillIcons: fillIcons };
+  window.基础 = { fillIcons: function (root) { 填充(root || document, 0); } };
 
   function init() {
-    fillIcons();
+    填充(document, 0);
+    观察图标();
     setupCanvasMode();
     reportSize();
   }

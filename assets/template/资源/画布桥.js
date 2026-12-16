@@ -710,9 +710,42 @@
       try { fg = getComputedStyle(document.body).color || null; } catch (err) { fg = null; }
       return { bg: bg, fg: fg };
     }
+    /* 自身卡片身份：声明页壳写在 <html data-page-file / data-page-params>；
+       HTML 页按自己的地址推（文件名 + 参数，去掉 canvas）。认不出自己时不拦
+       （srcdoc 之类没有地址的场合）。 */
+    function 自身卡片() {
+      var de = document.documentElement;
+      var file = de.getAttribute('data-page-file');
+      var params = de.getAttribute('data-page-params') || '';
+      if (!file) {
+        try {
+          var p = location.pathname || '';
+          file = decodeURIComponent(p.slice(p.lastIndexOf('/') + 1));
+        } catch (err) { file = ''; }
+        try {
+          var q = new URLSearchParams(location.search);
+          var parts = [];
+          q.forEach(function (v, k) { if (k !== 'canvas') parts.push(k + '=' + v); });
+          params = parts.join('&');
+        } catch (err2) { params = ''; }
+      }
+      if (!file) return '';
+      return file + (params ? '?' + params : '');
+    }
+    function 文件名(s) { var b = String(s).split('?')[0]; return b.slice(b.lastIndexOf('/') + 1); }
+    function 参数串(s) { var q = String(s).indexOf('?'); return q < 0 ? '' : String(s).slice(q + 1); }
     function applyNotesData(d) {
       notesPage = typeof d.page === 'string' ? d.page : '';
       notesList = Array.isArray(d.list) ? d.list : [];
+      /* 笔记按画布卡片隔离：画布会带上这张卡的地址，页面核对不上就整包不收，
+         别的卡上的笔记不会出现在这一页 */
+      var card = typeof d.card === 'string' ? d.card : '';
+      if (card) {
+        var self = 自身卡片();
+        if (self && (文件名(card) !== 文件名(self) || 参数串(card) !== 参数串(self))) {
+          notesList = [];
+        }
+      }
       forceResolved = true;   /* 画布给的数据每次都回一条 resolved，方便画布对账 */
       scheduleNotes(2);
     }

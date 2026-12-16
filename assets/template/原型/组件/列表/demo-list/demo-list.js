@@ -52,7 +52,9 @@
       var bodySlot = this.querySelector('slot:not([name])');
       incoming.forEach(function (node) {
         var name = node.getAttribute && node.getAttribute("slot");
-        (name === "actions" ? actionsSlot : bodySlot).appendChild(node);
+        if (name === "actions") { if (actionsSlot) actionsSlot.appendChild(node); }
+        else if (bodySlot) bodySlot.appendChild(node);
+        /* 空状态时没有默认插槽：普通内容不挂载、不报错，切回正常状态会随组件重建再放回来 */
       });
 
       if (window.基础) window.基础.fillIcons(this);

@@ -92,12 +92,15 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const vm = require("vm");
 const { spawn } = require("child_process");
 
 /* 笔记库：笔记格式的唯一实现（解析、文件名、保存、附件、清单再生成、导出）。
    只在笔记接口里用；require 失败（文件缺失）不拦启动，接口层面回 500 说明。 */
 let notesLib = null;
 try { notesLib = require("./笔记库.js"); } catch (err) { notesLib = null; }
+let pageValidator = null;
+try { pageValidator = require("./页面校验.js"); } catch (err) { pageValidator = null; }
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -514,6 +517,14 @@ if (require.main === module) {
   const startedAt = Date.now();
   function handleApi(req, res, pathname) {
     if (pathname !== "/api/ping" && pathname !== "/api/bye") {
+      if (pathname === "/api/canvas/save") {
+        handleCanvasSave(req, res);           /* 2.0 P3：清单写接口（拼装台），同源安全约定 */
+        return true;
+      }
+      if (pathname === "/api/canvas/save-page") {
+        handlePageSave(req, res);             /* 2.0 P3：声明页写接口（只允许 原型/<名称>.page.js） */
+        return true;
+      }
       if (pathname === "/api/notes" || pathname.startsWith("/api/notes/")) {
         handleNotesApi(req, res, pathname);   /* 笔记接口：自己回响应（含 403 / 404 / 405），绝不落回静态文件 */
         return true;
@@ -638,6 +649,7 @@ if (require.main === module) {
     const 正文 = json.正文;
     if (typeof 正文 !== "string") errs.push("正文 必须是字符串");
     else if (Buffer.byteLength(正文, "utf8") > NOTE_BODY_TEXT_MAX) errs.push("正文 的 UTF-8 超过 1 MB");
+    const 卡片 = checkTextField(json, "卡片", false, errs);   /* 2.0：笔记按画布卡片隔离；没给 = 底页卡 */
     const 名称 = checkTextField(json, "名称", false, errs);
     const 路径 = checkTextField(json, "路径", false, errs);
     let 位置;
@@ -662,10 +674,235 @@ if (require.main === module) {
     }
     if (errs.length) return { ok: false, 错误: errs.join("；") };
     const 字段 = { 页面, 组件, 正文 };
+    if (卡片 !== undefined) 字段.卡片 = 卡片;
     if (名称 !== undefined) 字段.名称 = 名称;
     if (路径 !== undefined) 字段.路径 = 路径;
     if (位置) 字段.位置 = 位置;
     return { ok: true, 字段 };
+  }
+
+  /* 2.0 P3：POST /api/canvas/save —— 拼装台写 页面清单.js。
+     与笔记接口同一套约定：Origin → 令牌 → POST → 请求体 ≤ 2 MB → JSON { 清单: 文本 }
+     → vm 结构校验（window.画布清单 + 流程框数组，防止把画布写坏）→ 原子写（只允许这一个文件）。 */
+  async function handleCanvasSave(req, res) {
+    try {
+      if (!originAllowed(req, port, ONLINE)) {
+        sendJson(res, 403, { ok: false, 错误: "Forbidden：Origin 不符" });
+        req.resume();
+        return;
+      }
+      if (!safeEqualBuffers(req.headers["x-canvas-token"] || "", token)) {
+        sendJson(res, 403, { ok: false, 错误: "Forbidden：令牌不对" });
+        req.resume();
+        return;
+      }
+      if (req.method !== "POST") {
+        sendJson(res, 405, { ok: false, 错误: "POST Only：/api/canvas/save" });
+        req.resume();
+        return;
+      }
+      if (!notesLib || typeof notesLib.writeAtomic !== "function") {
+        sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js（writeAtomic），清单接口不可用" });
+        req.resume();
+        return;
+      }
+      let size = 0, aborted = false;
+      const chunks = [];
+      req.on("data", (c) => {
+        if (aborted) return;
+        size += c.length;
+        if (size > 2 * 1024 * 1024) {
+          aborted = true;
+          sendJson(res, 413, { ok: false, 错误: "清单超过 2 MB" });
+          req.resume();
+        } else chunks.push(c);
+      });
+      req.on("error", () => { aborted = true; });
+      req.on("end", () => {
+        if (aborted) return;
+        let json;
+        try { json = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); }
+        catch (err) { sendJson(res, 400, { ok: false, 错误: "Bad JSON" }); return; }
+        if (!json || typeof json.清单 !== "string" || !json.清单.trim()) {
+          sendJson(res, 400, { ok: false, 错误: "字段 清单 必须是非空字符串" });
+          return;
+        }
+        try {
+          const sandbox = { window: {} };
+          vm.createContext(sandbox);
+          vm.runInContext(json.清单, sandbox, { timeout: 1000 });
+          if (!sandbox.window.画布清单 || !Array.isArray(sandbox.window.画布清单.流程框)) {
+            sendJson(res, 400, { ok: false, 错误: "清单里必须有 window.画布清单 与 流程框数组" });
+            return;
+          }
+        } catch (err) {
+          sendJson(res, 400, { ok: false, 错误: "清单不是合法的 JS：" + err.message });
+          return;
+        }
+        const file = path.join(ROOT, "页面清单.js");
+        try {
+          notesLib.writeAtomic(file, json.清单, "utf8");   /* 同步；失败抛异常（含 EPERM 重试后） */
+        } catch (err) {
+          sendJson(res, 500, { ok: false, 错误: "写入失败：" + err.message });
+          return;
+        }
+        sendJson(res, 200, { ok: true, 修改: new Date().toISOString() });
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, 错误: String(err && err.message || err) });
+    }
+  }
+
+  /* 2.0 P3：POST /api/canvas/save-page —— 页面拼装台写声明式页面定义。
+     安全边界比清单更窄：Origin → 令牌 → POST → ≤2 MB → 文件只允许 原型/<名称>.page.js
+     → vm 读出定义做 schema + 组件登记校验 → 拒绝符号链接 / 目录逃逸 → 原子写。 */
+  async function handlePageSave(req, res) {
+    try {
+      if (!originAllowed(req, port, ONLINE)) {
+        sendJson(res, 403, { ok: false, 错误: "Forbidden：Origin 不符" });
+        req.resume();
+        return;
+      }
+      if (!safeEqualBuffers(req.headers["x-canvas-token"] || "", token)) {
+        sendJson(res, 403, { ok: false, 错误: "Forbidden：令牌不对" });
+        req.resume();
+        return;
+      }
+      if (req.method !== "POST") {
+        sendJson(res, 405, { ok: false, 错误: "POST Only：/api/canvas/save-page" });
+        req.resume();
+        return;
+      }
+      if (!notesLib || typeof notesLib.writeAtomic !== "function" || !pageValidator) {
+        sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js 或 资源/页面校验.js，声明页接口不可用" });
+        req.resume();
+        return;
+      }
+      let size = 0, aborted = false;
+      const chunks = [];
+      req.on("data", (c) => {
+        if (aborted) return;
+        size += c.length;
+        if (size > 2 * 1024 * 1024) {
+          aborted = true;
+          sendJson(res, 413, { ok: false, 错误: "声明页超过 2 MB" });
+          req.resume();
+        } else chunks.push(c);
+      });
+      req.on("error", () => { aborted = true; });
+      req.on("end", () => {
+        if (aborted) return;
+        let json;
+        try { json = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); }
+        catch (err) { sendJson(res, 400, { ok: false, 错误: "Bad JSON" }); return; }
+        if (!json || typeof json.文件 !== "string" || !json.文件 || typeof json.内容 !== "string" || !json.内容.trim()) {
+          sendJson(res, 400, { ok: false, 错误: "字段 文件 与 内容 必须是非空字符串" });
+          return;
+        }
+        const rel = json.文件;
+        const m = /^原型\/([^\/\\:*?"<>|\u0000-\u001f]+)\.page\.js$/.exec(rel);
+        if (!m || rel.includes("\\") || rel.includes("..") || /[. ]$/.test(m[1]) ||
+            /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(m[1]) || m[1].length > 80) {
+          sendJson(res, 400, { ok: false, 错误: "文件 只允许 原型/<页面名>.page.js（文件名不含路径、控制字符或 Windows 保留名）" });
+          return;
+        }
+        if (json.内容.charCodeAt(0) === 0xFEFF) {
+          sendJson(res, 400, { ok: false, 错误: "声明页文本应为无 BOM 的 UTF-8" });
+          return;
+        }
+        let def;
+        try {
+          const sandbox = { window: {} };
+          vm.createContext(sandbox);
+          vm.runInContext(json.内容, sandbox, { timeout: 1000 });
+          def = sandbox.window.画布页面;
+        } catch (err) {
+          sendJson(res, 400, { ok: false, 错误: "声明页不是合法的 JS：" + err.message });
+          return;
+        }
+        if (!def) { sendJson(res, 400, { ok: false, 错误: "声明页里必须有 window.画布页面" }); return; }
+        let registry = {};
+        try {
+          const regFile = path.join(ROOT, "原型/组件/公共/登记表.js");
+          if (fs.existsSync(regFile)) {
+            const sb = { window: {} };
+            vm.createContext(sb);
+            vm.runInContext(fs.readFileSync(regFile, "utf8"), sb, { timeout: 1000 });
+            registry = sb.window.组件登记 || {};
+          }
+        } catch (err) { registry = {}; }
+        const checked = pageValidator.校验页面(def, { 组件登记: registry });
+        if (checked.错误.length) {
+          sendJson(res, 400, { ok: false, 错误: "schema 校验未过：" + checked.错误.join("；"), 校验: checked });
+          return;
+        }
+        let protoDir, rootReal;
+        try {
+          rootReal = fs.realpathSync(ROOT);
+          protoDir = fs.realpathSync(path.join(ROOT, "原型"));
+          if (protoDir !== rootReal && !protoDir.startsWith(rootReal + path.sep)) throw new Error("原型目录跑出项目根");
+        } catch (err) {
+          sendJson(res, 400, { ok: false, 错误: "原型目录不可写：" + err.message });
+          return;
+        }
+        const file = path.resolve(protoDir, m[1] + ".page.js");
+        if (path.dirname(file) !== protoDir) {
+          sendJson(res, 400, { ok: false, 错误: "文件路径不允许离开 原型 目录" });
+          return;
+        }
+        if (json.新建 === true && (fs.existsSync(file) || fs.existsSync(path.join(protoDir, m[1] + ".html")))) {
+          sendJson(res, 409, { ok: false, 错误: "同名页面已存在（.page.js 或 .html）；新建不会覆盖已有页面" });
+          return;
+        }
+        try {
+          if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink()) {
+            sendJson(res, 400, { ok: false, 错误: "目标是符号链接，拒绝写入" });
+            return;
+          }
+          notesLib.writeAtomic(file, json.内容, "utf8");
+        } catch (err) {
+          sendJson(res, 500, { ok: false, 错误: "写入失败：" + err.message });
+          return;
+        }
+        /* 页面写成功后同步更新 页面索引.js（.page.js 尺寸 / 指纹 / 名称），
+           新建页无需手工跑同步脚本就能在画布按声明尺寸显示。 */
+        let 索引状态 = "已更新";
+        try {
+          const idxFile = path.join(rootReal, "页面索引.js");
+          if (fs.existsSync(idxFile)) {
+            const sb = { window: {} };
+            vm.createContext(sb);
+            vm.runInContext(fs.readFileSync(idxFile, "utf8"), sb, { timeout: 1000 });
+            const idx = sb.window.页面索引;
+            if (!idx || !idx.页面 || typeof idx.页面 !== "object") throw new Error("页面索引.js 缺 页面 对象");
+            const sz = pageValidator.解析尺寸(def);
+            const rel = "原型/" + m[1] + ".page.js";
+            idx.页面[rel] = {
+              名称: def.名称, 宽: sz.w, 高: sz.h,
+              指纹: crypto.createHash("sha256").update(json.内容, "utf8").digest("hex"),
+              有联动脚本: true,
+            };
+            const body = Object.entries(idx.页面).map(([k, v]) =>
+              '    "' + k + '": { 名称: ' + JSON.stringify(v.名称) + ", 宽: " + v.宽 + ", 高: " + v.高 +
+              ', 指纹: "' + v.指纹 + '", 有联动脚本: ' + v.有联动脚本 + " },").join("\n");
+            const annotBody = idx.标注 ? Object.entries(idx.标注).map(([k, v]) =>
+              '    "' + k + '": ' + JSON.stringify(v) + ",").join("\n") : "";
+            const idxText = "/* 页面索引：自动生成，请勿手改。由「sync-index.js」（2.0 补充 .page.js）生成于 " +
+              idx.生成时间 + "。 */\nwindow.页面索引 = {\n  生成时间: " + JSON.stringify(idx.生成时间) +
+              ",\n  页面: {\n" + body + "\n  },\n" + (idx.标注 ? "  标注: {\n" + annotBody + "\n  },\n" : "") + "};\n";
+            notesLib.writeAtomic(idxFile, idxText, "utf8");
+          } else {
+            索引状态 = "未找到 页面索引.js，请运行同步脚本";
+          }
+        } catch (err) {
+          sendJson(res, 500, { ok: false, 错误: "声明页已写入，但页面索引更新失败：" + err.message });
+          return;
+        }
+        sendJson(res, 200, { ok: true, 文件: "原型/" + m[1] + ".page.js", 修改: new Date().toISOString(), 索引: 索引状态 });
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, 错误: String(err && err.message || err) });
+    }
   }
 
   async function handleNotesApi(req, res, pathname) {

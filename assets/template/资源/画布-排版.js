@@ -72,11 +72,22 @@
     el.style.height = (maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM + GROUP_LABEL_SPACE) + 'px';
     el.style.setProperty('--group-label-space', GROUP_LABEL_SPACE + 'px');
     el._cards = els;                       /* 卡片列表记在框上，标注高度变化时框跟着重算 */
-    const noteHtml = titleNote
-      ? `<span class="group-frame-note"${titleNoteColor ? ` style="color:${titleNoteColor}"` : ''}>${titleNote}</span>`
-      : '';
-    el.innerHTML = `<div class="group-frame-border" style="top:${GROUP_LABEL_SPACE}px"></div>
-      <div class="group-frame-title"${titleColor ? ` style="color:${titleColor}"` : ''}>${title}${noteHtml}</div>`;
+    /* 清单文字不拼进 HTML：标题、附注用 textContent 赋值，颜色用属性赋值（写错的值被样式表忽略） */
+    const border = document.createElement('div');
+    border.className = 'group-frame-border';
+    border.style.top = GROUP_LABEL_SPACE + 'px';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'group-frame-title';
+    titleEl.append(title);
+    if (titleColor) titleEl.style.color = titleColor;
+    if (titleNote) {
+      const noteEl = document.createElement('span');
+      noteEl.className = 'group-frame-note';
+      noteEl.append(titleNote);
+      if (titleNoteColor) noteEl.style.color = titleNoteColor;
+      titleEl.append(noteEl);
+    }
+    el.append(border, titleEl);
     world.insertBefore(el, world.firstChild);
     return el;
   }
@@ -115,8 +126,8 @@
         if (missing) warnOnce('missing:' + page.文件, E.UI_STRINGS.ungrouped.missing.split('{path}').join(page.文件));
         return {
           file: page.文件,
-          fileBase: page.文件 ? E.annotFileBase(page.文件).replace(/\.html$/, '') : '',
-          label: page.名称 || E.annotFileBase(page.文件).replace(/\.html$/, ''),
+          fileBase: page.文件 ? E.annotFileBase(page.文件).replace(/\.(html|page\.js)$/i, '') : '',
+          label: page.名称 || E.annotFileBase(page.文件).replace(/\.(html|page\.js)$/i, ''),
           labelColor: page.标题色 || '',
           num: typeof page.编号 === 'string' && page.编号 ? page.编号 : undefined,
           size: missing ? null : size,
@@ -127,7 +138,7 @@
           branch: page.分支 ? [].concat(page.分支).filter((b) => b && typeof b === 'object').map((b) => ({ to: b.到, text: b.文字, color: b.文字色 || '' })) : [],   /* 单个对象或数组都认；到 可以写数字（页面序数）或字符串（画布编号/名称/文件名） */
           annot: page.标注 ? {
             file: page.标注,
-            label: page.标注名称 || ((page.名称 || E.annotFileBase(page.标注).replace(/\.html$/, '')).split(' · ')[0] + ' · 交互标注'),
+            label: page.标注名称 || ((page.名称 || E.annotFileBase(page.标注).replace(/\.(html|page\.js)$/i, '')).split(' · ')[0] + ' · 交互标注'),
             labelColor: page.标注名称色 || '',      /* 标注卡下方文字的颜色；不跟页卡的 标题色，要一样就两处都写 */
           } : null,
         };

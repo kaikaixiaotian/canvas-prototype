@@ -17,9 +17,8 @@
 
   /* —— 菜单数据：只改这里。动作名到 组件/公共/路由.js 里换算成页面 —— */
   var 菜单 = [
-    { 图标: "home",    名称: "首页",     动作: "home" },
-    { 图标: "user",    名称: "成员管理", 动作: "member.list" },
-    { 图标: "setting", 名称: "系统设置", 动作: "settings" },
+    { 图标: "home", 名称: "首页",    动作: "home" },
+    { 图标: "user", 名称: "成员管理", 动作: "member.list" },
   ];
 
   class DemoShell extends HTMLElement {

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>拼页面 · 像搭积木一样搭页面</title>
+<link rel="stylesheet" href="拼装台.css">
+</head>
+<body class="pb-page">
+<header class="topbar">
+  <a class="brand" href="../index.html" target="_blank" rel="noopener" aria-label="打开画布">
+    <span class="brand-mark">页</span>
+    <span><h1>拼页面</h1><small>像搭积木一样搭页面，不用写代码</small></span>
+  </a>
+  <nav class="mode-switch" aria-label="工作台切换">
+    <a href="拼装台.html">拼清单</a>
+    <a class="active" href="页面拼装台.html">拼页面</a>
+  </nav>
+  <div class="top-actions">
+    <span class="status-chip" id="status" role="status" aria-live="polite">正在读取页面…</span>
+    <span class="save-pill" id="saveState">正在载入</span>
+    <button id="btnHelp" class="icon-btn" type="button" title="怎么用？" aria-label="使用说明"></button>
+    <span class="top-sep"></span>
+    <button id="btnUndo" class="icon-btn" type="button" title="撤销（Ctrl+Z）" aria-label="撤销"></button>
+    <button id="btnRedo" class="icon-btn" type="button" title="重做（Ctrl+Shift+Z）" aria-label="重做"></button>
+    <button id="btnSave" class="wb-btn" type="button" title="只保存这一页">保存</button>
+    <button id="btnSaveCanvas" class="wb-btn wb-btn--primary" type="button" title="保存这一页，并把它放进画布的流程里">保存并上画布</button>
+  </div>
+</header>
+
+<main class="pb-shell">
+  <!-- 左侧：添加内容 / 页面结构 -->
+  <aside class="pb-left" aria-label="内容库">
+    <div class="pb-left__tabs tabs" role="tablist" aria-label="左侧面板">
+      <button type="button" class="active" data-left-tab="insert">添加内容</button>
+      <button type="button" data-left-tab="outline">页面结构</button>
+    </div>
+    <div class="pb-left__search">
+      <label class="wb-search">
+        <span id="searchIcon"></span>
+        <input id="librarySearch" type="search" placeholder="搜索内容或组件" aria-label="搜索内容或组件" autocomplete="off">
+      </label>
+    </div>
+    <div class="pb-left__body">
+      <div data-left-panel="insert">
+        <div class="pb-group"><span>常用内容</span><small>拖进画面，或点一下添加</small></div>
+        <div id="basics" class="basics-grid"></div>
+        <div class="pb-group"><span>项目组件</span><small id="componentCount">按住拖进画面</small></div>
+        <div id="palette" class="comp-list"></div>
+        <p class="pb-left__hint" id="addHint"></p>
+      </div>
+      <div data-left-panel="outline" hidden>
+        <p class="pb-left__hint" id="outlineHint"></p>
+        <div id="outline" class="outline"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 中间：真实页面画面 -->
+  <section class="pb-center" aria-label="页面画面">
+    <div class="pb-toolbar">
+      <label class="pb-pagepick">正在编辑
+        <select id="pageSelect" aria-label="选择要编辑的页面" title="选择要编辑的页面"></select>
+      </label>
+      <button id="btnNewPage" class="wb-btn wb-btn--sm" type="button" title="新建一个空白页面">＋ 新建页面</button>
+      <div class="scene-bar" id="sceneBar" role="tablist" aria-label="底页或状态"></div>
+      <div class="pb-zoom" aria-label="缩放">
+        <button class="icon-btn" type="button" data-zoom="out" title="缩小" aria-label="缩小"></button>
+        <span id="zoomLabel">适应</span>
+        <button class="icon-btn" type="button" data-zoom="in" title="放大" aria-label="放大"></button>
+        <button class="icon-btn" type="button" data-zoom="fit" title="适应窗口" aria-label="适应窗口"></button>
+      </div>
+    </div>
+    <div class="pb-breadcrumb" id="breadcrumb" aria-label="当前选中的位置"></div>
+    <div class="pb-stage" id="stage">
+      <div class="pb-loading" id="previewLoading" hidden><span class="spinner"></span><span>正在准备画面…</span></div>
+      <div class="pb-viewport" id="canvasViewport"><iframe id="preview" title="页面画面"></iframe></div>
+    </div>
+    <div class="pb-foot">
+      <span class="hint" id="selHint">在画面里点一下，就选中那一块。</span>
+      <span class="spacer"></span>
+      <span class="preview-badge" id="previewBadge">正在载入</span>
+      <button id="btnRefresh" class="wb-btn wb-btn--ghost wb-btn--sm" type="button" title="重新载入画面">刷新画面</button>
+      <button id="btnOpenPage" class="wb-btn wb-btn--ghost wb-btn--sm" type="button" title="在新标签页里打开这一页的真实效果">打开页面</button>
+    </div>
+  </section>
+
+  <!-- 右侧：属性面板 -->
+  <aside class="pb-right" id="inspector" aria-label="属性面板">
+    <div id="pagePanel">
+      <h2 class="insp-title">页面设置</h2>
+      <div class="callout" style="margin-bottom:12px"><span id="pageTipIcon"></span><span>点画面里的任意一块，就能改它的文字、外观和参数。点画面空白处或上面的「页面」，回到这里设置整个页面。</span></div>
+      <section class="wb-card">
+        <h3 class="wb-card__title">这个页面是什么</h3>
+        <label class="wb-field">
+          <span class="wb-field__label">页面名称 <span class="raw">名称</span></span>
+          <input id="pageName" placeholder="例如：提交申请" maxlength="80" autocomplete="off">
+          <small class="wb-help">也会显示在画布卡片上。</small>
+        </label>
+        <label class="wb-field">
+          <span class="wb-field__label">页面尺寸 <span class="raw">尺寸</span></span>
+          <select id="pageSize"></select>
+          <small class="wb-help">按设备选一个常用尺寸；选「自定义」可以自己填宽和高。</small>
+        </label>
+        <div class="two-col" id="customSizeWrap" hidden>
+          <label class="wb-field"><span class="wb-field__label">宽（像素）</span><input id="pageW" type="number" min="200" max="4000" step="10"></label>
+          <label class="wb-field"><span class="wb-field__label">高（像素）</span><input id="pageH" type="number" min="200" max="4000" step="10"></label>
+        </div>
+      </section>
+      <section class="wb-card">
+        <h3 class="wb-card__title">页面状态</h3>
+        <p class="wb-help" style="margin-top:0">状态是叠在页面上的弹窗、完成提示这类浮层，例如「提交完成」。同一份页面可以有几个状态，不需要复制页面文件。</p>
+        <div id="sceneList" class="scene-list"></div>
+        <button id="btnAddScene" class="wb-btn wb-btn--soft" type="button" style="width:100%">＋ 新增状态</button>
+      </section>
+      <section class="wb-card wb-card--soft">
+        <h3 class="wb-card__title">三步做好一个页面</h3>
+        <ol class="steps">
+          <li><b>加内容</b>：在左边「添加内容」里点想要的标题、按钮或组件。</li>
+          <li><b>改一改</b>：在画面里点那一块，右边就能改文字、外观和参数。</li>
+          <li><b>保存</b>：右上角点「保存」，或点「保存并上画布」把它放进流程。</li>
+        </ol>
+      </section>
+    </div>
+
+    <div id="nodePanel" hidden>
+      <div class="sel-head node-head">
+        <div class="sel-thumb sel-thumb--icon" id="nodeIcon"></div>
+        <div class="sel-head__text">
+          <b><span id="nodeKind">内容</span><span class="badge" id="nodeRaw"></span></b>
+          <small id="nodePath">—</small>
+        </div>
+      </div>
+      <div class="node-quick">
+        <button id="btnMoveUp" class="wb-btn" type="button" title="往前挪一位"></button>
+        <button id="btnMoveDown" class="wb-btn" type="button" title="往后挪一位"></button>
+        <button id="btnDup" class="wb-btn" type="button" title="复制一份放在后面"></button>
+        <button id="btnDelete" class="wb-btn wb-btn--danger-ghost" type="button" title="删掉这一块"></button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="属性分类">
+        <button type="button" class="active" data-tab="content">内容</button>
+        <button type="button" data-tab="style">外观</button>
+        <button type="button" data-tab="params">参数<span class="n" id="paramCount" hidden></span></button>
+        <button type="button" data-tab="advanced">高级</button>
+      </div>
+      <div id="tabContent"></div>
+    </div>
+
+    <div class="check-card">
+      <div class="check-title"><span class="check-icon">✓</span><b>页面检查</b></div>
+      <div id="lint"></div>
+    </div>
+  </aside>
+</main>
+
+<div id="newMask" class="wb-mask" hidden>
+  <div class="wb-dialog pb-newpage" id="newDialog" role="dialog" aria-modal="true" aria-labelledby="newTitle">
+    <div class="wb-dialog__head">
+      <h2 class="wb-dialog__title" id="newTitle">新建页面</h2>
+      <p class="wb-dialog__desc">填个名字就能开始，其他内容之后随时能改。</p>
+    </div>
+    <div class="wb-dialog__body">
+      <label class="wb-field">
+        <span class="wb-field__label">页面名称 <span class="raw">文件名</span></span>
+        <input id="newName" placeholder="例如：提交申请" maxlength="80" autocomplete="off">
+        <small class="wb-help">会保存成「原型/页面名称.page.js」。</small>
+      </label>
+      <label class="wb-field">
+        <span class="wb-field__label">页面尺寸 <span class="raw">尺寸</span></span>
+        <select id="newSize"></select>
+      </label>
+      <label class="wb-field">
+        <span class="wb-field__label">放到哪条流程里 <span class="raw">页面清单</span></span>
+        <select id="newFrame"></select>
+      </label>
+      <label class="wb-field" id="newFrameNameWrap" hidden>
+        <span class="wb-field__label">新流程名称</span>
+        <input id="newFrameName" placeholder="留空使用「页面名 + 流程」" maxlength="60" autocomplete="off">
+      </label>
+      <p class="wb-error" id="newError" hidden></p>
+      <p class="wb-dialog__note">页面会保存到项目里。选「暂不登记」就只创建页面，稍后可以在拼清单里加进流程；同名页面不会被覆盖。</p>
+    </div>
+    <div class="wb-dialog__foot">
+      <button id="btnCancelNew" class="wb-btn" type="button">取消</button>
+      <button id="btnCreate" class="wb-btn wb-btn--primary" type="button">创建并开始搭建</button>
+    </div>
+  </div>
+</div>
+
+<script src="../页面索引.js"></script>
+<script src="../页面清单.js"></script>
+<script src="../原型/组件/公共/登记表.js"></script>
+<script src="../原型/组件/公共/路由.js"></script>
+<script src="../原型/组件/公共/图标.js"></script>
+<script src="../资源/工作台公共.js"></script>
+<script src="../资源/页面校验.js"></script>
+<script src="../资源/清单写回.js"></script>
+<script src="../资源/页面写回.js"></script>
+<script src="../资源/页面拼装台.js"></script>
+</body>
+</html>

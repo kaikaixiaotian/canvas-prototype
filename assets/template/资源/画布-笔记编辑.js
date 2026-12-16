@@ -75,8 +75,8 @@
   let panelBody = null, parkEl = null, mountEl = null, saveStateEl = null, clearBtn = null;
   let 正文 = '';                     /* 编辑会话里的事实（面板打开时从清单 / 草稿取） */
   let 当前 = null;                    /* 当前选中层：{ card, pageName, key, name, path } | null */
-  let 编辑 = null;                    /* 正在编辑的单元：{ u, start, end, type, 原值, 追加, card, key, pageName } | null
-                                          （card / key / pageName 记下属于哪一层：渲染前 据此判断同层重绘不重建正文） */
+  let 编辑 = null;                    /* 正在编辑的单元：{ u, start, end, type, 原值, 追加, card, cardSrc, key, pageName } | null
+                                          （card / cardSrc / key 记下属于哪一层：渲染前 据此判断同层重绘不重建正文） */
   let instance = null;               /* 编辑器实例（只建一个） */
   let editorPromise = null;          /* 确保编辑器只创建一次（失败可重试） */
   let saving = false;
@@ -87,12 +87,28 @@
   let escToEditorCount = 0;          /* 弹层开着时已经让给编辑器的连续 Esc 数 */
   let 待点单元 = null;                /* pointerdown 记下的点击目标（提交重绘后用） */
   let 挂起 = null;                    /* 输入法组词中离开：{ st0, inst }——编辑器先留着，compositionend 再真正离开 */
-  const drafts = new Map();          /* 「页面名\u0000组件」→ { 正文, 名称, 路径 }：没存成功的内容 */
+  const drafts = new Map();          /* 「卡片地址\u0000组件」→ { 正文, 名称, 路径 }：没存成功的内容 */
 
   function esc(s) {
     return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
-  function dk(pageName, key) { return pageName + '\u0000' + key; }
+  /* 笔记按画布卡片隔离：草稿、保存、读清单都带卡片地址 */
+  /* 卡片地址 = 清单里的「文件」原样：去掉引擎自己加的 canvas=1 */
+  function 归一卡地址(src) {
+    const s = String(src || '');
+    const q = s.indexOf('?');
+    if (q < 0) return s;
+    const base = s.slice(0, q);
+    const params = s.slice(q + 1).split('&').filter((kv) => kv && kv.split('=')[0] !== 'canvas');
+    return params.length ? base + '?' + params.join('&') : base;
+  }
+  function cardSrcOf(card) { return 归一卡地址(card.dataset.src || card.dataset.file || ''); }
+  function dk(card, key) { return cardSrcOf(card) + '\u0000' + key; }
+  function 卡片匹配(条目, cardSrc) {
+    const 卡片 = String((条目 && 条目.卡片) || '');
+    if (!卡片) return cardSrc.indexOf('?') < 0;      /* 旧笔记：底页卡 */
+    return 卡片 === cardSrc;
+  }
   function token() {
     const cfg = window.画布本地服务;
     return cfg && typeof cfg.令牌 === 'string' ? cfg.令牌 : '';
@@ -106,13 +122,16 @@
     return true;
   }
   function pageNameOf(card) {
-    return E.annotFileBase(card.dataset.file || '').replace(/\.html$/i, '');
+    return E.annotFileBase(card.dataset.file || '').replace(/\.(html|page\.js)$/i, '');
   }
-  function savedBody(pageName, key) {
+  function savedBody(card, key) {
     const m = window.画布笔记清单;
-    const list = m && m.页面 && m.页面[pageName];
+    const list = m && m.页面 && m.页面[pageNameOf(card)];
     if (!Array.isArray(list)) return '';
-    for (const en of list) if (en && en.组件 === key) return typeof en.正文 === 'string' ? en.正文 : '';
+    const src = cardSrcOf(card);
+    for (const en of list) {
+      if (en && en.组件 === key && 卡片匹配(en, src)) return typeof en.正文 === 'string' ? en.正文 : '';
+    }
     return '';
   }
   /* 整理空行：单元之间最多一个空行（围栏内部不动），首尾去空行。只有空格的行是
@@ -184,9 +203,9 @@
     if (!clearBtn) return;
     let 有内容 = false;
     if (当前) {
-      if (savedBody(当前.pageName, 当前.key).trim()) 有内容 = true;
+      if (savedBody(当前.card, 当前.key).trim()) 有内容 = true;
       if (String(正文 || '').trim()) 有内容 = true;
-      const d = drafts.get(dk(当前.pageName, 当前.key));
+      const d = drafts.get(dk(当前.card, 当前.key));
       if (d && String(d.正文 || '').trim()) 有内容 = true;
     }
     clearBtn.hidden = !(canEdit() && 有内容);
@@ -316,7 +335,7 @@
     const block = slot.closest('.note-block');
     const scroll = block && block.querySelector('.note-block-scroll');
     if (scroll) scroll.classList.add('note-block-noscroll');
-    编辑 = { u: u, start: start, end: start + slice.length, type: type, 原值: slice, 追加: !!目标.追加, card: 当前.card, key: 当前.key, pageName: 当前.pageName };
+    编辑 = { u: u, start: start, end: start + slice.length, type: type, 原值: slice, 追加: !!目标.追加, card: 当前.card, cardSrc: cardSrcOf(当前.card), key: 当前.key, pageName: 当前.pageName };
     instance.设值(slice);
     instance.聚焦();
     if (!目标.追加 && 度量 && instance.光标落在) {
@@ -350,14 +369,14 @@
     } else {
       新 = 整理(正文.slice(0, st0.start) + v + 正文.slice(st0.end));
     }
-    const k = dk(当前.pageName, 当前.key);
+    const k = dk(当前.card, 当前.key);
     if (新 !== null && 新 !== 正文) {
       正文 = 新;
       drafts.set(k, { 正文: 正文, 名称: 当前.name, 路径: 当前.path });
       保存({ 目标: { card: 当前.card, pageName: 当前.pageName, key: 当前.key, name: 当前.name, path: 当前.path }, 正文: 正文, 实例: null });
     } else {
       if (新 !== null) 正文 = 新;
-      if (正文 === savedBody(当前.pageName, 当前.key)) drafts.delete(k);
+      if (正文 === savedBody(当前.card, 当前.key)) drafts.delete(k);
     }
   }
   /* 失焦 / Esc / 切层：提交并回到阅读态 */
@@ -380,15 +399,15 @@
     if (编辑.追加) {
       /* 蓝框：新内容还没成为正文（提交时才拼接），自动保存的值 = 拼接后的草稿 */
       const 草稿值 = 正文 + '\n\n' + 值;
-      if (草稿值 !== savedBody(当前.pageName, 当前.key)) drafts.set(dk(当前.pageName, 当前.key), { 正文: 草稿值, 名称: 当前.name, 路径: 当前.path });
-      else drafts.delete(dk(当前.pageName, 当前.key));
+      if (草稿值 !== savedBody(当前.card, 当前.key)) drafts.set(dk(当前.card, 当前.key), { 正文: 草稿值, 名称: 当前.name, 路径: 当前.path });
+      else drafts.delete(dk(当前.card, 当前.key));
     } else {
       const 新 = compose(值);                      /* 已有单元：实时合成进正文 */
       if (新 !== 正文) {
         正文 = 新;
         编辑.end = 编辑.start + 值.length;           /* 结尾跟着实时正文走（见 提交当前） */
-        if (正文 !== savedBody(当前.pageName, 当前.key)) drafts.set(dk(当前.pageName, 当前.key), { 正文: 正文, 名称: 当前.name, 路径: 当前.path });
-        else drafts.delete(dk(当前.pageName, 当前.key));
+        if (正文 !== savedBody(当前.card, 当前.key)) drafts.set(dk(当前.card, 当前.key), { 正文: 正文, 名称: 当前.name, 路径: 当前.path });
+        else drafts.delete(dk(当前.card, 当前.key));
       }
     }
     同步头部();
@@ -462,8 +481,8 @@
       收回挂载();
     }
     正文 = 新正文;
-    const k = dk(当前.pageName, 当前.key);
-    if (正文 !== savedBody(当前.pageName, 当前.key)) drafts.set(k, { 正文: 正文, 名称: 当前.name, 路径: 当前.path });
+    const k = dk(当前.card, 当前.key);
+    if (正文 !== savedBody(当前.card, 当前.key)) drafts.set(k, { 正文: 正文, 名称: 当前.name, 路径: 当前.path });
     else drafts.delete(k);
     保存({ 目标: { card: 当前.card, pageName: 当前.pageName, key: 当前.key, name: 当前.name, path: 当前.path }, 正文: 正文, 实例: null });
     if (typeof NB.refreshPanel === 'function') NB.refreshPanel();
@@ -487,7 +506,7 @@
     if (scroll) scroll.classList.add('note-block-noscroll');
     挂到(slot);
     const slice = 切尾部(正文.slice(目标.start, 目标.end));
-    编辑 = { u: 目标下标, start: 目标.start, end: 目标.start + slice.length, type: 目标.type, 原值: slice, 追加: false, card: 当前.card, key: 当前.key, pageName: 当前.pageName };
+    编辑 = { u: 目标下标, start: 目标.start, end: 目标.start + slice.length, type: 目标.type, 原值: slice, 追加: false, card: 当前.card, cardSrc: cardSrcOf(当前.card), key: 当前.key, pageName: 当前.pageName };
     instance.设值(slice);
     instance.聚焦();
     if (新单元 && instance.光标置于) instance.光标置于(目标.type === 'list' && 是空单元(slice, 'list') ? slice.length : 0);
@@ -509,10 +528,11 @@
     const st = 选项.目标 || (当前 ? { card: 当前.card, pageName: 当前.pageName, key: 当前.key, name: 当前.name, path: 当前.path } : null);
     if (!st) return;
     const 正文值 = 选项.正文 !== undefined ? String(选项.正文) : 正文;
-    if (正文值 === savedBody(st.pageName, st.key)) return;   /* 没有要存的东西：不发请求 */
+    if (正文值 === savedBody(st.card, st.key)) return;   /* 没有要存的东西：不发请求 */
     const body = {
       页面: st.pageName,
       组件: st.key,
+      卡片: cardSrcOf(st.card),          /* 2.0：笔记按画布卡片隔离 */
       正文: 正文值,
       名称: st.name,
       路径: st.path,
@@ -539,7 +559,7 @@
       }
       saveRetryDelay = 0;
       window.画布笔记清单 = data.清单;
-      const k = dk(st.pageName, st.key);
+      const k = dk(st.card, st.key);
       const d = drafts.get(k);
       if (!d || d.正文 === 正文值) drafts.delete(k);   /* 只删停在刚保存内容上的草稿 */
       if (typeof NB.refreshPanel === 'function') NB.refreshPanel();
@@ -555,7 +575,7 @@
     } finally {
       saving = false;
       同步头部();
-      if (drafts.has(dk(st.pageName, st.key)) && 正文 !== savedBody(st.pageName, st.key)) scheduleSave(saveRetryDelay);
+      if (drafts.has(dk(st.card, st.key)) && 正文 !== savedBody(st.card, st.key)) scheduleSave(saveRetryDelay);
     }
   }
 
@@ -585,8 +605,8 @@
     /* 清空先记成草稿再存。面板渲染取的是「草稿优先」的实时正文，保存是异步的——
        这里直接删草稿的话，紧接着的重绘又把清单里旧的内容取回来画上（蓝框一进入
        编辑就不再重绘），看着像没清掉，旧正文还会跟着下一次保存回来 */
-    const k = dk(当前.pageName, 当前.key);
-    if (savedBody(当前.pageName, 当前.key)) drafts.set(k, { 正文: '', 名称: 当前.name, 路径: 当前.path });
+    const k = dk(当前.card, 当前.key);
+    if (savedBody(当前.card, 当前.key)) drafts.set(k, { 正文: '', 名称: 当前.name, 路径: 当前.path });
     else drafts.delete(k);
     保存({ 目标: { card: 当前.card, pageName: 当前.pageName, key: 当前.key, name: 当前.name, path: 当前.path }, 正文: '', 实例: null });
     if (typeof NB.refreshPanel === 'function') NB.refreshPanel();
@@ -599,7 +619,10 @@
     drafts.forEach((d, k) => {
       const i = k.indexOf('\u0000');
       if (i <= 0) return;
-      const body = { 页面: k.slice(0, i), 组件: k.slice(i + 1), 正文: String(d.正文 || '') };
+      const 卡片 = k.slice(0, i);
+      const 文件 = 卡片.split('?')[0];
+      const 页面 = 文件.slice(文件.lastIndexOf('/') + 1).replace(/\.(html|page\.js)$/i, '');
+      const body = { 页面: 页面, 卡片: 卡片, 组件: k.slice(i + 1), 正文: String(d.正文 || '') };
       if (d.名称) body.名称 = d.名称;
       if (d.路径) body.路径 = d.路径;
       try {
@@ -695,10 +718,12 @@
   /* renderPanel 重建正文之前的守卫：编辑态属于同一层 → 返回 true（不重建正文，
      保住编辑器）；属于别的层（切层）→ 先提交收起再重建；组词挂起的编辑器随
      正文重建被移除，静默销毁。正文同步：未在编辑时从草稿 / 清单取 */
-  function 渲染前(pageName, key, sel) {
+  function 渲染前(card, key, sel) {
     if (挂起) 静默结束挂起();
+    const pageName = pageNameOf(card);
+    const cardSrc = cardSrcOf(card);
     if (编辑) {
-      const same = sel && sel.card === 编辑.card && key === 编辑.key && pageName === 编辑.pageName;
+      const same = sel && sel.card === 编辑.card && key === 编辑.key && cardSrc === 编辑.cardSrc;
       if (same) return true;
       提交当前();
     }
@@ -719,19 +744,19 @@
   }
   function 当前正文() {
     if (!当前) return '';
-    const d = drafts.get(dk(当前.pageName, 当前.key));
+    const d = drafts.get(dk(当前.card, 当前.key));
     if (d) return String(d.正文 || '');
-    return savedBody(当前.pageName, 当前.key);
+    return savedBody(当前.card, 当前.key);
   }
   function renderBody() {
     if (typeof NB.refreshPanel === 'function') NB.refreshPanel();
   }
   /* renderPanel 每次：头部（清空可见性 / 阅读态的状态文字）同步。阅读态有草稿
      （没存成功的内容）就显示「有未保存的修改」；编辑态的状态归保存流程管 */
-  function 面板已渲染(pageName) {
+  function 面板已渲染() {
     同步头部();
     if (!编辑 && !saving) {
-      if (当前 && drafts.has(dk(当前.pageName, 当前.key))) 状态(NOTES.saveStateDirty || '有未保存的修改');
+      if (当前 && drafts.has(dk(当前.card, 当前.key))) 状态(NOTES.saveStateDirty || '有未保存的修改');
       else 状态('');
     }
   }

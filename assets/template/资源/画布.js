@@ -25,17 +25,21 @@
       all: '整个画布', allHint: '一张总览图',
       frames: '各虚线框', framesHint: '每个框一张',
       view: '当前视图', viewHint: '所见即所得',
-      html: '整个画布', htmlHint: '单文件 · 可缩放',
+      html: 'HTML 画布（单文件）', htmlHint: '真页面 · 可交互 · 离线双击可开',
+      htmlPickRoot: '请在弹出的窗口里选择项目根文件夹（导出要把原型页面打包进文件）',
+      htmlCancel: '已取消：导出需要项目根文件夹（file:// 打开时）',
+      htmlLoading: '正在生成单文件 HTML 画布…',
+      htmlPacking: '正在读取页面 {done}/{total}…',
+      htmlWorking: '正在拼接单文件 HTML 画布…',
+      htmlDone: '已导出单文件 HTML 画布（{size}）。',
+      htmlFail: '其中 {n} 张卡片的页面没拼进文件，用的是快照图：{list}',
+      htmlParam: '其中 {n} 张带参数的卡片，页面没按约定读参数，用的是快照图。',
+      htmlExternal: '其中 {n} 个页面引用了 http(s) 外链资源，离线打开时这些资源不会加载。',
+      htmlNoPages: '画布上一张页卡都没有，导出结束。',
       loading: '正在加载原型快照…',
       working: '正在生成图片，请稍候…',
       progress: '正在生成图片 {percent}%，请稍候…',
-      htmlLoading: '正在生成 HTML 画布…',
-      htmlCompress: '正在压缩旧包快照 {done}/{total}…',
-      htmlWorking: '正在拼接 HTML 画布…',
-      htmlDone: '已导出 HTML 画布（{size}）。',
-      htmlSnapshotAt: '原型快照生成于 {time}；之后原型有改动的话，这个文件里仍是旧的。',
-      htmlCompressedNote: '旧包快照已压缩为 WebP，体积比原来小一半左右。',
-      htmlNoCompressNote: '当前浏览器不支持压缩快照，已原样内嵌，文件较大。',
+      htmlSnapshotAt: '原型快照生成于 {time}；之后原型有改动的话，兜底快照卡里仍是旧的。',
       missing: '找不到快照（快照/_webp 里没有图片，也没有旧的 快照/快照数据.js），暂时无法导出：请先运行截图命令 node scripts/capture-snapshots.js <项目根>。',
       missingPick: '导出前请选择项目里的「快照」文件夹。',
       pickFolder: '请在弹出的窗口里选择项目里的「快照」文件夹',
@@ -67,6 +71,9 @@
         empty: '未找到匹配的页卡',
         annotBadge: '标注',
         footNote: '页卡是原型快照，双击可放大；要体验完整交互，请打开原型项目的 index.html。',
+        footNoteLive: '页卡是真实页面：可以直接点击、滚动，卡内跳转会换卡；双击页卡放大。',
+        drawerSubLive: '这份文件里的页卡是真实页面：可以点击体验；点下面的条目跳到画布上的那张卡。',
+        navMiss: '交互版：这一跳的目标页面不在文件里，换卡没有执行。',
         cardAction: '放大',
         hints: [['滚轮', '缩放'], ['拖动', '平移'], ['双击页卡', '放大'], ['Ctrl K', '目录']],
         noSnapshot: '暂无快照',
@@ -594,7 +601,7 @@
     const host = document.getElementById('dirGroups');
     if (!host) return;
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const annotName = (p) => p.标注名称 || ((p.名称 || E.annotFileBase(p.标注).replace(/\.html$/, '')).split(' · ')[0] + ' · 交互标注');
+    const annotName = (p) => p.标注名称 || ((p.名称 || E.annotFileBase(p.标注).replace(/\.(html|page\.js)$/i, '')).split(' · ')[0] + ' · 交互标注');
     const item = (href, icon, name, badge) =>
       '<a class="dir-item" href="' + esc(href) + '" target="_blank" rel="noopener" data-dir-item data-search="' + esc(name + ' ' + href) + '" title="' + esc(href) + '">' +
       '<span class="dir-ic"><svg width="16" height="16" aria-hidden="true"><use href="#' + icon + '"/></svg></span>' +
@@ -610,7 +617,7 @@
       if (p.文件 && !pageMap.has(p.文件)) pageMap.set(p.文件, p);
       if (p.标注 && !annotMap.has(p.标注)) annotMap.set(p.标注, p);
     }));
-    const pageItems = Array.from(pageMap.values()).map((p) => item(p.文件, 'dirIcPage', p.名称 || E.annotFileBase(p.文件).replace(/\.html$/, ''), '交互'));
+    const pageItems = Array.from(pageMap.values()).map((p) => item(p.文件, 'dirIcPage', p.名称 || E.annotFileBase(p.文件).replace(/\.(html|page\.js)$/i, ''), '交互'));
     const pageSection = pageItems.length
       ? '<section class="dir-group" data-dir-group><div class="dir-group-head"><span>原型</span><span class="dir-group-count">' + pageItems.length + '</span></div>' + pageItems.join('') + '</section>'
       : '';
@@ -631,9 +638,13 @@
         '<div style="position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;background:var(--bg);font:15px/2 var(--font-sans),sans-serif;color:var(--text-secondary);text-align:center;">' +
         '没找到页面清单文件 <b>页面清单.js</b><br>请确认它和 index.html 在同一文件夹，里面定义了 window.画布清单</div>');
     } else {
-      document.title = (manifest.标题 || 'MO 画布') + ' · 模板v1.14';
+      document.title = (manifest.标题 || 'MO 画布') + ' · 模板v2.0';
       buildDrawer(manifest);
-      E.buildCanvas(manifest);
+      /* 2.0 新内核：有构建期产物（构建/布局.js）时只读渲染，不再现算；
+         ?rebuild=1 强制现算（构建器与对照调试用）；没有产物回退 1.x 现算 */
+      const forceBuild = /[?&]rebuild=1/.test(location.search);
+      if (!forceBuild && window.画布构建 && E.renderBuilt) E.renderBuilt(manifest);
+      else E.buildCanvas(manifest);
       fitView();
     }
   };

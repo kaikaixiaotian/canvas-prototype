@@ -1,6 +1,6 @@
 /* 给画布原型项目截一套导出用的快照：直接存成 WebP 图片文件。
    旧做法是截 PNG 再由 工具/pack-snapshots.js 打包成 快照/快照数据.js，体积贴着单文件上限，还带着画布上已经没有的旧页；
-   现在快照就是 快照/_webp 里的图片文件，画布导出时按需读取，不再打包。
+   （2.0 版：支持 .page.js 声明式页面。）现在快照就是 快照/_webp 里的图片文件，画布导出时按需读取，不再打包。
    快照默认按 2 倍密度截、0.85 画质压成 WebP（导出图里文字才清楚，体积比 PNG 小得多）。
    每页的尺寸不靠手填：先打开 index.html，从画布上读出每张卡的实际宽高（只读卡片属性，不进 iframe——
    新引擎只在卡片进入视野时才创建 iframe），再逐页按这个宽高截图。
@@ -15,7 +15,7 @@
    保持原样，解析不到的组件不动。旧页面没有这个钩子就整页跳过、只提示一次。
    任何情况下都不删除文件；旧的 快照/_png 和 快照/快照数据.js 一律不动。
 
-   用法：node capture-snapshots.js <项目根目录> [--scale 2] [--quality 0.85] [--only 文件名1,文件名2] [--all] [--png] [--no-sync]
+   用法：node capture-snapshots.js <项目根目录> [--scale 2] [--quality 0.85] [--only 文件名1,文件名2] [--all] [--png] [--no-sync] [--jobs 2]
      <项目根目录>        含 index.html 的那个文件夹
      --scale 2           截图密度，默认 2（范围 1–4）：页面里的 1 个像素截成 N×N 个图片像素
      --quality 0.85      WebP 画质，默认 0.85（--png 时不生效）
@@ -23,6 +23,7 @@
      --all               全部重截，无视快照记录
      --png               直接存 PNG，不做 WebP 转换
      --no-sync           截图前后都不自动调用 sync-index.js
+     --jobs 2            并发截图的页面数（1–6，默认 1）：每页独立标签页，截图/转码互不排队
    每轮截图前会先调用 scripts 目录里的 sync-index.js 刷新页面索引（没给 --no-sync 时），
    截完再调一次把实测尺寸并入；它不存在或运行失败都不影响截图结果，只打印提示。
 
@@ -55,6 +56,7 @@ const ONLY = flagValue("--only")
   ? String(flagValue("--only")).split(/[,，]/).map((s) => s.trim().replace(/\.html$/i, "")).filter(Boolean)
   : null;
 const CAPTURE_ALL = args.indexOf("--all") !== -1;
+const JOBS = Math.max(1, Math.min(6, parseInt(flagValue("--jobs"), 10) || 1));
 const SAVE_PNG = args.indexOf("--png") !== -1;
 const NO_SYNC = args.indexOf("--no-sync") !== -1;
 
@@ -127,7 +129,7 @@ function snapshotPath(src, ext) {
   const parts = file.split("/");
   const dir = parts[0];
   const name = parts.slice(1).join("/");
-  const ok = parts.length === 2 && (dir === "原型" || dir === "标注") && /^[^\/\\:*?"<>|]+\.html$/i.test(name);
+  const ok = parts.length === 2 && (dir === "原型" || dir === "标注") && /^[^\/\\:*?"<>|]+\.(html|page\.js)$/i.test(name);
   if (!ok) throw new Error("认不出这个页面地址（只认 原型/、标注/ 两个目录），没有截：" + src);
   /* 快照文件名用 @ 分隔页面名和参数，页面名自己不能再带 @，否则按文件名还原地址时会错 */
   if (name.indexOf("@") !== -1) throw new Error("页面文件名里不能有 @（它用来分隔页面名和参数），没有截：" + src);
@@ -137,11 +139,23 @@ function snapshotPath(src, ext) {
     throw new Error("这一卡的参数里有不能进文件名的字符（" + badParams.map((ch) => JSON.stringify(ch)).join(" ") + "），没有截：" + src);
   }
   const base = params
-    ? name.replace(/\.html$/i, "") + "@" + params
-    : name.replace(/\.html$/i, "");
+    ? name.replace(/\.(html|page\.js)$/i, "") + "@" + params
+    : name.replace(/\.(html|page\.js)$/i, "");
   const out = path.join(ROOT, "快照", "_webp", dir, base + ext);
   if (out !== ROOT && !out.startsWith(ROOT + path.sep)) throw new Error("输出路径越出项目目录：" + out);
   return out;
+}
+
+/* 截图地址（带 canvas=1）：.page.js 声明页经统一渲染壳加载，和画布里 iframe 走同一壳；
+   HTML 页直接打开。快照键仍用 card.src（清单原地址），这里只决定浏览器访问哪个地址。 */
+function captureNavSrc(src) {
+  const q = src.indexOf("?");
+  const file = q === -1 ? src : src.slice(0, q);
+  const params = q === -1 ? "" : src.slice(q + 1);
+  if (/^原型\/.+\.page\.js$/i.test(file)) {
+    return "资源/声明页.html?页=../" + file + (params ? "&" + params : "") + "&canvas=1";
+  }
+  return src + (q === -1 ? "?canvas=1" : "&canvas=1");
 }
 
 /* 快照文件（相对项目根）→ 页面地址，和 snapshotPath 互为逆运算：
@@ -150,7 +164,12 @@ function keyFromSnapshotFile(rel) {
   const m = rel.match(/^快照\/_webp\/(原型|标注)\/([^\/]+)\.(webp|png)$/);
   if (!m) return null;
   const at = m[2].indexOf("@");
-  return at === -1 ? m[1] + "/" + m[2] + ".html" : m[1] + "/" + m[2].slice(0, at) + ".html?" + m[2].slice(at + 1);
+  const base = at === -1 ? m[2] : m[2].slice(0, at);
+  const qs = at === -1 ? "" : "?" + m[2].slice(at + 1);
+  /* 2.0 双轨：按页面索引消歧 */
+  const idx = loadPageIndex();
+  if (idx && idx.页面 && idx.页面[m[1] + "/" + base + ".page.js"]) return m[1] + "/" + base + ".page.js" + qs;
+  return m[1] + "/" + base + ".html" + qs;
 }
 
 /* ---------- 页面索引 ---------- */
@@ -478,16 +497,24 @@ async function main() {
     const now = stamp();
     const matchedNames = new Set();
 
+    const workCards = [];
     for (const card of cards) {
       /* --only：按文件名（不带路径）匹配卡片；名单里的页强制重截 */
       let forced = false;
       if (ONLY) {
-        const hit = ONLY.find((name) => card.file === "原型/" + name + ".html" || card.file === "标注/" + name + ".html");
+        const hit = ONLY.find((name) => card.file === "原型/" + name + ".html" || card.file === "原型/" + name + ".page.js" || card.file === "标注/" + name + ".html");
         if (!hit) continue;
         matchedNames.add(hit);
         forced = true;
       }
-
+      workCards.push({ card, forced });
+    }
+    let cursor = 0;
+    async function runWorker(wpage, wconv) {
+      while (true) {
+        const job = workCards[cursor++];
+        if (!job) return;
+        const card = job.card, forced = job.forced;
       let out;
       try {
         out = snapshotPath(card.src, SAVE_PNG ? ".png" : ".webp");
@@ -515,23 +542,23 @@ async function main() {
       try {
         /* 逐页截图：原型页按卡片的宽×高；标注页宽度用卡片的宽度，高度从标签页标题里读「画布卡高度」。
            访问地址带上 canvas=1（画布静态展示态）；快照键就是去掉 canvas=1 后的完整地址 */
-        await page.setViewportSize({ width: card.w, height: card.annot ? 600 : card.h });
-        const navSrc = card.src + (card.src.indexOf("?") === -1 ? "?canvas=1" : "&canvas=1");
-        await page.goto(origin + encodeURI(navSrc));
-        await page.waitForLoadState("load");
-        await page.evaluate(() => (document.fonts && document.fonts.ready ? document.fonts.ready : null));
-        await page.waitForTimeout(card.annot ? 350 : 900);       /* 等字体、淡入动画稳定 */
+        await wpage.setViewportSize({ width: card.w, height: card.annot ? 600 : card.h });
+        const navSrc = captureNavSrc(card.src);
+        await wpage.goto(origin + encodeURI(navSrc));
+        await wpage.waitForLoadState("load");
+        await wpage.evaluate(() => (document.fonts && document.fonts.ready ? document.fonts.ready : null));
+        await wpage.waitForTimeout(card.annot ? 350 : 900);       /* 等字体、淡入动画稳定 */
         let height = card.h;
         if (card.annot) {
-          const title = await page.title();
+          const title = await wpage.title();
           const match = title.match(/(\d+)\s*px/);
           if (!match) throw new Error("读不到标注的高度（标签页标题里没有「画布卡高度」）：" + card.file);
           height = Number(match[1]);
-          await page.setViewportSize({ width: card.w, height });
-          await page.waitForTimeout(250);
+          await wpage.setViewportSize({ width: card.w, height });
+          await wpage.waitForTimeout(250);
         } else {
           /* 实测内容尺寸：卡片视口下整页文档的滚动宽高（同一页面的几个状态取最大值） */
-          const content = await page.evaluate(() => ({
+          const content = await wpage.evaluate(() => ({
             w: document.documentElement.scrollWidth,
             h: document.documentElement.scrollHeight,
           }));
@@ -542,14 +569,15 @@ async function main() {
 
         /* 笔记位置刷新（第二期）：和截图同一个视口状态，在截图前一刻问画布桥（只读），
            和笔记头部记的 位置 比对、不一样才改写那一行 */
-        const notePage = filePath.split("/").pop().replace(/\.html$/i, "");
-        notesChanged += await refreshNotesForPage(page, notePage, notesByPage.get(notePage));
+        const notePage = filePath.split("/").pop().replace(/\.(html|page\.js)$/i, "");
+        const changedNotes = await refreshNotesForPage(wpage, notePage, notesByPage.get(notePage));
+        notesChanged += changedNotes;
 
         /* 先截成 PNG 放内存，再转 WebP；浏览器编不出 WebP 就退回存 PNG */
-        let bytes = await page.screenshot();
+        let bytes = await wpage.screenshot();
         let note = "";
         if (!SAVE_PNG) {
-          const webp = await pngToWebp(conv, bytes, QUALITY);
+          const webp = await pngToWebp(wconv, bytes, QUALITY);
           if (webp) {
             bytes = webp.bytes;
           } else {
@@ -573,7 +601,21 @@ async function main() {
         failed += 1;
         console.log("失败 " + card.src + "：" + (err && err.message ? err.message : err));
       }
+      }
     }
+    const workers = [];
+    for (let wi = 0; wi < JOBS; wi += 1) {
+      let wp = page, wconv = conv;
+      if (wi > 0) {
+        wp = await context.newPage();
+        if (!SAVE_PNG) {
+          wconv = await context.newPage();
+          await wconv.goto("about:blank");
+        }
+      }
+      workers.push(runWorker(wp, wconv));
+    }
+    await Promise.all(workers);
 
     if (ONLY) {
       const missed = ONLY.filter((name) => !matchedNames.has(name));

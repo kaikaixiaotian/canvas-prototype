@@ -1,0 +1,896 @@
+/* 拼清单（零代码流程工作台 · 列表版）
+   四列：页面库 ｜ 流程步骤列表 ｜ 画布实时预览 ｜ 设置面板。
+   设计思路：一列从上到下就是流程的先后顺序，不要求用户理解画布排版；
+   - 页面库：点一下加到流程末尾，或直接拖进列表任意位置；
+   - 步骤列表：按住拖动改顺序，步骤之间的「箭头文字」点一下就改，分支作为小标签列出；
+   - 右侧全部是点选或下拉，下拉写成「中文说明 · 原始名」，原始名就是写进文件的真实值；
+   - 画布排版（另起一行 / 上下叠放 / 对齐）收进「在画布上怎么摆」，默认不用管；
+   - 任何修改自动刷新画布预览（不写盘），「保存清单」才写文件；支持撤销 / 重做 / 下载兜底。 */
+(function () {
+  "use strict";
+  var T = window.工作台, $ = function (id) { return document.getElementById(id); };
+  var 图标 = T.图标;
+  function say(text, isErr) { var el = $("status"); el.textContent = text; el.className = "status-chip" + (isErr ? " err" : ""); el.title = text; }
+  if (!window.画布清单) { say("读不到 页面清单.js：请从项目根目录打开这个页面", true); return; }
+
+  var 原清单 = window.画布清单;
+  var 清单 = JSON.parse(JSON.stringify(原清单));
+  var 原文 = "", 原文就绪 = Promise.resolve("");
+  var sel = null, activeFrame = 0;
+  var hasChanges = false;
+  var undoStack = [], redoStack = [];
+  var 快照表 = null, 快照图 = {}, 存在性 = {}, 状态缓存 = {};
+  var previewReady = false, previewBusy = false, previewOn = true, previewStale = true;
+  var autoTimer = null, 拖动中 = false, 待重绘 = false, 拖动数据 = null;
+  var 对象表 = {}, 序号 = 0;
+  var 颜色表 = [{ 值: "", 中文: "默认" }, { 值: "#F5222D", 中文: "红" }, { 值: "#D4380D", 中文: "橙" }, { 值: "#D48806", 中文: "金" },
+    { 值: "#389E0D", 中文: "绿" }, { 值: "#0958D9", 中文: "蓝" }, { 值: "#722ED1", 中文: "紫" }, { 值: "#1F2327", 中文: "黑" }];
+  var 常用连线文字 = ["确定", "提交", "查看详情", "返回", "下一步", "编辑", "删除", "取消"];
+  var 有服务 = !!(window.画布本地服务 && window.画布本地服务.令牌);
+
+  function clone(x) { return JSON.parse(JSON.stringify(x)); }
+  function 帧() { return 清单.流程框[activeFrame]; }
+  function 当前页() { return sel && 清单.流程框[sel.frame] ? (清单.流程框[sel.frame].页面 || [])[sel.page] : null; }
+  function 页面显示名(p) { return (p && p.名称) || T.文件基名(p && p.文件) || "（未命名）"; }
+
+  /* ---------- 身份与来源标记：撤销 / 重做后仍能认出「原来是文件里的哪一行」 ---------- */
+  function 发身份(obj) {
+    if (!obj.__id) {
+      Object.defineProperty(obj, "__id", { value: "p" + (++序号), enumerable: false, writable: true, configurable: true });
+      对象表[obj.__id] = obj;
+    }
+    return obj;
+  }
+  function 标记整份(m) {
+    if (!window.清单写回 || !m) return;
+    m.流程框.forEach(function (f, fi) {
+      window.清单写回.标记来源(f, "f" + fi);
+      (f.页面 || []).forEach(function (p, pi) { window.清单写回.标记来源(p, "f" + fi + ":p" + pi); });
+    });
+  }
+  (function () {
+    if (!window.清单写回) return;
+    原清单.流程框.forEach(function (f, fi) { window.清单写回.标记来源(f, "f" + fi); });
+    清单.流程框.forEach(function (f, fi) {
+      window.清单写回.标记来源(f, "f" + fi);
+      (f.页面 || []).forEach(function (p, pi) { window.清单写回.标记来源(发身份(p), "f" + fi + ":p" + pi); });
+    });
+  })();
+
+  function 字段副本(obj) { var o = {}; Object.keys(obj).forEach(function (k) { o[k] = clone(obj[k]); }); return o; }
+  function 快照() {
+    return JSON.stringify({ sel: sel, activeFrame: activeFrame, frames: 清单.流程框.map(function (f) {
+      return { f: 字段副本(f), pages: (f.页面 || []).map(function (p) { return { id: p.__id, d: 字段副本(p) }; }) };
+    }) });
+  }
+  function 还原(text) {
+    var s = JSON.parse(text), frames = [];
+    s.frames.forEach(function (sf, fi) {
+      var fr = {}; Object.keys(sf.f).forEach(function (k) { fr[k] = clone(sf.f[k]); });
+      fr.页面 = sf.pages.map(function (sp) {
+        var obj = 对象表[sp.id] || 发身份({});
+        Object.keys(obj).forEach(function (k) { delete obj[k]; });
+        Object.keys(sp.d).forEach(function (k) { obj[k] = clone(sp.d[k]); });
+        return obj;
+      });
+      if (window.清单写回) window.清单写回.标记来源(fr, "f" + fi);
+      frames.push(fr);
+    });
+    清单.流程框 = frames;
+    activeFrame = Math.min(s.activeFrame, Math.max(0, frames.length - 1));
+    sel = s.sel && frames[s.sel.frame] && (frames[s.sel.frame].页面 || [])[s.sel.page] ? s.sel : null;
+  }
+  function remember(force) {
+    var now = Date.now();
+    if (!force && now - lastHistory < 380 && undoStack.length) return;
+    lastHistory = now;
+    undoStack.push(快照());
+    if (undoStack.length > 80) undoStack.shift();
+    redoStack = [];
+    updateState();
+  }
+  var lastHistory = 0;
+  function 历史恢复(from, to) {
+    if (!from.length) return;
+    to.push(快照());
+    还原(from.pop());
+    hasChanges = true;
+    renderLibrary(); renderList(); fillForm(); showLint(); updateState(); markPreviewStale(); schedulePreview();
+    say(to === undoStack ? "已重做上一步" : "已撤销上一步");
+  }
+
+  /* ---------- 服务与原始文本 ---------- */
+  if (有服务) {
+    原文就绪 = fetch("/页面清单.js", { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).catch(function () { return ""; });
+    fetch("../快照/快照记录.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (t) { 快照表 = t && typeof t === "object" ? t : null; 建快照索引(); renderLibrary(); renderList(); }).catch(function () { 快照表 = null; });
+  }
+
+  function updateState() {
+    var el = $("saveState"), dirty = hasChanges;
+    el.textContent = dirty ? "有未保存的修改" : "已与文件同步";
+    el.className = "save-pill " + (dirty ? "dirty" : "saved");
+    $("btnUndo").disabled = !undoStack.length;
+    $("btnRedo").disabled = !redoStack.length;
+  }
+  function markPreviewStale() {
+    previewStale = true;
+    var b = $("previewBadge");
+    if (!previewBusy) { b.textContent = "等待更新"; b.className = "preview-badge stale"; }
+  }
+  function 已改(quiet, opts) {
+    hasChanges = true;
+    opts = opts || {};
+    if (!opts.live) renderLibrary();
+    if (!拖动中) renderList(); else 待重绘 = true;
+    if (sel && !当前页()) sel = null;
+    if (!opts.live) fillForm(); else updateState();
+    showLint(); markPreviewStale(); schedulePreview();
+    if (!quiet) say("已记下修改；预览会自动更新，确认后点「保存清单」");
+  }
+  function 绑定实时输入(el, apply) {
+    var 已记 = false;
+    el.addEventListener("focus", function () { 已记 = false; });
+    el.addEventListener("input", function () {
+      if (!已记) { remember(true); 已记 = true; }
+      apply(el.value); hasChanges = true;
+      renderList(); showLint(); updateState(); markPreviewStale(); schedulePreview();
+    });
+    el.addEventListener("blur", function () { 已记 = false; schedulePreview(); });
+  }
+
+  /* ---------- 页面库 ---------- */
+  function 全部页面() {
+    var pages = (window.页面索引 && window.页面索引.页面) || {};
+    return Object.keys(pages).sort().map(function (file) { return { 文件: file, 名称: pages[file].名称 || T.文件基名(file) }; });
+  }
+  function 建快照索引() { 快照图 = {}; if (!快照表) return; Object.keys(快照表).forEach(function (k) { var b = k.split("?")[0]; if (!快照图[b]) 快照图[b] = 快照表[k]; }); }
+  function 缩略图地址(file) {
+    if (!快照表) return "";
+    var 条 = 快照表[file] || 快照表[String(file || "").split("?")[0]] || 快照图[String(file || "").split("?")[0]];
+    return 条 && 条.文件 ? "../" + 条.文件 : "";
+  }
+  function 缩略图元素(file, cls) {
+    var th = T.el("div", cls), src = 缩略图地址(file);
+    if (src) th.style.backgroundImage = "url('" + src + "')"; else { th.classList.add("is-empty"); th.innerHTML = 图标("page", 20); }
+    return th;
+  }
+  function 当前流程已有(file) { var p = 帧(); return !!p && (p.页面 || []).some(function (x) { return String(x.文件 || "").split("?")[0] === file; }); }
+  function 核对存在性() {
+    if (!有服务) return;
+    全部页面().forEach(function (p) {
+      if (存在性[p.文件] !== undefined) return;
+      存在性[p.文件] = true;
+      fetch("../" + encodeURI(p.文件), { cache: "no-store", method: "HEAD" }).then(function (r) { if (!r.ok) { 存在性[p.文件] = false; renderLibrary(); } }).catch(function () {});
+    });
+  }
+  function renderLibrary() {
+    var host = $("library"), q = ($("pageSearch").value || "").trim().toLowerCase();
+    if (!host) return;
+    host.innerHTML = "";
+    var list = 全部页面().filter(function (p) { return !q || (p.名称 + " " + p.文件).toLowerCase().indexOf(q) >= 0; });
+    $("libraryCount").textContent = String(list.length);
+    if (!list.length) { host.appendChild(T.el("div", "lib-empty", "没有匹配的页面。可以点下面的「去拼一个新页面」。")); return; }
+    list.forEach(function (p) {
+      var missing = 存在性[p.文件] === false, used = 当前流程已有(p.文件);
+      var tile = T.el("div", "lib-item" + (missing ? " is-missing" : "") + (used ? " is-used" : ""));
+      tile.setAttribute("role", "listitem"); tile.draggable = !missing; tile.dataset.file = p.文件; tile.tabIndex = 0;
+      tile.title = missing ? "找不到这个页面文件：" + p.文件 : "点一下加到流程末尾，或拖到中间的步骤列表里" + (used ? "（这条流程里已经有它）" : "");
+      tile.appendChild(缩略图元素(p.文件, "lib-item__thumb"));
+      var info = T.el("div", "lib-item__text");
+      var name = T.el("b", "", p.名称); name.title = p.名称; info.appendChild(name);
+      info.appendChild(T.el("small", "", T.文件基名(p.文件) + (missing ? "（文件不存在）" : "")));
+      var add = T.el("button", "lib-item__add"); add.type = "button"; add.innerHTML = 图标("plus", 13); add.title = "加到流程末尾"; add.setAttribute("aria-label", "把「" + p.名称 + "」加入流程");
+      tile.appendChild(info); tile.appendChild(add);
+      tile.onclick = function () { if (!missing) 从页面库加入(p.文件, p.名称); };
+      tile.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!missing) 从页面库加入(p.文件, p.名称); } };
+      tile.ondragstart = function (e) {
+        if (missing) { e.preventDefault(); return; }
+        拖动中 = true; 拖动数据 = { kind: "library", 文件: p.文件, 名称: p.名称 };
+        document.body.classList.add("is-dragging"); tile.classList.add("dragging");
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", JSON.stringify(拖动数据)); }
+      };
+      tile.ondragend = function () { 清拖拽(); };
+      host.appendChild(tile);
+    });
+    核对存在性();
+  }
+  function 清拖拽() {
+    拖动中 = false; 拖动数据 = null; document.body.classList.remove("is-dragging"); clearDropMarks();
+    Array.prototype.forEach.call(document.querySelectorAll(".dragging"), function (x) { x.classList.remove("dragging"); });
+    if (待重绘) { 待重绘 = false; renderList(); }
+  }
+  function 从页面库加入(file, name) {
+    if (!清单.流程框.length) { 新建流程对话框().then(function (ok) { if (ok) 从页面库加入(file, name); }); return; }
+    插入页面({ kind: "library", 文件: file, 名称: name || T.文件基名(file) }, activeFrame, (帧().页面 || []).length);
+  }
+
+  /* ---------- 画布摆法（与排版引擎同一套规则）：列表按顺序显示，摆放方式只在右侧调整 ---------- */
+  function 编号表() { try { return window.画布目标 ? window.画布目标.页面表(清单) : []; } catch (err) { return []; } }
+  function 单元(frame) {
+    var cells = [], nextCol = 0, lastRow = null, pages = frame.页面 || [];
+    pages.forEach(function (p, i) {
+      var stacked = p.叠放 !== undefined;
+      var row = p.行 !== undefined ? Number(p.行) : (lastRow === null ? 0 : lastRow);
+      if (lastRow !== null && row !== lastRow) nextCol = (i > 0 && pages[i - 1].箭头) ? cells[cells.length - 1].col : 0;
+      lastRow = row;
+      var col = p.列 !== undefined ? Number(p.列) : (stacked && cells.length ? cells[cells.length - 1].col : nextCol++);
+      cells.push({ row: row, col: col, stack: p.叠放 !== undefined ? Number(p.叠放) : 0 });
+    });
+    return cells;
+  }
+  function 摆放方式(fi, pi) {
+    var pages = 清单.流程框[fi].页面 || [], p = pages[pi];
+    if (!p) return "inline";
+    if (p.叠放 !== undefined) return "stack";
+    if (pi === 0) return "inline";
+    var cells = 单元(清单.流程框[fi]);
+    return cells[pi].row !== cells[pi - 1].row ? "newline" : "inline";
+  }
+  function 编号of(fi, pi) {
+    var e = 编号表().filter(function (n) { return n.框序 === fi && n.页序 === pi; })[0];
+    return e && e.编号 ? e.编号 : String(pi + 1);
+  }
+  function 分支名(b) {
+    if (!window.画布目标 || b.到 === undefined || b.到 === "") return "";
+    var hit = window.画布目标.解析目标(清单, b.到, activeFrame);
+    return hit ? hit.条目.名称 : String(b.到);
+  }
+
+  /* ---------- 流程标签页与步骤列表 ---------- */
+  function renderTabs() {
+    var host = $("flowTabs"); host.innerHTML = "";
+    if (activeFrame >= 清单.流程框.length) activeFrame = Math.max(0, 清单.流程框.length - 1);
+    清单.流程框.forEach(function (f, fi) {
+      var tab = T.el("button", "flow-tab" + (fi === activeFrame ? " active" : ""));
+      tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", fi === activeFrame ? "true" : "false");
+      tab.title = "第 " + (fi + 1) + " 条流程：" + (f.名称 || "未命名流程");
+      tab.appendChild(T.el("span", "flow-tab__name", f.名称 || "未命名流程"));
+      tab.appendChild(T.el("span", "flow-tab__n", String((f.页面 || []).length)));
+      tab.onclick = function () { if (fi === activeFrame) return; activeFrame = fi; sel = null; renderTabs(); renderList(); fillForm(); markPreviewStale(); schedulePreview(); };
+      host.appendChild(tab);
+    });
+  }
+  function clearDropMarks() {
+    Array.prototype.forEach.call(document.querySelectorAll(".drop-before,.drop-after"), function (x) { x.classList.remove("drop-before", "drop-after"); });
+    $("stepsWrap").classList.remove("is-over-end");
+  }
+  function 取拖动(e) { if (拖动数据) return 拖动数据; try { var d = JSON.parse(e.dataTransfer ? e.dataTransfer.getData("text/plain") : ""); return d && d.kind ? d : null; } catch (err) { return null; } }
+  function 绑定放置目标(node, 求索引) {
+    node.addEventListener("dragenter", function (e) { if (拖动中) e.preventDefault(); });
+    node.addEventListener("dragover", function (e) { if (!拖动中) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy"; });
+  }
+  function 步骤行(fi, p, pi, pages) {
+    var item = T.el("div", "step-item"); item.dataset.index = String(pi);
+    var row = T.el("div", "step" + (sel && sel.frame === fi && sel.page === pi ? " sel" : ""));
+    row.draggable = true; row.tabIndex = 0; row.setAttribute("role", "button");
+    row.setAttribute("aria-label", "第 " + (pi + 1) + " 步：" + 页面显示名(p) + "，点一下修改设置，拖动调整顺序");
+    var grip = T.el("span", "step__grip"); grip.title = "按住拖动，调整步骤先后"; grip.innerHTML = 图标("drag", 16); row.appendChild(grip);
+    row.appendChild(T.el("span", "step__num", String(pi + 1)));
+    row.appendChild(缩略图元素(p.文件, "step__thumb"));
+    var main = T.el("div", "step__main");
+    var title = T.el("div", "step__title");
+    var t = T.el("span", "t", 页面显示名(p)); t.title = 页面显示名(p) + " · " + T.文件基名(p.文件); title.appendChild(t);
+    var 参 = T.文件参数(p.文件);
+    if (参) title.appendChild(T.el("span", "badge badge--brand", 参.replace(/^scene=/, "状态：")));
+    if (p.叠放 !== undefined) title.appendChild(T.el("span", "badge", "叠放 " + p.叠放));
+    else if (摆放方式(fi, pi) === "newline") title.appendChild(T.el("span", "badge", "另起一行"));
+    main.appendChild(title);
+    var meta = T.el("div", "step__meta");
+    if (p.标题色) { var dot = T.el("span", "dot"); dot.style.background = p.标题色; dot.title = "名字颜色 " + p.标题色; meta.appendChild(dot); }
+    meta.appendChild(T.el("span", "fname", T.文件基名(p.文件) + (p.标注 ? " · 有标注" : "")));
+    if ((p.分支 || []).length) meta.appendChild(T.el("span", "badge", "分支 " + p.分支.length));
+    main.appendChild(meta); row.appendChild(main);
+    var tools = T.el("div", "step__tools");
+    [["duplicate", "复制一份放在后面", false, function () { 复制页(fi, pi); }], ["trash", "从流程移出（不删页面文件）", true, function () { 移出(fi, pi); }]].forEach(function (x) {
+      var b = T.el("button", "step__tool" + (x[2] ? " step__tool--danger" : "")); b.type = "button"; b.innerHTML = 图标(x[0], 14); b.title = x[1]; b.setAttribute("aria-label", x[1]); b.draggable = false;
+      b.onmousedown = function (e) { e.stopPropagation(); };
+      b.onclick = function (e) { e.stopPropagation(); x[3](); };
+      tools.appendChild(b);
+    });
+    row.appendChild(tools); item.appendChild(row);
+
+    row.onclick = function () { selectPage(fi, pi); };
+    row.onkeydown = function (e) { if (e.target !== row) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectPage(fi, pi); } };
+    row.ondragstart = function (e) {
+      拖动中 = true; 拖动数据 = { kind: "page", frame: fi, index: pi };
+      row.classList.add("dragging"); document.body.classList.add("is-dragging");
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", JSON.stringify(拖动数据)); }
+    };
+    row.ondragend = function () { 清拖拽(); };
+    row.addEventListener("dragover", function (e) {
+      if (!拖动中) return; e.preventDefault(); e.stopPropagation();
+      var rect = row.getBoundingClientRect(), before = e.clientY < rect.top + rect.height / 2;
+      Array.prototype.forEach.call(document.querySelectorAll(".drop-before,.drop-after"), function (x) { if (x !== item) x.classList.remove("drop-before", "drop-after"); });
+      $("stepsWrap").classList.remove("is-over-end");
+      item.classList.toggle("drop-before", before); item.classList.toggle("drop-after", !before);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 拖动数据 && 拖动数据.kind === "page" ? "move" : "copy";
+    });
+    row.addEventListener("drop", function (e) {
+      if (!拖动中) return; e.preventDefault(); e.stopPropagation();
+      var before = item.classList.contains("drop-before"); clearDropMarks();
+      var d = 取拖动(e); if (!d) { 清拖拽(); return; }
+      插入页面(d, fi, pi + (before ? 0 : 1));
+    });
+    return item;
+  }
+  function 连接条(fi, p, pi, pages) {
+    var last = pi === pages.length - 1;
+    var box = T.el("div", "step-after" + (last ? " step-after--end" : ""));
+    if (last) {
+      var end = T.el("span", "step-after__end"); end.innerHTML = 图标("check", 12) + "流程结束（下一步可加在这里）";
+      box.appendChild(end);
+    } else {
+      var btn = T.el("button", "step-after__btn" + (p.箭头 ? "" : " is-empty")); btn.type = "button";
+      btn.title = p.箭头 ? "连线文字：" + p.箭头 + "（点一下修改）" : "点一下写连线文字（不写也能连）";
+      btn.innerHTML = 图标("arrowRight", 12) + "<span></span>";
+      btn.querySelector("span").textContent = p.箭头 || "写连线文字";
+      if (p.箭头文字色) btn.style.color = p.箭头文字色;
+      btn.onclick = function (e) { e.stopPropagation(); selectPage(fi, pi, "fArrow"); };
+      box.appendChild(btn);
+    }
+    var plus = T.el("button", "step-after__plus"); plus.type = "button"; plus.innerHTML = 图标("plus", 12); plus.title = "在这一步后面插入页面"; plus.setAttribute("aria-label", "在这一步后面插入页面");
+    plus.onclick = function (e) { e.stopPropagation(); 插入页面对话框(fi, pi + 1); };
+    box.appendChild(plus);
+    (p.分支 || []).forEach(function (b) {
+      var pill = T.el("button", "step-branch" + (b.到 ? "" : " step-branch--warn")); pill.type = "button";
+      var 名 = 分支名(b);
+      pill.innerHTML = 图标("fork", 11) + "<b></b>" + (名 ? "<span></span>" : "");
+      pill.querySelector("b").textContent = (b.文字 || "分支") + (名 ? " → " : "");
+      if (名) pill.querySelector("span").textContent = 名;
+      if (!b.到) { pill.querySelector("b").textContent = "未选去向"; }
+      pill.title = "分支：点一下修改去向";
+      pill.onclick = function (e) { e.stopPropagation(); selectPage(fi, pi, "branchList"); };
+      box.appendChild(pill);
+    });
+    return box;
+  }
+  function renderList() {
+    if (拖动中) { 待重绘 = true; return; }
+    renderTabs();
+    var host = $("stepList"); host.innerHTML = "";
+    var frame = 帧();
+    if (!frame) {
+      $("flowSummary").textContent = "还没有流程";
+      var empty = T.el("div", "mf-empty");
+      empty.innerHTML = '<div class="mf-empty__art">' + 图标("flow", 26) + '</div><b>先新建一条流程</b><p>一条流程就是一整条操作路径，例如「报销申请」。新建后，把左边页面库里的页面点进来或拖进来就行。</p>';
+      var b = T.el("button", "wb-btn wb-btn--primary"); b.type = "button"; b.textContent = "＋ 新建流程"; b.onclick = 新建流程对话框;
+      empty.appendChild(b); host.appendChild(empty);
+      $("flowHint").innerHTML = "";
+      return;
+    }
+    var pages = frame.页面 || [], rows = 0;
+    $("flowSummary").textContent = "「" + (frame.名称 || "未命名流程") + "」共 " + pages.length + " 步" + (pages.length ? " · 从上到下就是操作顺序" : "");
+    if (!pages.length) {
+      var e = T.el("div", "mf-empty mf-empty--small");
+      e.innerHTML = "<b>这条流程还没有步骤</b><p>点左边页面库里的任意页面，或者点下面的「添加步骤」挑一个加进来。</p>";
+      var add0 = T.el("button", "wb-btn wb-btn--primary wb-btn--sm"); add0.type = "button"; add0.textContent = "＋ 添加第一步";
+      add0.onclick = function () { 插入页面对话框(activeFrame, 0); };
+      e.appendChild(add0); host.appendChild(e);
+    } else {
+      pages.forEach(function (p, pi) {
+        var item = 步骤行(activeFrame, p, pi, pages);
+        item.appendChild(连接条(activeFrame, p, pi, pages));
+        host.appendChild(item);
+      });
+    }
+    $("flowHint").innerHTML = 图标("info", 13) + "<span>提示：按住步骤左边的小点「⠿」拖动可以换顺序；按住页面库里的页面直接拖进列表，会在松手的位置插入。</span>";
+    var addBtn = $("btnAddStep"); addBtn.textContent = pages.length ? "＋ 添加步骤" : "＋ 添加第一步";
+  }
+  function 绑定末尾放置() {
+    var wrap = $("stepsWrap");
+    wrap.addEventListener("dragover", function (e) {
+      if (!拖动中) return;
+      var t = e.target;
+      if (t && t.closest && (t.closest(".step-item") || t.closest(".step-after"))) return;
+      e.preventDefault(); clearDropMarks(); wrap.classList.add("is-over-end");
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    });
+    wrap.addEventListener("drop", function (e) {
+      if (!拖动中) return;
+      var t = e.target;
+      if (t && t.closest && (t.closest(".step-item") || t.closest(".step-after"))) return;
+      e.preventDefault(); clearDropMarks();
+      var d = 取拖动(e); if (!d) { 清拖拽(); return; }
+      if (!帧()) { 清拖拽(); return; }
+      插入页面(d, activeFrame, (帧().页面 || []).length);
+    });
+    wrap.addEventListener("dragleave", function (e) { if (e.target === wrap) wrap.classList.remove("is-over-end"); });
+  }
+  function selectPage(fi, pi, focusId) {
+    sel = { frame: fi, page: pi }; activeFrame = fi;
+    renderList(); fillForm(); updateState();
+    if (focusId) { var el = $(focusId); if (el) { el.focus(); if (el.select) el.select(); } }
+  }
+  /* 把页面插到 fi 流程的第 at 个位置（at = pages.length 表示放到末尾） */
+  function 插入页面(data, fi, at) {
+    var frame = 清单.流程框[fi]; if (!frame) return;
+    var pages = frame.页面 || [];
+    var 说明 = "";
+    if (data.kind === "page" && data.frame !== fi) {
+      say("不能直接拖到另一条流程里：先切到那条流程，再从页面库把它加进去（或在右侧改「显示哪个页面」）", true);
+      T.提示("跨流程拖动暂不支持，请从页面库添加", "warn"); return;
+    }
+    remember(true);
+    var entry;
+    if (data.kind === "library") entry = 发身份({ 文件: data.文件, 名称: data.名称 || T.文件基名(data.文件) });
+    else {
+      if (data.index < 0 || data.index >= pages.length) { 清拖拽(); return; }
+      entry = pages.splice(data.index, 1)[0];
+      if (data.index < at) at -= 1;
+    }
+    if (at < 0) at = 0; if (at > pages.length) at = pages.length;
+    pages.splice(at, 0, entry);
+    frame.页面 = pages;
+    sel = { frame: fi, page: at };
+    已改(true);
+    if (data.kind === "library") 说明 = "已把「" + 页面显示名(entry) + "」加到流程「" + (frame.名称 || "未命名") + "」的第 " + (at + 1) + " 步（保存后生效）";
+    else 说明 = "已把「" + 页面显示名(entry) + "」移到第 " + (at + 1) + " 步（保存后生效）";
+    say(说明);
+    var row = $("stepList").querySelectorAll(".step")[at];
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+  }
+  function 移动(fi, pi, delta) {
+    var pages = 清单.流程框[fi].页面 || [], j = pi + delta;
+    if (j < 0 || j >= pages.length) return;
+    remember(true);
+    var tmp = pages[pi]; pages[pi] = pages[j]; pages[j] = tmp;
+    sel = { frame: fi, page: j };
+    已改(true); say("已把「" + 页面显示名(pages[j]) + "」移到第 " + (j + 1) + " 步（保存后生效）");
+  }
+  function 复制页(fi, pi) {
+    var pages = 清单.流程框[fi].页面 || [], src = pages[pi]; if (!src) return;
+    remember(true);
+    var copy = 发身份(clone(src)); delete copy.叠放; delete copy.列;
+    pages.splice(pi + 1, 0, copy); sel = { frame: fi, page: pi + 1 };
+    已改(true); say("已复制一份「" + 页面显示名(copy) + "」放在后面（保存后生效）");
+  }
+  function 移出(fi, pi) {
+    var p = (清单.流程框[fi].页面 || [])[pi]; if (!p) return;
+    T.确认("把「" + 页面显示名(p) + "」移出这条流程？", "只是从流程里拿掉这一步，页面文件不会被删除；之后还可以从左边页面库再加回来。", "移出流程", true)
+      .then(function (ok) { if (!ok) return; remember(true); 清单.流程框[fi].页面.splice(pi, 1); if (sel && sel.frame === fi) sel = null; 已改(true); say("已移出（保存后生效）"); });
+  }
+  function 新建流程对话框() {
+    return T.输入("新建一条流程", "一条流程就是一整条操作路径，例如「报销申请」「成员审批」。", {
+      标签: "流程名称", 值: "新流程 " + (清单.流程框.length + 1), 提示: "例如：报销申请",
+      校验: function (v) { if (!v.trim()) return "先给流程起个名字"; if (T.名称非法(v)) return "流程名字里不能有尖括号 < >"; return ""; }
+    }, "创建流程").then(function (name) {
+      if (name === null) return false;
+      remember(true);
+      清单.流程框.push({ 名称: name.trim(), 页面: [] });
+      activeFrame = 清单.流程框.length - 1; sel = null;
+      已改(true); say("已新建流程「" + name.trim() + "」，现在可以从左边页面库加页面了（保存后生效）");
+      return true;
+    });
+  }
+  function 插入页面对话框(fi, at) {
+    var pages = 全部页面();
+    if (!pages.length) { T.提示("页面库里还没有页面，先去「拼页面」新建一个吧", "warn"); return; }
+    var 名称表 = {};
+    var 选项 = pages.map(function (p) { 名称表[p.文件] = p.名称; return T.下拉选项(p.文件, p.名称, T.文件基名(p.文件), /\.page\.js$/i.test(p.文件) ? "声明式页面" : "HTML 页面"); });
+    var frame = 清单.流程框[fi], total = (frame.页面 || []).length;
+    var 位置 = total === 0 ? "作为第一步" : (at >= total ? "放在最后一步后面" : (at === 0 ? "放在最前面" : "放在第 " + at + " 步后面"));
+    T.对话框({
+      标题: "添加一个步骤" + (total ? "（" + 位置 + "）" : ""),
+      说明: "选一个页面放进流程。加进来以后，可以拖动它换顺序，也可以在右边改名字和连线。",
+      选择: { 标签: "选择页面", 选项: 选项, 值: 选项[0].值 },
+      确定文字: "加进流程"
+    }).then(function (file) { if (file === null) return; 插入页面({ kind: "library", 文件: file, 名称: 名称表[file] }, fi, at); });
+  }
+
+  /* ---------- 右侧设置面板：全部点选 / 下拉，选项写成「中文 · 原始名」 ---------- */
+  function 目标选项(当前框, 当前页序) {
+    var list = 编号表(), 名称数 = {}, 文件数 = {};
+    list.forEach(function (e) { 名称数[e.名称] = (名称数[e.名称] || 0) + 1; 文件数[e.文件名] = (文件数[e.文件名] || 0) + 1; });
+    return list.map(function (e) {
+      var value = 名称数[e.名称] === 1 ? e.名称 : (文件数[e.文件名] === 1 ? e.文件名 : e.编号);
+      var 补充 = "编号 " + e.编号 + (e.框序 !== 当前框 ? " · 流程：" + e.框名 : "");
+      var o = T.下拉选项(value, e.名称, value, 补充);
+      if (e.框序 === 当前框 && e.页序 === 当前页序) { o.中文 = e.名称 + "（就是这一页）"; o.禁用 = true; }
+      return o;
+    });
+  }
+  function 空选项(文字) { return T.下拉选项("", 文字 || "不指定"); }
+  function 页面文件选项() {
+    return 全部页面().map(function (p) { return T.下拉选项(p.文件, p.名称, T.文件基名(p.文件), /\.page\.js$/i.test(p.文件) ? "声明式页面" : "HTML 页面"); });
+  }
+  function 标注选项() {
+    var annots = (window.页面索引 && window.页面索引.标注) || {};
+    return Object.keys(annots).sort().map(function (f) { return T.下拉选项(f, f.replace(/^标注\//, "").replace(/\.html$/i, ""), f); });
+  }
+  function 取页面状态(file) {
+    var base = String(file || "").split("?")[0];
+    if (!/\.page\.js$/i.test(base)) return Promise.resolve([]);
+    if (状态缓存[base]) return 状态缓存[base];
+    状态缓存[base] = new Promise(function (resolve) {
+      var s = document.createElement("script"), prev = window.画布页面;
+      s.src = "../" + encodeURI(base) + "?t=" + Date.now();
+      s.onload = function () { s.remove(); var d = window.画布页面; window.画布页面 = prev; resolve(d && d.状态 && typeof d.状态 === "object" ? Object.keys(d.状态) : []); };
+      s.onerror = function () { s.remove(); window.画布页面 = prev; resolve([]); };
+      document.head.appendChild(s);
+    });
+    return 状态缓存[base];
+  }
+  function 用色板(host, 色表, getter, setter) {
+    var touched = false;
+    function paint() {
+      T.色板(host, 色表, getter(), function (v, ev) {
+        if (ev === "input") {
+          if (!touched) { remember(); touched = true; }
+          setter(v); hasChanges = true; updateState(); markPreviewStale(); schedulePreview();
+        } else if (ev === "change") { touched = false; setter(v); 已改(true); }
+        else { remember(true); setter(v); 已改(true); }
+      });
+    }
+    paint();
+  }
+  function renderColors() {
+    var p = 当前页(); if (!p) return;
+    用色板($("fColor"), 颜色表, function () { return p.标题色 || ""; }, function (c) { if (c) p.标题色 = c; else delete p.标题色; });
+    用色板($("fArrowColor"), 颜色表, function () { return p.箭头文字色 || ""; }, function (c) { if (c) p.箭头文字色 = c; else delete p.箭头文字色; });
+    $("fieldAnnotColor").hidden = !p.标注;
+    if (p.标注) 用色板($("fAnnotColor"), 颜色表, function () { return p.标注名称色 || ""; }, function (c) { if (c) p.标注名称色 = c; else delete p.标注名称色; });
+  }
+  function 绑定小输入(el, apply) {
+    var 已记 = false;
+    el.addEventListener("focus", function () { 已记 = false; });
+    el.addEventListener("input", function () {
+      if (!已记) { remember(true); 已记 = true; }
+      apply(el.value); hasChanges = true; renderList(); showLint(); updateState(); markPreviewStale(); schedulePreview();
+    });
+    el.addEventListener("blur", function () { 已记 = false; schedulePreview(); });
+  }
+  function renderBranches() {
+    var host = $("branchList"); host.innerHTML = "";
+    var p = 当前页(); if (!p) return;
+    var branches = Array.isArray(p.分支) ? p.分支 : [];
+    if (!branches.length) {
+      var empty = T.el("div", "wb-empty"); empty.appendChild(document.createTextNode("还没有其他去向。"));
+      var add0 = T.el("button", "text-btn"); add0.type = "button"; add0.textContent = "＋ 添加一条分支";
+      add0.onclick = function () { var cur = 当前页(); if (!cur) return; remember(true); if (!Array.isArray(cur.分支)) cur.分支 = []; cur.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
+      empty.appendChild(add0); host.appendChild(empty); return;
+    }
+    branches.forEach(function (b, bi) {
+      var row = T.el("div", "branch-card");
+      var head = T.el("div", "branch-card__head");
+      var ttl = T.el("span"); ttl.innerHTML = 图标("fork", 12) + "分支 " + (bi + 1); head.appendChild(ttl);
+      var rm = T.el("button", "text-btn text-btn--danger"); rm.type = "button"; rm.innerHTML = 图标("trash", 12) + "删除"; rm.title = "删掉这条分支";
+      rm.onclick = function () { var cur = 当前页(); if (!cur || !Array.isArray(cur.分支)) return; remember(true); cur.分支.splice(bi, 1); if (!cur.分支.length) delete cur.分支; 已改(true); };
+      head.appendChild(rm); row.appendChild(head);
+      var toWrap = T.el("label", "wb-field"); toWrap.appendChild(T.el("span", "wb-field__label", "走到哪一页"));
+      var to = T.el("select"); T.填下拉(to, [空选项("请选择页面")].concat(目标选项(sel.frame, sel.page)), b.到 === undefined ? "" : b.到, "（文件里现在写着的目标）");
+      to.onchange = function () { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; if (!it) return; remember(true); if (to.value === "") delete it.到; else it.到 = to.value; 已改(true); };
+      toWrap.appendChild(to); row.appendChild(toWrap);
+      var textWrap = T.el("label", "wb-field"); textWrap.appendChild(T.el("span", "wb-field__label", "连线上的文字 <span class=\"raw\">文字</span>"));
+      var text = T.el("input"); text.value = b.文字 || ""; text.placeholder = "例如：审核不通过"; text.maxLength = 60; text.autocomplete = "off";
+      绑定小输入(text, function (v) { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; if (!it) return; if (v) it.文字 = v; else delete it.文字; });
+      textWrap.appendChild(text); row.appendChild(textWrap);
+      var colorWrap = T.el("div", "wb-field"); colorWrap.appendChild(T.el("span", "wb-field__label", "这条线的颜色 <span class=\"raw\">文字色</span>"));
+      var colorHost = T.el("div"); colorWrap.appendChild(colorHost); row.appendChild(colorWrap);
+      用色板(colorHost, 颜色表, function () { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; return it ? (it.文字色 || "") : ""; },
+        function (c) { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; if (it) { if (c) it.文字色 = c; else delete it.文字色; } });
+      host.appendChild(row);
+    });
+  }
+  function renderPlace() {
+    var host = $("fPlace"); host.innerHTML = "";
+    var p = 当前页(); if (!p || !sel) return;
+    var mode = 摆放方式(sel.frame, sel.page), first = sel.page === 0;
+    [["inline", "接在上一页右边"], ["newline", "另起一行"], ["stack", "和上一页叠放"]].forEach(function (o) {
+      var b = T.el("button", "seg__btn" + (mode === o[0] ? " active" : "")); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", mode === o[0] ? "true" : "false");
+      b.textContent = o[1];
+      if (o[0] !== "inline" && first) { b.disabled = true; b.title = "第一步前面没有别的页面"; }
+      b.onclick = function () { 设摆放方式(o[0]); };
+      host.appendChild(b);
+    });
+    $("placeHelp").textContent = mode === "stack" ? "这一页叠在上一页下面、在同一列，适合放分支的几个结果；流程列表里它仍是下一步。" : mode === "newline" ? "这一页从画布的新一行开始；流程列表里的先后不变。" : "默认摆法：这一页接在上一页的右边。";
+  }
+  function 设摆放方式(mode) {
+    var p = 当前页(), fi = sel.frame, pi = sel.page; if (!p || pi === 0) return;
+    var prev = 清单.流程框[fi].页面[pi - 1];
+    remember(true);
+    if (mode === "newline") { var c1 = 单元(清单.流程框[fi]); p.行 = c1[pi - 1].row + 1; delete p.叠放; delete p.列; }
+    else if (mode === "stack") {
+      var c2 = 单元(清单.流程框[fi]), pr = c2[pi - 1].row;
+      p.叠放 = (prev.叠放 !== undefined ? Number(prev.叠放) : 0) + 1;
+      if (prev.列 !== undefined) p.列 = prev.列; else delete p.列;
+      if (pr === 0) delete p.行; else p.行 = pr;
+    } else {
+      delete p.叠放; delete p.列;
+      if (p.行 !== undefined) { var c3 = 单元(清单.流程框[fi]); if (pi < 1 || c3[pi].row === c3[pi - 1].row) delete p.行; }
+    }
+    已改(true); say(mode === "newline" ? "这一页在画布上会另起一行（保存后生效）" : mode === "stack" ? "这一页在画布上会叠在上一页下面（保存后生效）" : "这一页在画布上会接在上一页右边（保存后生效）");
+  }
+  function 填数字(id, v) { $(id).value = v === undefined ? "" : String(v); }
+
+  function fillForm() {
+    var p = 当前页(), frame = 帧();
+    $("pageEditor").hidden = !p;
+    $("flowEditor").hidden = !!p;
+    if (frame) {
+      $("noFlowGuide").hidden = true; $("flowFields").hidden = false; $("btnDeleteFrame").disabled = false;
+      $("frameName").value = frame.名称 || ""; $("frameNote").value = frame.标题附注 || "";
+      用色板($("frameColor"), 颜色表, function () { var f = 帧(); return f ? (f.标题色 || "") : ""; }, function (c) { var f = 帧(); if (!f) return; if (c) f.标题色 = c; else delete f.标题色; });
+      $("fieldFrameNoteColor").hidden = !frame.标题附注;
+      if (frame.标题附注) 用色板($("frameNoteColor"), 颜色表, function () { var f = 帧(); return f ? (f.标题附注色 || "") : ""; }, function (c) { var f = 帧(); if (!f) return; if (c) f.标题附注色 = c; else delete f.标题附注色; });
+    } else {
+      $("noFlowGuide").hidden = false; $("flowFields").hidden = true; $("btnDeleteFrame").disabled = true;
+    }
+    $("canvasTitle").value = 清单.标题 || "";
+    $("canvasExportName").value = 清单.导出文件名 || "";
+    if (p) {
+      var th = $("selThumb"), src = 缩略图地址(p.文件);
+      th.style.backgroundImage = src ? "url('" + src + "')" : ""; th.classList.toggle("is-empty", !src); th.innerHTML = src ? "" : 图标("page", 22);
+      $("selectedPageName").textContent = 页面显示名(p);
+      $("selectedPagePath").textContent = "第 " + (sel.page + 1) + " 步 · 流程「" + (frame.名称 || "未命名") + "」 · " + T.文件基名(p.文件);
+      $("fName").value = p.名称 || "";
+      $("fArrow").value = p.箭头 || "";
+      var base = String(p.文件 || "").split("?")[0];
+      T.填下拉($("fFile"), 页面文件选项(), base, "（清单里现在写的文件）");
+      填数字("fRow", p.行 === undefined ? "" : Number(p.行) + 1);
+      填数字("fCol", p.列 === undefined ? "" : Number(p.列) + 1);
+      填数字("fStack", p.叠放);
+      $("fNum").value = p.编号 || "";
+      T.填下拉($("fAnchor"), [空选项("不指定（自动）")].concat(目标选项(sel.frame, sel.page)), p.锚 === undefined ? "" : p.锚, "（清单里现在写的目标）");
+      T.填下拉($("fAnnot"), [空选项("不挂标注")].concat(标注选项()), p.标注 === undefined ? "" : p.标注, "（清单里现在写的标注）");
+      var chips = $("arrowChips"); chips.innerHTML = "";
+      常用连线文字.forEach(function (t) {
+        var c = T.el("button", "chip" + ((p.箭头 || "") === t ? " active" : "")); c.type = "button"; c.textContent = t;
+        c.onclick = function () { var cur = 当前页(); if (!cur) return; remember(true); cur.箭头 = t; 已改(true); };
+        chips.appendChild(c);
+      });
+      var 期望文件 = p.文件;
+      取页面状态(p.文件).then(function (states) {
+        var cur = 当前页();
+        if (!cur || cur !== p || cur.文件 !== 期望文件) return;
+        $("fieldScene").hidden = !states.length;
+        if (states.length) {
+          var 选项 = [T.下拉选项("", "完整页面", "不带状态参数")].concat(states.map(function (s) { return T.下拉选项(s, "状态：" + s, "?scene=" + s); }));
+          T.填下拉($("fScene"), 选项, T.文件参数(cur.文件).replace(/^scene=/, ""), "（文件里现在的状态）");
+        }
+      });
+      renderBranches(); renderColors(); renderPlace();
+    }
+    $("btnUp").disabled = !p || sel.page === 0;
+    $("btnDown").disabled = !p || sel.page >= (frame.页面 || []).length - 1;
+    updateState();
+  }
+
+  /* ---------- 校验 ---------- */
+  function lint() {
+    var errs = [], api = window.画布目标;
+    function ok(to, fi) { return api ? api.可解析(清单, to, fi) : true; }
+    清单.流程框.forEach(function (f, fi) {
+      if (!f.名称) errs.push({ at: { frame: fi, page: -1 }, text: "第 " + (fi + 1) + " 条流程还没有名字" });
+      (f.页面 || []).forEach(function (p, pi) {
+        var at = "流程「" + (f.名称 || fi + 1) + "」第 " + (pi + 1) + " 步";
+        if (!p.文件) errs.push({ at: { frame: fi, page: pi }, text: at + "没有指定页面" });
+        if (p.名称 && T.名称非法(p.名称)) errs.push({ at: { frame: fi, page: pi }, text: at + "的名字里有尖括号，请换成普通文字" });
+        if (p.箭头 && T.名称非法(p.箭头)) errs.push({ at: { frame: fi, page: pi }, text: at + "的连线文字里有尖括号" });
+        (p.分支 || []).forEach(function (b) {
+          if (b.到 === undefined || b.到 === "") errs.push({ at: { frame: fi, page: pi }, text: at + "有一条分支还没选去向" });
+          else if (!ok(b.到, fi)) errs.push({ at: { frame: fi, page: pi }, text: at + "的分支找不到目标页面：" + b.到 });
+        });
+        if (p.锚 !== undefined && p.锚 !== "" && !ok(p.锚, fi)) errs.push({ at: { frame: fi, page: pi }, text: at + "的「上下对齐」目标找不到：" + p.锚 });
+      });
+    });
+    return errs;
+  }
+  function showLint() {
+    var errs = lint(), host = $("lint"); host.innerHTML = "";
+    if (!errs.length) { var ok = T.el("div", "ok"); ok.innerHTML = 图标("check", 13) + "<span>流程没有问题，可以放心保存</span>"; host.appendChild(ok); return errs; }
+    errs.slice(0, 6).forEach(function (e) {
+      var d = T.el("div", "err"); d.appendChild(T.el("span", "", "• " + e.text));
+      if (e.at && e.at.page >= 0) { var go = T.el("button", "text-btn"); go.type = "button"; go.textContent = "去看看"; go.onclick = function () { selectPage(e.at.frame, e.at.page); }; d.appendChild(go); }
+      host.appendChild(d);
+    });
+    if (errs.length > 6) host.appendChild(T.el("div", "err", "还有 " + (errs.length - 6) + " 处，保存前会逐条提示"));
+    return errs;
+  }
+
+  /* ---------- 实时预览 ---------- */
+  function val(x) {
+    if (typeof x === "string") return "'" + x.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    if (typeof x === "number" || typeof x === "boolean") return String(x);
+    if (Array.isArray(x)) return "[ " + x.map(val).join(", ") + " ]";
+    if (x && typeof x === "object") return "{ " + Object.keys(x).map(function (k) { return k + ": " + val(x[k]); }).join(", ") + " }";
+    return String(x);
+  }
+  function serialize() {
+    var body = 清单.流程框.map(function (f) {
+      var lines = (f.页面 || []).map(function (p) { var keys = Object.keys(p); return "        { " + keys.map(function (k) { return k + ": " + val(p[k]); }).join(", ") + " },"; }).join("\n");
+      var extra = ["标题色", "标题附注", "标题附注色"].filter(function (k) { return f[k] !== undefined; }).map(function (k) { return "      " + k + ": " + val(f[k]) + ",\n"; }).join("");
+      return "    {\n      名称: " + val(f.名称) + ",\n" + extra + "      页面: [\n" + lines + "\n      ],\n    },";
+    }).join("\n");
+    var top = ["标题", "导出文件名"].filter(function (k) { return 清单[k] !== undefined; }).map(function (k) { return "  " + k + ": " + val(清单[k]) + ",\n"; }).join("");
+    return "/* 页面清单（由拼清单写回） */\nwindow.画布清单 = {\n" + top + "  流程框: [\n" + body + "\n  ],\n};\n";
+  }
+  function 当前文本() {
+    if (原文 && window.清单写回) { var r = window.清单写回.写回(原文, 原清单, 清单); if (!r.ok) throw new Error(r.错误); return r.文本; }
+    return serialize();
+  }
+  function setLoading(on, text) {
+    previewBusy = on; $("previewLoading").hidden = !on;
+    if (on) { $("previewBadge").textContent = text || "正在更新"; $("previewBadge").className = "preview-badge loading"; }
+  }
+  function paintPreview() {
+    var fr = $("preview"), w = fr.contentWindow;
+    if (!w || !w.画布引擎 || !w.画布引擎.buildCanvas) { setLoading(true, "等待画布就绪"); return false; }
+    try {
+      w.画布清单 = clone(清单); w.画布引擎.manifest = w.画布清单; w.画布引擎.buildCanvas(w.画布清单);
+      previewReady = true; previewStale = false; setLoading(false);
+      $("previewBadge").textContent = "已显示最新修改"; $("previewBadge").className = "preview-badge";
+      return true;
+    } catch (err) { setLoading(false); $("previewBadge").textContent = "预览失败"; $("previewBadge").className = "preview-badge stale"; say("预览失败：" + err.message, true); return false; }
+  }
+  function loadAndPreview(force) {
+    if (!previewOn) { markPreviewStale(); return; }
+    if (lint().length) { $("previewBadge").textContent = "先改完流程检查再看预览"; $("previewBadge").className = "preview-badge stale"; return; }
+    var fr = $("preview"); setLoading(true, force ? "正在载入" : "正在更新");
+    if (force || !fr.getAttribute("src")) {
+      previewReady = false;
+      fr.onload = function () { previewReady = true; paintPreview(); };
+      fr.src = "../index.html?rebuild=1&t=" + Date.now();
+    } else if (!previewReady) fr.onload = function () { previewReady = true; paintPreview(); };
+    else paintPreview();
+  }
+  function schedulePreview() { clearTimeout(autoTimer); autoTimer = setTimeout(function () { loadAndPreview(false); }, 280); }
+  function setPreview(on) {
+    previewOn = on; T.记住("mf-preview", on ? "1" : "0");
+    $("mfShell").classList.toggle("no-preview", !on);
+    $("btnPreviewToggle").setAttribute("aria-pressed", on ? "true" : "false");
+    $("btnPreviewToggle").innerHTML = 图标(on ? "eye" : "eyeOff", 15) + "<span>画布预览</span>";
+    $("btnPreviewToggle").classList.toggle("is-on", on);
+    if (on && (previewStale || !$("preview").getAttribute("src"))) loadAndPreview(true);
+  }
+
+  /* ---------- 保存 / 下载 ---------- */
+  function 校验通过(动作) {
+    var errs = lint();
+    if (!errs.length) return true;
+    say(动作 + "前还有 " + errs.length + " 处没填完，按右侧「流程检查」改一下", true);
+    T.提示(动作 + "前还有 " + errs.length + " 处要改", "warn");
+    if (errs[0].at && errs[0].at.page >= 0) selectPage(errs[0].at.frame, errs[0].at.page);
+    return false;
+  }
+  function 保存() {
+    if (!校验通过("保存")) return;
+    var svc = window.画布本地服务;
+    if (!svc || !svc.令牌) { say("现在不能直接保存：请双击项目里的启动器再打开本页；或者点「下载清单」", true); T.提示("没有本地服务：请用启动器打开，或点「下载清单」", "warn"); return; }
+    原文就绪.then(function (raw) { if (raw && !原文) 原文 = raw; }).then(function () {
+      var text;
+      try { text = 当前文本(); } catch (err) { say("保存失败：" + err.message, true); T.提示("保存失败：" + err.message, "err"); return; }
+      return fetch("/api/canvas/save", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": svc.令牌 }, body: JSON.stringify({ 清单: text }) }).then(function (r) { return r.json(); });
+    }).then(function (res) {
+      if (!res) return;
+      if (!res.ok) { say("保存失败：" + res.错误, true); T.提示("保存失败：" + res.错误, "err"); return; }
+      hasChanges = false;
+      原文 = 当前文本(); 原清单 = clone(清单); 标记整份(清单); 标记整份(原清单);
+      undoStack = []; redoStack = []; updateState();
+      say("已保存到 页面清单.js"); T.提示("清单已保存", "ok");
+      previewReady = false;
+      if (previewOn) {
+        setLoading(true, "正在刷新预览");
+        var fr = $("preview");
+        fr.onload = function () { previewReady = true; setLoading(false); $("previewBadge").textContent = "已保存并刷新"; $("previewBadge").className = "preview-badge"; previewStale = false; };
+        fr.src = "../index.html?rebuild=1&t=" + Date.now();
+      } else previewStale = true;
+    }).catch(function (err) { say("保存失败：" + err.message, true); T.提示("保存失败：" + err.message, "err"); });
+  }
+  function 下载() {
+    if (!校验通过("下载")) return;
+    原文就绪.then(function (raw) { if (raw && !原文) 原文 = raw; }).then(function () {
+      try {
+        var blob = new Blob([当前文本()], { type: "text/javascript;charset=utf-8" });
+        var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "页面清单.js"; a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+        say("已下载 页面清单.js：把它放回项目根目录覆盖同名文件后刷新画布即可"); T.提示("已下载清单文件", "ok");
+      } catch (err) { say("下载失败：" + err.message, true); }
+    });
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  $("btnHelp").innerHTML = 图标("help", 17); $("btnUndo").innerHTML = 图标("undo", 17); $("btnRedo").innerHTML = 图标("redo", 17);
+  $("btnAddFrame").innerHTML = 图标("plus", 14) + "<span>新建流程</span>";
+  绑定实时输入($("fName"), function (v) { var p = 当前页(); if (!p) return; if (v) p.名称 = v; else delete p.名称; });
+  绑定实时输入($("fArrow"), function (v) { var p = 当前页(); if (!p) return; if (v) p.箭头 = v; else delete p.箭头; });
+  $("fName").addEventListener("blur", function () { this.value = this.value.trim(); var p = 当前页(); if (p) { if (this.value) p.名称 = this.value; else delete p.名称; renderList(); } });
+  $("fArrow").addEventListener("blur", function () { this.value = this.value.trim(); var p = 当前页(); if (p) { if (this.value) p.箭头 = this.value; else delete p.箭头; renderList(); } });
+
+  ["fRow", "fCol", "fStack", "fNum"].forEach(function (id) {
+    $(id).addEventListener("focus", function () { this._hist = false; });
+    $(id).addEventListener("change", function () {
+      var p = 当前页(); if (!p) return;
+      if (!this._hist) { remember(true); this._hist = true; }
+      try {
+        if (id === "fRow" || id === "fCol") {
+          var k = id === "fRow" ? "行" : "列", raw = this.value.trim();
+          if (raw === "") delete p[k];
+          else { var n = Number(raw); if (!Number.isInteger(n) || n < 1) throw new Error("「" + (k === "行" ? "第几行" : "第几列") + "」要填 1 以上的整数"); p[k] = n - 1; }
+        } else if (id === "fStack") {
+          var raw2 = this.value.trim();
+          if (raw2 === "") delete p.叠放;
+          else { var s = Number(raw2); if (!Number.isInteger(s) || s < 0) throw new Error("「叠放次序」要填 0 以上的整数"); p.叠放 = s; }
+        } else { var num = this.value.trim(); if (num) p.编号 = num; else delete p.编号; }
+        已改(true);
+      } catch (err) { say(err.message, true); T.提示(err.message, "err"); fillForm(); }
+    });
+  });
+
+  $("fFile").onchange = function () {
+    var p = 当前页(); if (!p) return;
+    var base = this.value, old = String(p.文件 || ""), oldBase = old.split("?")[0];
+    remember(true);
+    if (!p.名称 || p.名称 === T.文件基名(oldBase)) p.名称 = T.文件基名(base);
+    p.文件 = base; delete p.标注; delete p.标注名称色;
+    已改(true); say("已换成页面「" + T.文件基名(base) + "」（保存后生效）");
+  };
+  $("fScene").onchange = function () {
+    var p = 当前页(); if (!p) return;
+    remember(true);
+    var base = String(p.文件 || "").split("?")[0], scene = this.value;
+    var lib = 全部页面().filter(function (x) { return x.文件 === base; })[0], libName = lib ? lib.名称 : T.文件基名(base);
+    p.文件 = base + (scene ? "?scene=" + scene : "");
+    if (!p.名称 || p.名称 === libName || p.名称.indexOf(libName + " · ") === 0) p.名称 = libName + (scene ? " · " + scene : "");
+    已改(true); say(scene ? "这一步现在显示状态「" + scene + "」（保存后生效）" : "这一步现在显示完整页面（保存后生效）");
+  };
+  $("fAnchor").onchange = function () { var p = 当前页(); if (!p) return; remember(true); if (this.value === "") delete p.锚; else p.锚 = this.value; 已改(true); };
+  $("fAnnot").onchange = function () { var p = 当前页(); if (!p) return; remember(true); if (this.value === "") { delete p.标注; delete p.标注名称色; } else p.标注 = this.value; 已改(true); };
+  $("btnAddBranch").onclick = function () { var p = 当前页(); if (!p) return; remember(true); if (!Array.isArray(p.分支)) p.分支 = []; p.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
+  $("btnUp").onclick = function () { if (sel) 移动(sel.frame, sel.page, -1); };
+  $("btnDown").onclick = function () { if (sel) 移动(sel.frame, sel.page, 1); };
+  $("btnDup").onclick = function () { if (sel) 复制页(sel.frame, sel.page); };
+  $("btnDelete").onclick = function () { if (sel) 移出(sel.frame, sel.page); };
+  $("pageSearch").oninput = renderLibrary;
+  $("btnAddFrame").onclick = 新建流程对话框;
+  $("btnAddStep").onclick = function () { if (!帧()) { 新建流程对话框(); return; } 插入页面对话框(activeFrame, (帧().页面 || []).length); };
+  $("btnCanvasSettings").onclick = function () { sel = null; renderList(); fillForm(); var el = $("frameName"); if (el) { el.focus(); if (el.select) el.select(); } };
+  $("btnDeleteFrame").onclick = function () {
+    var f = 帧(); if (!f) return;
+    T.确认("删除流程「" + (f.名称 || "未命名") + "」？", "里面的 " + (f.页面 || []).length + " 个步骤只是从画布上拿掉，页面文件不会被删除。", "删除流程", true).then(function (ok) {
+      if (!ok) return;
+      remember(true); 清单.流程框.splice(activeFrame, 1); sel = null; activeFrame = Math.min(activeFrame, Math.max(0, 清单.流程框.length - 1));
+      已改(true); say("已删除流程（保存后生效）");
+    });
+  };
+
+  绑定实时输入($("frameName"), function (v) { var f = 帧(); if (f) f.名称 = v; });
+  $("frameName").addEventListener("blur", function () { this.value = this.value.trim(); var f = 帧(); if (f) f.名称 = this.value; renderList(); });
+  绑定实时输入($("frameNote"), function (v) { var f = 帧(); if (!f) return; if (v) f.标题附注 = v; else delete f.标题附注; $("fieldFrameNoteColor").hidden = !v; });
+  绑定实时输入($("canvasTitle"), function (v) { if (v) 清单.标题 = v; else delete 清单.标题; });
+  绑定实时输入($("canvasExportName"), function (v) { if (v) 清单.导出文件名 = v; else delete 清单.导出文件名; });
+  $("frameNote").addEventListener("blur", function () { this.value = this.value.trim(); var f = 帧(); if (f) { if (this.value) f.标题附注 = this.value; else delete f.标题附注; } });
+
+  $("btnUndo").onclick = function () { 历史恢复(undoStack, redoStack); };
+  $("btnRedo").onclick = function () { 历史恢复(redoStack, undoStack); };
+  $("btnPreviewToggle").onclick = function () { setPreview(!previewOn); };
+  $("btnHelp").onclick = function () {
+    T.对话框({ 标题: "拼清单怎么用", 内容: '<ol class="steps"><li><b>加步骤</b>：点左边页面库里的页面，或者把它拖进中间的步骤列表。</li><li><b>排先后</b>：按住步骤左边的小点「⠿」拖动；也可以选中步骤后在右边点上移 / 下移。</li><li><b>写连线</b>：点步骤之间的箭头文字，在右边写「连线上写的字」，还可以加分支。</li><li><b>保存</b>：点右上角「保存清单」，修改才会写进文件。</li></ol><p class="wb-dialog__note">小提示：Ctrl+Z 撤销，Ctrl+Shift+Z 重做；下拉里写着「中文说明 · 原始名」，原始名就是文件里的真实写法。</p>', 确定文字: "知道了" });
+  };
+  $("btnSave").onclick = 保存;
+  $("btnDownload").onclick = 下载;
+
+  document.addEventListener("keydown", function (e) {
+    var tag = (document.activeElement && document.activeElement.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) 历史恢复(redoStack, undoStack); else 历史恢复(undoStack, redoStack); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); 历史恢复(redoStack, undoStack); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && sel) { e.preventDefault(); 移出(sel.frame, sel.page); }
+  });
+  window.addEventListener("beforeunload", function (e) { if (hasChanges) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("focus", function () {
+    if (!有服务) return;
+    var prev = window.页面索引;
+    var s = document.createElement("script"); s.src = "../页面索引.js?t=" + Date.now();
+    s.onload = function () { s.remove(); var now = window.页面索引; if (now && prev && now.生成时间 === prev.生成时间) window.页面索引 = prev; else { 存在性 = {}; renderLibrary(); if (sel) fillForm(); } };
+    s.onerror = function () { s.remove(); window.页面索引 = prev; };
+    document.head.appendChild(s);
+  });
+
+  绑定末尾放置();
+  var 预览偏好 = T.记住("mf-preview");
+  setPreview(预览偏好 === null ? window.innerWidth >= 1360 : 预览偏好 === "1");
+  renderLibrary(); renderList(); fillForm(); showLint(); updateState();
+  say(清单.流程框.length ? "清单已读取：点左侧页面加步骤，或按住步骤拖动调整顺序" : "清单已读取：先点「新建流程」开始");
+  setTimeout(function () { loadAndPreview(false); }, 0);
+})();

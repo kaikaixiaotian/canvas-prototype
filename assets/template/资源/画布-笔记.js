@@ -114,7 +114,7 @@
   const ENSURE_MARGIN = 24;          /* 带进视野时四周留的边距（屏幕 px） */
 
   let sel = null;                    /* 当前选中：{ card, key, name, path } | null */
-  const missingByPage = new Map();   /* 页面名 → 失联笔记 key 数组（canvas-notes-resolved 报来） */
+  const missingByCard = new Map();   /* 卡片地址 → 失联笔记 key 数组（canvas-notes-resolved 报来） */
   const geoByCard = new Map();       /* 卡 → 最近一次 canvas-notes-geometry（rect / clip / badges / bg / fg） */
   const badgeWraps = new Map();      /* 卡 → Map(key → 角标 wrap 元素)，画在 #world 的装饰层里 */
   let ensureTimer = 0;               /* 「带进视野」的延迟检查 */
@@ -160,21 +160,40 @@
     world.appendChild(panel);
   }
 
-  /* ===== 清单（可选）：页面名 → 条目数组；清单不存在（404）时返回空 ===== */
-  function manifestEntries(pageName) {
+  /* ===== 清单（可选）：按卡片取条目；清单不存在（404）时返回空 =====
+     笔记按画布卡片隔离：条目带「卡片」（清单里的「文件」原样，可带 ?参数）；
+     没写的旧笔记算底页卡（不带参数的那张）。同一页面文件的不同卡片各记各的。 */
+  function cardSrcOf(card) { return 归一卡地址(card.dataset.src || card.dataset.file || ''); }
+  /* 卡片地址 = 清单里的「文件」原样：去掉引擎自己加的 canvas=1（它不是卡片身份的一部分） */
+  function 归一卡地址(src) {
+    const s = String(src || '');
+    const q = s.indexOf('?');
+    if (q < 0) return s;
+    const base = s.slice(0, q);
+    const params = s.slice(q + 1).split('&').filter((kv) => kv && kv.split('=')[0] !== 'canvas');
+    return params.length ? base + '?' + params.join('&') : base;
+  }
+  function 卡片匹配(条目, cardSrc) {
+    const 卡片 = String((条目 && 条目.卡片) || '');
+    if (!卡片) return cardSrc.indexOf('?') < 0;      /* 旧笔记：底页卡 */
+    return 卡片 === cardSrc;
+  }
+  function manifestEntries(card) {
     const m = window.画布笔记清单;
     if (!m || !m.页面 || typeof m.页面 !== 'object') return [];
-    const list = m.页面[pageName];
-    return Array.isArray(list) ? list : [];
+    const list = m.页面[pageNameOf(card)];
+    if (!Array.isArray(list)) return [];
+    const src = cardSrcOf(card);
+    return list.filter((en) => 卡片匹配(en, src));
   }
-  function entryFor(pageName, key) {
-    const list = manifestEntries(pageName);
+  function entryFor(card, key) {
+    const list = manifestEntries(card);
     for (const en of list) if (en && en.组件 === key) return en;
     return null;
   }
   /* 页面名：页面文件名去掉扩展名（dataset.file 是去掉 ? 参数的地址） */
   function pageNameOf(card) {
-    return E.annotFileBase(card.dataset.file || '').replace(/\.html$/i, '');
+    return E.annotFileBase(card.dataset.file || '').replace(/\.(html|page\.js)$/i, '');
   }
   function sendToCard(card, data) {
     const f = card.querySelector('iframe');
@@ -186,8 +205,9 @@
      失联提示要刷新）都会走这里；页面收到后重解析并回发几何 / resolved */
   function sendCardData(card) {
     const pageName = pageNameOf(card);
-    const list = manifestEntries(pageName).map((en, i) => ({ key: String(en && en.组件 !== undefined ? en.组件 : ''), n: i + 1 }));
-    sendToCard(card, { type: 'canvas-notes-data', page: pageName, list: list });
+    const list = manifestEntries(card).map((en, i) => ({ key: String(en && en.组件 !== undefined ? en.组件 : ''), n: i + 1 }));
+    /* card：这张卡的地址（带参数）。页面侧据此核对笔记归属，不是自己的卡的数据一律不收 */
+    sendToCard(card, { type: 'canvas-notes-data', page: pageName, card: cardSrcOf(card), list: list });
   }
 
   /* ===== 打开 / 切层：摆位置、填头部和正文 ===== */
@@ -202,7 +222,7 @@
       name: name,
       path: typeof d.path === 'string' && d.path ? d.path : name,
     };
-    renderPanel(pageName);
+    renderPanel();
     panel.hidden = false;
     /* 蓝框跟着换到这张卡（几何已上报的话） */
     const d0 = geoByCard.get(card);
@@ -214,8 +234,9 @@
     scheduleEnsure();                 /* 稍后确认面板在视野里（等双击的取景动画先跑完） */
   }
 
-  function renderPanel(pageName) {
+  function renderPanel() {
     const card = sel.card;
+    const pageName = pageNameOf(card);
     applyPanelColors(card);                         /* 底色 / 字色跟页面右缘（取不到 = 白底深字） */
     const px = parseFloat(card.style.left) || 0;
     const py = parseFloat(card.style.top) || 0;
@@ -234,7 +255,7 @@
        不能编辑（file: / 预览 / 触屏）：没有蓝框；空层保持第一期的占位结构 */
     const ed = window.画布笔记编辑;
     let skip = false;
-    if (ed && typeof ed.渲染前 === 'function') skip = !!ed.渲染前(pageName, sel.key, sel);
+    if (ed && typeof ed.渲染前 === 'function') skip = !!ed.渲染前(card, sel.key, sel);
     if (!skip) {
       const 可编辑 = !!(ed && typeof ed.可编辑 === 'function' && ed.可编辑());
       let 正文 = '';
@@ -243,7 +264,7 @@
          对不上，编辑器会挂到别的单元里。它没有这个接口（旧版引擎）才退回清单 */
       if (ed && typeof ed.取正文 === 'function') 正文 = String(ed.取正文() || '');
       else {
-        const entry = entryFor(pageName, sel.key);
+        const entry = entryFor(card, sel.key);
         正文 = entry && typeof entry.正文 === 'string' ? entry.正文 : '';
       }
       if (String(正文).trim() || !可编辑) {
@@ -264,19 +285,20 @@
       }
       panelBody.scrollTop = 0;
     }
-    renderFoot(pageName);
+    renderFoot();
     /* 画布-笔记编辑.js 的挂接点：头部保存状态 / 清空可见性按当前状态同步 */
-    if (ed && typeof ed.面板已渲染 === 'function') ed.面板已渲染(pageName);
+    if (ed && typeof ed.面板已渲染 === 'function') ed.面板已渲染();
   }
 
-  /* 底部提示：失联笔记（这一页有、页面里找不到组件的）+ file:// 双击打开的只读提示 */
-  function renderFoot(pageName) {
-    if (!panelFoot) return;
+  /* 底部提示：失联笔记（这一张卡有、页面里找不到组件的）+ file:// 双击打开的只读提示 */
+  function renderFoot() {
+    if (!panelFoot || !sel) return;
+    const card = sel.card;
     const parts = [];
-    const miss = missingByPage.get(pageName) || [];
+    const miss = missingByCard.get(cardSrcOf(card)) || [];
     if (miss.length) {
       const names = miss.map((k) => {
-        const en = entryFor(pageName, k);
+        const en = entryFor(card, k);
         return en && en.名称 ? String(en.名称) : k;
       });
       const tpl = miss.length === 1 ? NOTES_STRINGS.missingOne : NOTES_STRINGS.missingMany;
@@ -627,8 +649,8 @@
          数据不进面板；正看着这一页时，底部提示马上跟着刷新 */
       const miss = Array.isArray(d.missing)
         ? d.missing.filter((k) => typeof k === 'string' && k).slice(0, 500) : [];
-      missingByPage.set(pageNameOf(card), miss);
-      if (sel && sel.card === card) renderFoot(pageNameOf(card));
+      missingByCard.set(cardSrcOf(card), miss);
+      if (sel && sel.card === card) renderFoot();
       return;
     }
 
@@ -838,7 +860,7 @@
       return g ? { rect: g.rect, clip: g.clip, bg: g.bg, fg: g.fg } : null;
     },
     /* 保存成功后重画面板（清单已整个替换，正文 / 失联提示按新清单来） */
-    refreshPanel() { if (sel) renderPanel(pageNameOf(sel.card)); },
+    refreshPanel() { if (sel) renderPanel(); },
     /* 保存成功后把这一页的笔记数据重发给页面：角标数字按新清单重排、失联重解析 */
     刷新卡片数据(card) { if (card && card.isConnected) sendCardData(card); },
     /* 装饰层（测试用）：frame = 蓝框屏幕矩形或 null；badges = 画布侧角标列表 */
@@ -864,7 +886,7 @@
     const origRelayout = E.relayout;
     E.relayout = function () {
       const r = origRelayout.apply(this, arguments);
-      if (sel && !panel.hidden) renderPanel(pageNameOf(sel.card));
+      if (sel && !panel.hidden) renderPanel();
       geoByCard.forEach((d, c) => {
         if (c.isConnected) applyDecor(c, d);
         else { geoByCard.delete(c); removeCardDecor(c); }

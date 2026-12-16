@@ -110,6 +110,18 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   width: 100%;
   height: 100%;
 }
+/* 交互版：卡里的真实页面（srcdoc iframe）。默认不接鼠标（画布上平移缩放不受影响），
+   页面里的画布桥报 hello（canvas-bridge）后放开；不带桥的页卡直接放开。
+   高度必须撑满卡片（和实时画布一致），否则 iframe 默认只有 150px、页面内容被裁掉 */
+.design-page iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  pointer-events: none;
+}
+.design-page iframe.interactive { pointer-events: auto; }
 /* 没有快照的卡：卡片中间一行说明文字（白底上的深灰，保对比度） */
 .page-missing {
   position: absolute;
@@ -1218,9 +1230,22 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     var page = make('div', 'design-page', el);
     page.style.width = c.w + 'px';
     page.style.height = c.pageH + 'px';
+    /* 交互卡（页面拼进了文件）与快照卡（打包失败 / 标注卡）二选一。
+       交互卡先留白底，进视野才挂 srcdoc（见下面的懒挂载）：
+       84 张卡的真页面不会在打开文件的那一刻全部跑起来 */
+    var liveEntry = (c.page && scene.pages && scene.pages[c.page] && scene.pages[c.page].html) ? scene.pages[c.page] : null;
+    if (liveEntry) {
+      el._live = true;
+      el._liveBridge = !!liveEntry.bridge;
+      el.setAttribute('data-page', c.page);
+      el.setAttribute('data-params', String(c.src || '').indexOf('?') >= 0 ? String(c.src).slice(String(c.src).indexOf('?') + 1) : '');
+      el._pageName = name;
+    }
     /* 快照按键取自 scene.snapshots：同一快照在文件里只有一份，多张卡共用 */
     var shot = c.snapshot ? (scene.snapshots || {})[c.snapshot] : '';
-    if (shot) {
+    if (liveEntry) {
+      /* 交互卡：不嵌快照 */
+    } else if (shot) {
       var img = document.createElement('img');
       img.src = shot;
       img.alt = name;
@@ -1244,6 +1269,203 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     cardEls.push(el);
   });
 
+  /* ===== 交互版：真页面卡（scene.pages 有模板的卡） =====
+     srcdoc 模板里埋着参数占位符（@@CANVAS_PARAMS@@，与 资源/导出打包.js 一致），
+     挂载时换成 "?canvas=1[&卡片的参数]"——画布桥靠 canvas=1 激活，
+     页面靠它读到自己的参数状态。进视野才挂（IntersectionObserver），
+     双击聚焦的卡立即挂；卡内跳转（canvas-nav 消息）换 srcdoc 换卡。
+     页面桥的 hello（canvas-bridge）后放开 iframe 鼠标；不带桥的页卡直接放开。
+     Ctrl/⌘+滚轮缩放、拖动/捏合的指针转发、双击放大：消息处理见下面的路由。 */
+  var PARAM_TOKEN = '@@CANVAS_PARAMS@@';
+  function srcdocFor(el) {
+    var pagePath = el.getAttribute('data-page') || '';
+    var entry = (scene.pages || {})[pagePath];
+    if (!entry || !entry.html) return '';
+    var params = el.getAttribute('data-params') || '';
+    var q = params ? ('?canvas=1&' + params) : '?canvas=1';
+    var qEsc = JSON.stringify(q).slice(1, -1);
+    return entry.html.replace(PARAM_TOKEN, function () { return qEsc; });
+  }
+  function mountFrame(el) {
+    var page = el.querySelector('.design-page');
+    if (!page) return;
+    if (el._iframe && el._iframe.parentNode) el._iframe.parentNode.removeChild(el._iframe);
+    var f = document.createElement('iframe');
+    f.setAttribute('title', el._pageName || '');
+    f.srcdoc = srcdocFor(el);
+    page.appendChild(f);
+    el._iframe = f;
+    if (!el._liveBridge) f.classList.add('interactive');
+  }
+  /* 懒挂载：进视野（rootMargin 120%）才挂 srcdoc；没有 IntersectionObserver 的
+     浏览器一次性全挂（兜底路径，现代浏览器都走 IO） */
+  if ('IntersectionObserver' in window) {
+    var liveIO = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        var el = en.target;
+        liveIO.unobserve(el);
+        if (el._liveMounted) return;
+        el._liveMounted = true;
+        mountFrame(el);
+      });
+    }, { root: viewport, rootMargin: '120% 120%' });
+    cardEls.forEach(function (el) { if (el._live) liveIO.observe(el); });
+  } else {
+    cardEls.forEach(function (el) { if (el._live) mountFrame(el); });
+  }
+  /* 双击聚焦的立即挂载（双击监听在卡元素上，放大前先挂） */
+  document.addEventListener('dblclick', function (cda) {
+    var t = cda.target;
+    var cardEl = t && t.closest ? t.closest('.canvas-el[id^="page-"]') : null;
+    if (!cardEl || !cardEl._live || cardEl._liveMounted) return;
+    cardEl._liveMounted = true;
+    mountFrame(cardEl);
+  }, true);
+
+  /* ===== 交互版：页面桥消息路由 =====
+     e.source 找回卡片（iframe 的 contentWindow 在导航间保持同一对象）。
+     canvas-bridge      放开 iframe 鼠标（interactive 类）
+     canvas-wheel       Ctrl/⌘ 滚轮：以光标为中心缩放（与实时画布同规则）
+     canvas-dblclick    聚焦那张卡
+     canvas-nav         页面里的跳转（垫片转来的）：换卡（换 srcdoc + 重建角标）
+     canvas-pointer*    触屏 / Ctrl 拖动的指针转发（见下一段） */
+  /* 指针转发辅助（与实时画布 画布-交互.js 同款） */
+  var fwdDrags = new Map();
+  function buttonsOf(button) {
+    return button === 0 ? 1 : button === 1 ? 4 : button === 2 ? 2 : button === 3 ? 8 : button === 4 ? 16 : 0;
+  }
+  function dispatchOn(target, type, at, opts) {
+    target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, composed: true,
+      clientX: at.x, clientY: at.y, screenX: at.x, screenY: at.y,
+      button: opts.button, buttons: opts.buttons,
+      pointerId: opts.pointerId, pointerType: opts.pointerType || 'mouse', isPrimary: true,
+      ctrlKey: !!opts.ctrl, metaKey: !!opts.meta, altKey: !!opts.alt, shiftKey: !!opts.shift,
+    }));
+  }
+
+  function cardBySource(src) {
+    for (var i = 0; i < cardEls.length; i++) {
+      var f = cardEls[i]._iframe;
+      if (f && f.contentWindow === src) return { el: cardEls[i], c: scene.cards[i], ci: i };
+      var f2 = cardEls[i]._iframeOld;
+      if (f2 && f2.contentWindow === src) return { el: cardEls[i], c: scene.cards[i], ci: i };
+    }
+    return null;
+  }
+  function 换卡(hit, file, params) {
+    /* 垫片转来的 file 是路由表里的「到」（页面名，不带 原型/ 目录）；
+       页面池的键是项目内路径。按文件名对上 */
+    var pool = scene.pages || {};
+    var target = file;
+    if (!pool[target]) {
+      var base = String(file).split('/').pop();
+      var names = Object.keys(pool);
+      for (var k = 0; k < names.length; k++) {
+        if (names[k].split('/').pop() === base) { target = names[k]; break; }
+      }
+    }
+    var entry = pool[target];
+    if (!entry || !entry.html) {
+      if (window.console && console.warn) console.warn(String(T.navMiss || '换卡目标不在文件里') + '：' + file);
+      return;
+    }
+    closeNotePanel();
+    var el = hit.el;
+    el.setAttribute('data-page', target);
+    el.setAttribute('data-params', String(params || ''));
+    el._liveBridge = !!entry.bridge;
+    if (el._iframe && el._iframe.parentNode) {
+      el._iframeOld = el._iframe;   /* 消息从旧文档来时也认得出这张卡 */
+      el._iframe.remove();
+    }
+    mountFrame(el);
+    /* 角标跟着新卡片走（卡地址 = 池键 + 参数） */
+    var olds = world.querySelectorAll('.enote-badge-wrap[data-card-index="' + hit.ci + '"]');
+    Array.prototype.forEach.call(olds, function (w) { if (w.remove) w.remove(); });
+    建卡角标(hit.c, hit.ci, target + (params ? '?' + params : ''));
+  }
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d.type !== 'string' || d.type.indexOf('canvas-') !== 0) return;
+    var hit = cardBySource(e.source);
+    if (!hit) return;
+    var el = hit.el;
+    if (d.type === 'canvas-bridge') {
+      if (el._iframe) el._iframe.classList.add('interactive');
+      return;
+    }
+    if (d.type === 'canvas-wheel') {
+      if (!(d.ctrl || d.meta) || d.alt) return;
+      var f = el._iframe;
+      if (!f) return;
+      var fr = f.getBoundingClientRect();
+      var vr = viewport.getBoundingClientRect();
+      var mx = fr.left + (Number(d.x) || 0) * zoom - vr.left;
+      var my = fr.top + (Number(d.y) || 0) * zoom - vr.top;
+      var factor = (Number(d.dy) > 0) ? 0.95 : 1.05;
+      closeNotePanel();
+      var wx = (mx - panX) / zoom, wy = (my - panY) / zoom;
+      zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor));
+      panX = mx - wx * zoom;
+      panY = my - wy * zoom;
+      apply();
+      return;
+    }
+    if (d.type === 'canvas-dblclick') {
+      if (!el._liveMounted) { el._liveMounted = true; mountFrame(el); }
+      focusCard(el);
+      return;
+    }
+    if (d.type === 'canvas-nav') {
+      换卡(hit, String(d.file || ''), String(d.params || ''));
+      return;
+    }
+    /* —— 触屏 / Ctrl 拖动的指针转发（移植自实时画布的 画布-交互.js）——
+       按下派发到卡元素（冒泡进视口的平移/捏合判定），移动/松开派发到 window；
+       位移用页面报来的屏幕位移逐条累加成「虚拟屏幕位置」，反馈回路不存在 */
+    if (d.type === 'canvas-pointerdown') {
+      var x = Number(d.x), y = Number(d.y), pid = Number(d.pointerId);
+      if (!isFinite(x) || !isFinite(y) || !isFinite(pid)) return;
+      if (fwdDrags.has(pid)) return;
+      var f = el._iframe;
+      if (!f) return;
+      var fr = f.getBoundingClientRect();
+      var ptr = (typeof d.pointerType === 'string' && d.pointerType) || 'mouse';
+      var s = {
+        el: el, frame: f,
+        virt: { x: fr.left + x * zoom, y: fr.top + y * zoom },
+        pointerId: pid, button: Number(d.button) || 0,
+        buttons: buttonsOf(Number(d.button) || 0),
+        pointerType: ptr,
+      };
+      fwdDrags.set(pid, s);
+      dispatchOn(el, 'pointerdown', s.virt, {
+        button: s.button, buttons: s.buttons, pointerId: pid, pointerType: ptr,
+        ctrl: !!d.ctrl, meta: !!d.meta, alt: !!d.alt, shift: !!d.shift,
+      });
+      return;
+    }
+    if (d.type === 'canvas-pointermove') {
+      var pid2 = Number(d.pointerId);
+      var s2 = fwdDrags.get(pid2);
+      if (!s2) return;
+      s2.virt.x += Number(d.dx) || 0;
+      s2.virt.y += Number(d.dy) || 0;
+      dispatchOn(window, 'pointermove', s2.virt, { button: -1, buttons: s2.buttons, pointerId: pid2, pointerType: s2.pointerType });
+      return;
+    }
+    if (d.type === 'canvas-pointerup') {
+      var pid3 = Number(d.pointerId);
+      var s3 = fwdDrags.get(pid3);
+      if (!s3) return;
+      fwdDrags.delete(pid3);
+      dispatchOn(window, 'pointerup', s3.virt, { button: s3.button, buttons: 0, pointerId: pid3, pointerType: s3.pointerType });
+      return;
+    }
+  });
+
   /* ===== 笔记（第二期）：角标 + 只读笔记区 =====
      scene.notes 由导出时渲染好（正文已是 HTML：图片内嵌 data 地址、x-html 片段是
      sandbox="allow-same-origin" 的 srcdoc iframe，没有 allow-scripts）。旧格式没有
@@ -1259,13 +1481,26 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
      整页笔记（@page）和没有 位置 的笔记退到卡片右上角。
      隐藏规则与画布一致：点别处（面板自己、角标、缩放按钮不算）、开始拖动或缩放
      （平移起手、滚轮、捏合、缩放按钮）、按 Esc 都收起；目录抽屉开着时 Esc 先关抽屉 */
+  /* 笔记按画布卡片分组（scene.notes.cards，键 = 卡片的「文件」原样，可带 ?参数）；
+     旧格式按页面名分组，兜底兼容 */
+  var notesByCard = (scene.notes && scene.notes.cards) ? scene.notes.cards : null;
   var notesByPage = (scene.notes && scene.notes.pages) ? scene.notes.pages : null;
+  /* 卡片地址 = 清单里的「文件」原样：去掉引擎自己加的 canvas=1 */
+  function 归一卡地址(src) {
+    var s = String(src || '');
+    var q = s.indexOf('?');
+    if (q < 0) return s;
+    var base = s.slice(0, q);
+    var params = s.slice(q + 1).split('&').filter(function (kv) { return kv && kv.split('=')[0] !== 'canvas'; });
+    return params.length ? base + '?' + params.join('&') : base;
+  }
+  function cardSrcOf(c) { return 归一卡地址(c.src || c.file || ''); }
   var notePanel = null, notePanelCrumb = null, notePanelName = null, notePanelKey = null, notePanelBody = null;
   var noteOpen = null;                    /* 当前打开：{ entry, card, cardIndex } 或 null */
   function pageNameOfCard(c) {
     var f = String(c.file || '');
     var i = f.lastIndexOf('/');
-    return (i >= 0 ? f.slice(i + 1) : f).replace(/\.html$/i, '');
+    return (i >= 0 ? f.slice(i + 1) : f).replace(/\.(html|page\.js)$/i, '');
   }
   function buildNotePanel() {
     notePanel = make('div', 'enote-panel', world);
@@ -1353,39 +1588,43 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     ensureNoteVisible(item);
   }
   buildNotePanel();
-  (function buildNoteBadges() {
-    if (!notesByPage) return;
-    (scene.cards || []).forEach(function (c, ci) {
-      var list = notesByPage[pageNameOfCard(c)];
-      if (!list || !list.length) return;
-      var pw = c.w > 0 ? c.w : 1;           /* 页面宽 = 卡片宽（画布单位 = 页面 CSS 像素） */
-      var ph = c.pageH > 0 ? c.pageH : 1;   /* 页面高 = 卡片高 − 编号留白（collectScene 已拆开） */
-      list.forEach(function (entry, ei) {
-        if (!entry) return;
-        var ex = pw, ey = 0;                /* 默认 / 整页笔记（@page）：卡片右上角 */
-        var r = entry.rect;
-        if (r && r.w >= 0 && r.h >= 0) {
-          var rx = Math.min(Math.max(r.x, 0), pw);
-          var ry = Math.min(Math.max(r.y, 0), ph);
-          var rw = Math.min(Math.max(r.w, 0), pw - rx);
-          var rh = Math.min(Math.max(r.h, 0), ph - ry);
-          ex = rx + rw;                     /* 组件矩形的右上角（角标圆心，同实时画布） */
-          ey = ry;
-        }
-        var wrap = make('button', 'enote-badge-wrap', world);
-        wrap.type = 'button';
-        wrap.setAttribute('data-note-key', String(entry.key || ''));
-        wrap.setAttribute('data-note-page', pageNameOfCard(c));
-        wrap.setAttribute('aria-label', String(T.noteBadgeLabel || '打开笔记') + ' ' + (entry.n || ei + 1) + '：' + (entry.name || ''));
-        wrap.title = String(entry.name || '');
-        wrap.textContent = String(entry.n || ei + 1);
-        wrap.style.left = (c.x + ex * (c.w / pw)) + 'px';       /* 按「卡片尺寸 ÷ 页面尺寸」换算（当前恒 1:1） */
-        wrap.style.top = (c.y + ey * (c.pageH / ph)) + 'px';
-        wrap.addEventListener('click', function () { openNote({ entry: entry, card: c, cardIndex: ci }); });
-        wrap.addEventListener('dblclick', function (e) { e.stopPropagation(); });
-      });
+  /* 建一张卡的角标（页面名可指定——换卡后角标要跟着新页面走）。
+     wrap 带 data-card-index，换卡时按它摘掉旧角标、按新页面重建 */
+  function 建卡角标(c, ci, 卡地址) {
+    if (!notesByCard && !notesByPage) return;
+    var src = 卡地址 || cardSrcOf(c);
+    var list = notesByCard ? notesByCard[src] : null;
+    if (!list && notesByPage) list = notesByPage[pageNameOfCard(c)];   /* 旧格式兜底 */
+    if (!list || !list.length) return;
+    var pw = c.w > 0 ? c.w : 1;           /* 页面宽 = 卡片宽（画布单位 = 页面 CSS 像素） */
+    var ph = c.pageH > 0 ? c.pageH : 1;   /* 页面高 = 卡片高 − 编号留白（collectScene 已拆开） */
+    list.forEach(function (entry, ei) {
+      if (!entry) return;
+      var ex = pw, ey = 0;                /* 默认 / 整页笔记（@page）：卡片右上角 */
+      var r = entry.rect;
+      if (r && r.w >= 0 && r.h >= 0) {
+        var rx = Math.min(Math.max(r.x, 0), pw);
+        var ry = Math.min(Math.max(r.y, 0), ph);
+        var rw = Math.min(Math.max(r.w, 0), pw - rx);
+        var rh = Math.min(Math.max(r.h, 0), ph - ry);
+        ex = rx + rw;                     /* 组件矩形的右上角（角标圆心，同实时画布） */
+        ey = ry;
+      }
+      var wrap = make('button', 'enote-badge-wrap', world);
+      wrap.type = 'button';
+      wrap.setAttribute('data-note-key', String(entry.key || ''));
+      wrap.setAttribute('data-note-card', src);
+      wrap.setAttribute('data-card-index', String(ci));
+      wrap.setAttribute('aria-label', String(T.noteBadgeLabel || '打开笔记') + ' ' + (entry.n || ei + 1) + '：' + (entry.name || ''));
+      wrap.title = String(entry.name || '');
+      wrap.textContent = String(entry.n || ei + 1);
+      wrap.style.left = (c.x + ex * (c.w / pw)) + 'px';
+      wrap.style.top = (c.y + ey * (c.pageH / ph)) + 'px';
+      wrap.addEventListener('click', function () { openNote({ entry: entry, card: c, cardIndex: ci }); });
+      wrap.addEventListener('dblclick', function (e) { e.stopPropagation(); });
     });
-  })();
+  }
+  (scene.cards || []).forEach(function (c, ci) { 建卡角标(c, ci); });
   /* 点别处收起（捕获阶段，先于平移判定）：面板自己、角标、缩放按钮不算点到外面 */
   document.addEventListener('pointerdown', function (e) {
     if (!noteOpen) return;

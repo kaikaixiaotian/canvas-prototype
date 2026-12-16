@@ -1,16 +1,17 @@
-# 工具在项目里生成的本地状态
-.mimosa/
-.playwright-mcp/
-
-# 给 scripts/ 装 Playwright 时产生的依赖与锁文件（见 README「依赖」）
+# 依赖与锁文件（跑浏览器测试时安装 Playwright）
 node_modules/
 scripts/package-lock.json
 
-# 打包出来的发布压缩包（scripts/build-release.js 生成）：发到 GitHub Releases，不进仓库
-releases/*
-!releases/README.md
-
-# 线上部署的包和工具状态（scripts/notes-sync.js deploy 生成）：stage 每次从零重建，站点地址也记在这里
+# 本地工作产物与生成目录（脚本可重建，不进仓库）
+out/
+corpus/
+baseline/
+.mimosa/
+.playwright-mcp/
+.workbuddy/
+.codeartsdoer/
+.arts/
+.security/
 .zcode-site/
 
 # 系统与编辑器

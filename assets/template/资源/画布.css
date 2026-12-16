@@ -324,6 +324,33 @@
     pointer-events: none;
   }
 
+  /* 2.0 拼装台入口：与导出按钮同高，排在快捷键提示右侧、导出按钮左侧；窄屏只留导出按钮 */
+  .tool-launcher {
+    pointer-events: auto;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(30,30,29,0.92);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+    white-space: nowrap;
+    box-shadow: var(--shadow-sm);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  }
+  .tool-launcher:hover { background: var(--surface-raised); border-color: var(--border-hover); }
+  .tool-launcher:active { transform: translateY(1px); }
+  .tool-launcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
   /* ===== export image (top-right) ===== */
   /* 按钮在右上角操作行（.top-right-cluster）里排快捷键提示右侧，高度 38px、
      视觉位置不变；flex-shrink: 0 保证按钮永不被压缩（否则窄窗口下「导出」两个字
@@ -462,8 +489,8 @@
   .export-toast a { color: var(--accent); white-space: nowrap; }
 
   /* ===== keyboard hint ===== */
-  /* 快捷键提示行在右上角操作行（.top-right-cluster）里排「导出」按钮左侧，同一行、
-     垂直居中；性能诊断和「页面不加载」提醒跟在行尾 */
+  /* 快捷键提示行在右上角操作行（.top-right-cluster）里排最左侧，后面依次是拼装入口和「导出」按钮；
+     同一行、垂直居中；性能诊断和「页面不加载」提醒跟在行尾 */
   .kbd-hint {
     font-size: 10px;
     color: var(--text-tertiary);
@@ -527,6 +554,7 @@
   }
   @media (max-width: 520px) {
     .kbd-hint > span:not(.diag-info) { display: none; }
+    .tool-launcher { display: none; }
   }
   /* ===== project directory drawer ===== */
   .dir-launcher {

@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>拼清单 · 把页面排成流程</title>
+<link rel="stylesheet" href="拼装台.css">
+</head>
+<body class="mf-page">
+<header class="topbar">
+  <a class="brand" href="../index.html" target="_blank" rel="noopener" aria-label="打开画布">
+    <span class="brand-mark">流</span>
+    <span><h1>拼清单</h1><small>把页面排成流程，不懂代码也能拼</small></span>
+  </a>
+  <nav class="mode-switch" aria-label="工作台切换">
+    <a class="active" href="拼装台.html">拼清单</a>
+    <a href="页面拼装台.html">拼页面</a>
+  </nav>
+  <div class="top-actions">
+    <span class="status-chip" id="status" role="status" aria-live="polite">正在读取清单…</span>
+    <span class="save-pill" id="saveState">正在载入</span>
+    <button id="btnHelp" class="icon-btn" type="button" title="怎么用？" aria-label="使用说明"></button>
+    <span class="top-sep"></span>
+    <button id="btnUndo" class="icon-btn" type="button" title="撤销（Ctrl+Z）" aria-label="撤销"></button>
+    <button id="btnRedo" class="icon-btn" type="button" title="重做（Ctrl+Shift+Z）" aria-label="重做"></button>
+    <button id="btnPreviewToggle" class="wb-btn wb-btn--ghost" type="button" title="显示或隐藏画布实时预览" aria-pressed="true"></button>
+    <button id="btnDownload" class="wb-btn wb-btn--ghost" type="button" title="没有本地服务时使用：下载清单文件，放回项目根目录覆盖同名文件">下载清单</button>
+    <button id="btnSave" class="wb-btn wb-btn--primary" type="button">保存清单</button>
+  </div>
+</header>
+
+<main class="mf-shell" id="mfShell">
+  <!-- ① 页面库 -->
+  <aside class="mf-library" aria-label="页面库">
+    <div class="panel-head">
+      <h2>页面库</h2>
+      <span class="count-pill" id="libraryCount">0</span>
+      <span class="spacer"></span>
+    </div>
+    <label class="wb-search">
+      <input id="pageSearch" type="search" placeholder="搜索页面" aria-label="搜索页面" autocomplete="off">
+    </label>
+    <p class="mf-library__tip">点一下页面就加到流程末尾；也可以把它拖进中间的步骤列表里。</p>
+    <div id="library" class="lib-list" role="list"></div>
+    <div class="mf-library__foot">
+      <a class="wb-btn wb-btn--soft wb-btn--sm" href="页面拼装台.html" target="_blank" rel="noopener" id="linkNewPage">去拼一个新页面</a>
+    </div>
+  </aside>
+
+  <!-- ② 流程步骤列表（一列从上到下就是流程先后） -->
+  <section class="mf-flow" id="flowPane" aria-label="流程步骤">
+    <div class="mf-flow__head">
+      <div class="mf-flow__tabs" id="flowTabs" role="tablist" aria-label="所有流程"></div>
+      <button id="btnAddFrame" class="wb-btn wb-btn--sm" type="button">＋ 新建流程</button>
+    </div>
+    <div class="mf-flow__bar">
+      <span id="flowSummary">还没有流程</span>
+      <span class="spacer"></span>
+      <button id="btnCanvasSettings" class="wb-btn wb-btn--ghost wb-btn--sm" type="button" title="改流程名称、画布标题和导出文件名">流程与画布设置</button>
+    </div>
+    <div class="mf-steps-wrap" id="stepsWrap">
+      <div id="stepList" class="step-list" aria-label="流程步骤列表"></div>
+      <div class="step-add" id="stepAdd">
+        <button id="btnAddStep" class="wb-btn wb-btn--soft" type="button">＋ 添加步骤</button>
+        <span>也可以把左侧页面库里的页面直接拖到上面任意位置</span>
+      </div>
+      <p class="mf-board__hint" id="flowHint"></p>
+    </div>
+  </section>
+
+  <!-- ③ 画布实时预览 -->
+  <section class="mf-preview" id="previewPanel" aria-label="画布实时预览">
+    <div class="mf-preview__head">
+      <span class="live-dot"></span><strong>画布实时预览</strong>
+      <span class="preview-badge loading" id="previewBadge">正在载入</span>
+      <span class="mf-preview__note">自动预览 · 保存后才写入文件</span>
+    </div>
+    <div class="mf-preview__stage">
+      <iframe id="preview" title="画布即时预览"></iframe>
+      <div class="preview-loading" id="previewLoading">
+        <span class="spinner"></span><b>正在载入画布</b>
+        <small>第一次打开需要准备一下，之后的修改只更新预览。</small>
+      </div>
+    </div>
+  </section>
+
+  <!-- ④ 右侧设置面板 -->
+  <aside class="mf-inspector" id="inspector" aria-label="设置面板">
+    <div id="pageEditor" hidden>
+      <div class="sel-head">
+        <div class="sel-thumb" id="selThumb"></div>
+        <div class="sel-head__text"><b id="selectedPageName">页面</b><small id="selectedPagePath">—</small></div>
+      </div>
+      <div class="mf-actions">
+        <button id="btnUp" class="wb-btn" type="button" title="在流程里往前挪一位">上移</button>
+        <button id="btnDown" class="wb-btn" type="button" title="在流程里往后挪一位">下移</button>
+        <button id="btnDup" class="wb-btn" type="button" title="复制一份放在后面">复制</button>
+        <button id="btnDelete" class="wb-btn wb-btn--danger-ghost" type="button" title="从流程里拿掉，不会删除页面文件">移出</button>
+      </div>
+
+      <section class="wb-card">
+        <h3 class="wb-card__title">这一步是什么</h3>
+        <label class="wb-field">
+          <span class="wb-field__label">显示的名字 <span class="raw">名称</span></span>
+          <input id="fName" placeholder="留空就用页面文件名" maxlength="80" autocomplete="off">
+          <small class="wb-help">流程列表和画布卡片上显示的文字。</small>
+        </label>
+        <label class="wb-field">
+          <span class="wb-field__label">显示哪个页面 <span class="raw">文件</span></span>
+          <select id="fFile"></select>
+          <small class="wb-help">下拉写着「页面名 · 文件名」；换页面后名字、连线都会保留。</small>
+        </label>
+        <label class="wb-field" id="fieldScene" hidden>
+          <span class="wb-field__label">显示页面的哪个状态 <span class="raw">?scene=</span></span>
+          <select id="fScene"></select>
+          <small class="wb-help">状态是同一页面的另一种样子，例如「提交完成」。选「完整页面」就是普通底页。</small>
+        </label>
+      </section>
+
+      <section class="wb-card">
+        <h3 class="wb-card__title">连到下一步</h3>
+        <label class="wb-field">
+          <span class="wb-field__label">连线上写的字 <span class="raw">箭头</span></span>
+          <input id="fArrow" placeholder="例如：点击提交" maxlength="60" autocomplete="off">
+          <small class="wb-help">不写也可以，连线照样会画出来。</small>
+        </label>
+        <div class="chips" id="arrowChips"></div>
+        <div class="wb-subhead"><b>其他去向（分支）</b><button id="btnAddBranch" class="text-btn" type="button">＋ 添加一条</button></div>
+        <p class="wb-help" style="margin-top:0">一页可以走到好几个结果，例如「审核通过」和「审核驳回」。每加一条，画布上就多一根分支连线。</p>
+        <div id="branchList" class="branch-list"></div>
+      </section>
+
+      <section class="wb-card">
+        <h3 class="wb-card__title">外观与标注</h3>
+        <div class="wb-field">
+          <span class="wb-field__label">名字的颜色 <span class="raw">标题色</span></span>
+          <div id="fColor"></div>
+        </div>
+        <div class="wb-field">
+          <span class="wb-field__label">连线文字的颜色 <span class="raw">箭头文字色</span></span>
+          <div id="fArrowColor"></div>
+        </div>
+        <label class="wb-field">
+          <span class="wb-field__label">挂一份标注 <span class="raw">标注</span></span>
+          <select id="fAnnot"></select>
+          <small class="wb-help">标注是补充说明，会显示在卡片下方；不需要就选「不挂标注」。</small>
+        </label>
+        <div class="wb-field" id="fieldAnnotColor" hidden>
+          <span class="wb-field__label">标注名字的颜色 <span class="raw">标注名称色</span></span>
+          <div id="fAnnotColor"></div>
+        </div>
+      </section>
+
+      <section class="wb-card">
+        <h3 class="wb-card__title">在画布上怎么摆</h3>
+        <div class="seg" id="fPlace" role="radiogroup" aria-label="摆放方式"></div>
+        <p class="wb-help place-help" id="placeHelp"></p>
+        <div class="wb-field" id="fieldAnchor">
+          <span class="wb-field__label">上下对齐到哪一页 <span class="raw">锚</span></span>
+          <select id="fAnchor"></select>
+          <small class="wb-help">让这一页和另一页上下对齐（分支的结果常用）；一般不用设置。</small>
+        </div>
+        <details class="wb-details">
+          <summary>更多位置选项（一般不用改）</summary>
+          <div class="two-col">
+            <label class="wb-field"><span class="wb-field__label">第几行 <span class="raw">行</span></span><input id="fRow" type="number" min="1" step="1" placeholder="自动"></label>
+            <label class="wb-field"><span class="wb-field__label">第几列 <span class="raw">列</span></span><input id="fCol" type="number" min="1" step="1" placeholder="自动"></label>
+          </div>
+          <div class="two-col">
+            <label class="wb-field"><span class="wb-field__label">叠放次序 <span class="raw">叠放</span></span><input id="fStack" type="number" min="0" step="1" placeholder="不叠放"><small class="wb-help">0 是同一列最上面的一张</small></label>
+            <label class="wb-field"><span class="wb-field__label">自定义编号 <span class="raw">编号</span></span><input id="fNum" placeholder="自动" maxlength="20"></label>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <div id="flowEditor">
+      <h2 class="insp-title">流程与画布</h2>
+      <div id="flowCardBlock">
+        <section class="wb-card">
+          <h3 class="wb-card__title">当前流程</h3>
+          <div id="noFlowGuide" class="wb-empty" hidden>还没有流程。点上面流程栏里的「＋ 新建流程」，或者直接点左侧页面库里的页面开始。</div>
+          <div id="flowFields">
+            <label class="wb-field">
+              <span class="wb-field__label">流程名称 <span class="raw">名称</span></span>
+              <input id="frameName" placeholder="给这条流程起个名字" maxlength="60" autocomplete="off">
+              <small class="wb-help">画布上虚线框的标题，例如「报销申请」。</small>
+            </label>
+            <div class="wb-field">
+              <span class="wb-field__label">流程标题的颜色 <span class="raw">标题色</span></span>
+              <div id="frameColor"></div>
+            </div>
+            <label class="wb-field">
+              <span class="wb-field__label">标题旁边的小字 <span class="raw">标题附注</span></span>
+              <input id="frameNote" placeholder="可留空，例如：共 3 步" maxlength="60" autocomplete="off">
+            </label>
+            <div class="wb-field" id="fieldFrameNoteColor" hidden>
+              <span class="wb-field__label">小字的颜色 <span class="raw">标题附注色</span></span>
+              <div id="frameNoteColor"></div>
+            </div>
+            <div class="field-sub">
+              <button id="btnDeleteFrame" class="wb-btn wb-btn--danger-ghost" type="button">删除这条流程</button>
+              <small class="wb-help">只是把页面从画布上拿掉，页面文件不会被删除。</small>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="wb-card">
+        <h3 class="wb-card__title">画布</h3>
+        <label class="wb-field">
+          <span class="wb-field__label">画布标题 <span class="raw">标题</span></span>
+          <input id="canvasTitle" placeholder="例如：会员管理流程" maxlength="80" autocomplete="off">
+          <small class="wb-help">浏览器标签页上显示的名字。</small>
+        </label>
+        <label class="wb-field">
+          <span class="wb-field__label">导出文件名 <span class="raw">导出文件名</span></span>
+          <input id="canvasExportName" placeholder="例如：会员管理-画布" maxlength="80" autocomplete="off">
+          <small class="wb-help">导出图片或网页时使用的文件名（不用写扩展名）。</small>
+        </label>
+      </section>
+
+      <section class="wb-card wb-card--soft">
+        <h3 class="wb-card__title">怎么用？</h3>
+        <ol class="steps">
+          <li><b>加步骤</b>：点左边页面库的页面，或把页面拖进中间的列表。</li>
+          <li><b>排先后</b>：按住步骤左边的 ⠿ 拖动；或在右侧点上移 / 下移。</li>
+          <li><b>改连线</b>：点两根步骤之间的箭头文字，或点步骤后改「连线上写的字」。</li>
+          <li><b>保存</b>：右上角「保存清单」，修改才会写进文件。</li>
+        </ol>
+      </section>
+    </div>
+
+    <div class="check-card">
+      <div class="check-title"><span class="check-icon">✓</span><b>流程检查</b></div>
+      <div id="lint"></div>
+    </div>
+  </aside>
+</main>
+
+<script src="../页面清单.js"></script>
+<script src="../页面索引.js"></script>
+<script src="../资源/工作台公共.js"></script>
+<script src="../资源/清单写回.js"></script>
+<script src="../资源/目标解析.js"></script>
+<script src="../资源/拼装台.js"></script>
+</body>
+</html>

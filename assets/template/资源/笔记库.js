@@ -11,9 +11,13 @@
    - 笔记文件是 笔记/<页面名>/<文件名>.md，UTF-8 无 BOM、LF；页面名 = 页面文件名去扩展名。
    - 第一行必须是单独成行的 ---，到下一个单独成行的 --- 之间是头部；头部每行「键: 值」，
      值取到行尾（不套引号、去前后空白），空行和以 # 开头的行忽略；头部之后是正文（Markdown）。
-   - 头部必填 页面（页面名）、组件（组件标识）；选填 名称、路径、位置、创建、修改、修订。
+   - 头部必填 页面（页面名）、组件（组件标识）；选填 卡片、名称、路径、位置、创建、修改、修订。
    - 组件标识：@page = 整页；/1/0/2 这类 / 开头 = 自动路径；普通字符串 = 页面里 data-note
      或 id 等于它的元素。匹配以头部为准，不以文件名为准；文件名由组件标识生成（keyToFileName）。
+   - 卡片（2.0）：笔记按**画布卡片**隔离——同一份页面文件的不同卡片（底页 / ?scene= 状态卡）
+     各记各的。卡片值 = 清单里的「文件」原样（可带 ?参数，如 原型/X.page.js?scene=done）；
+     不写 = 底页卡（不带参数的那张）。同一页面同一组件在不同卡片上的笔记文件名用
+     「组件文件名@参数」区分（卡片文件名）。旧笔记没有这一行，按底页卡处理。
    - 正文去首尾空白后为空 = 没有笔记：文件保留，但不进清单、不显示角标。
    - 附件按内容编号：<笔记根>/_附件/<标识>.<扩展名>，标识 = 内容 SHA-256 前 16 个十六进制
      字符（小写）；类型 / 扩展名白名单：png、jpg、jpeg、gif、webp、svg、html；内容相同复用。
@@ -32,9 +36,9 @@ const path = require("path");
 const crypto = require("crypto");
 
 /* 头部约定里认识的键。不认识的键不报错，只进 parseNote 的警告（sync/lint 不展示） */
-const KNOWN_KEYS = new Set(["页面", "组件", "名称", "路径", "位置", "创建", "修改", "修订"]);
+const KNOWN_KEYS = new Set(["页面", "组件", "卡片", "名称", "路径", "位置", "创建", "修改", "修订"]);
 /* 清单条目里带的键（顺序就是清单里的书写顺序；位置/创建 留在文件头部，不进清单） */
-const ENTRY_KEYS = ["组件", "文件", "名称", "路径", "修订", "修改", "正文"];
+const ENTRY_KEYS = ["组件", "卡片", "文件", "名称", "路径", "修订", "修改", "正文"];
 /* 附件的类型 / 扩展名白名单（键 = 接口里的「类型」，也是存盘扩展名） */
 const ATTACH_TYPES = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "html"]);
 
@@ -177,6 +181,28 @@ function keyToFileName(key) {
   return name;
 }
 
+/* ---------- 卡片标识（2.0：笔记按画布卡片隔离） ----------
+
+   卡片值 = 清单里的「文件」原样（可带 ?参数）。空 / 未给 = 底页卡（不带参数的那张）。
+   归一卡片：去首尾空白；卡片文件名 = 组件文件名 +（有参数时）「@参数」，
+   参数里的 & 换成 _、其余不安全字符换成 -。 */
+function 归一卡片(卡片) {
+  const s = String(卡片 === undefined || 卡片 === null ? "" : 卡片).trim();
+  return s;
+}
+function 卡片参数(卡片) {
+  const s = 归一卡片(卡片);
+  const q = s.indexOf("?");
+  return q < 0 ? "" : s.slice(q + 1);
+}
+function 卡片文件名(组件, 卡片) {
+  const base = keyToFileName(组件);
+  const 参数 = 卡片参数(卡片);
+  if (!参数) return base;
+  const slug = 参数.replace(/&/g, "_").replace(/[^0-9A-Za-z_.\-=]/g, "-").slice(0, 60);
+  return base + "@" + (slug || "参数");
+}
+
 /* 位置对象 → 头部写法 "x, y · w×h"（四个数都取整） */
 function formatPosition(pos) {
   const r = (n) => Math.round(Number(n));
@@ -196,6 +222,7 @@ function noteFileText(头部, 正文, 额外键) {
   const lines = ["---"];
   lines.push("页面: " + 头部.页面);
   lines.push("组件: " + 头部.组件);
+  if (头部.卡片) lines.push("卡片: " + 头部.卡片);
   lines.push("名称: " + 头部.名称);
   lines.push("路径: " + 头部.路径);
   if (头部.位置) lines.push("位置: " + 头部.位置);
@@ -230,7 +257,7 @@ function scanPages(root) {
   }
   for (const item of entries) {
     if (item.name.startsWith("_") || item.name.startsWith(".")) continue;
-    if (item.isFile() && /\.html$/i.test(item.name)) {
+    if (item.isFile() && /\.(html|page\.js)$/i.test(item.name)) {
       out.push({ 文件: "原型/" + item.name, 绝对路径: path.join(root, "原型", item.name) });
     }
   }
@@ -259,7 +286,7 @@ function readNotes(root, pages, notesDir) {
   /* 页面名 → 存在（校验 头部.页面 用） */
   const pageNames = new Set();
   for (const p of pages || []) {
-    pageNames.add(p.文件.replace(/^.*\//, "").replace(/\.html$/i, ""));
+    pageNames.add(p.文件.replace(/^.*\//, "").replace(/\.(html|page\.js)$/i, ""));
   }
 
   let top;
@@ -339,10 +366,10 @@ function readNotes(root, pages, notesDir) {
     parsedList.push({ entry: c, parsed });
   }
 
-  /* 解析、校验；同一页同一组件标识只保留第一篇**正文非空**的（按文件名序），其余报错误。
+  /* 解析、校验；同一页同一卡片同一组件标识只保留第一篇**正文非空**的（按文件名序），其余报错误。
      正文为空的在登记 key 之前就跳过：空笔记不算有笔记，不占组件标识——先遇到一篇空笔记、
      后面同标识的另一篇真笔记不该被当成重复。 */
-  const seenKey = new Map(); /* 页面名 + "\u0000" + 组件标识 → 首条的 rel */
+  const seenKey = new Map(); /* 页面名 + "\u0000" + 卡片 + "\u0000" + 组件标识 → 首条的 rel */
   for (const { entry, parsed } of parsedList) {
     const 头 = parsed.头部;
     const 行号 = parsed.头部行号 || {};
@@ -358,6 +385,7 @@ function readNotes(root, pages, notesDir) {
     }
     const 页面 = 头.页面;
     const 组件 = 头.组件;
+    const 卡片 = 归一卡片(头.卡片);   /* 没写 = 底页卡 */
     if (!pageNames.has(页面)) {
       问题.push({
         级别: "错误", 文件: entry.rel, 行: 行号.页面, 详情: "头部 页面: " + 页面,
@@ -372,12 +400,12 @@ function readNotes(root, pages, notesDir) {
       });
       continue;
     }
-    const dupKey = 页面 + "\u0000" + 组件;
+    const dupKey = 页面 + "\u0000" + 卡片 + "\u0000" + 组件;
     const first = seenKey.get(dupKey);
     if (first !== undefined) {
       问题.push({
-        级别: "错误", 文件: entry.rel, 行: 行号.组件, 详情: "和 " + first + " 的「页面 + 组件」相同",
-        信息: "同一页同一个组件标识重复：「" + 组件 + "」；保留 " + first + "，这篇不进清单",
+        级别: "错误", 文件: entry.rel, 行: 行号.组件, 详情: "和 " + first + " 的「页面 + 卡片 + 组件」相同",
+        信息: "同一页同一张卡片同一个组件标识重复：「" + 组件 + "」" + (卡片 ? "（卡片 " + 卡片 + "）" : "") + "；保留 " + first + "，这篇不进清单",
       });
       continue;
     }
@@ -390,8 +418,8 @@ function readNotes(root, pages, notesDir) {
         信息: "文件所在文件夹名和头部的「页面」不一致：以头部为准，记到「" + 页面 + "」名下（文件夹只是存放位置）",
       });
     }
-    /* 文件名 ≠ 由组件标识生成的文件名：警告（匹配以头部为准） */
-    const expect = keyToFileName(组件) + ".md";
+    /* 文件名 ≠ 由组件标识（+ 卡片参数）生成的文件名：警告（匹配以头部为准） */
+    const expect = 卡片文件名(组件, 卡片) + ".md";
     if (entry.name !== expect) {
       问题.push({
         级别: "警告", 文件: entry.rel, 行: null, 详情: "组件标识 " + 组件 + " 对应 " + expect,
@@ -402,6 +430,7 @@ function readNotes(root, pages, notesDir) {
     const 名称 = 头.名称 || 组件;
     const 条目 = {
       组件,
+      卡片,
       文件: entry.rel,
       名称,
       路径: 头.路径 || 名称,
@@ -509,7 +538,9 @@ function saveNote(notesRoot, f) {
   const rootAbs = path.resolve(notesRoot);
   const 页面 = String(f.页面);
   const 组件 = String(f.组件);
-  const fileName = keyToFileName(组件);
+  /* 卡片（2.0）：没给 = 底页卡；给了就按卡片隔离，文件名带上参数 */
+  const 卡片 = f.卡片 === undefined || f.卡片 === null ? "" : 归一卡片(f.卡片);
+  const fileName = 卡片文件名(组件, 卡片);
   const file = path.join(rootAbs, 页面, fileName + ".md");
   if (!insideDir(rootAbs, file)) {
     throw new Error("保存路径跑出了笔记根：页面「" + 页面 + "」组件「" + 组件 + "」");
@@ -543,9 +574,9 @@ function saveNote(notesRoot, f) {
   }
   if (名称 === null) 名称 = 组件;
   if (路径 === null) 路径 = 名称;
-  const text = noteFileText({ 页面, 组件, 名称, 路径, 位置, 创建, 修改: now, 修订 }, f.正文, 额外键);
+  const text = noteFileText({ 页面, 组件, 卡片, 名称, 路径, 位置, 创建, 修改: now, 修订 }, f.正文, 额外键);
   writeAtomic(file, text, "utf8");
-  return { 页面, 文件名: fileName, 修订, 修改: now, 创建 };
+  return { 页面, 卡片, 文件名: fileName, 修订, 修改: now, 创建 };
 }
 
 /* ---------- 附件 ---------- */
@@ -672,6 +703,9 @@ module.exports = {
   parseNote,
   noteFileText,
   keyToFileName,
+  归一卡片,
+  卡片参数,
+  卡片文件名,
   formatPosition,
   scanPages,
   readNotes,
@@ -682,4 +716,5 @@ module.exports = {
   attachmentMatchesType,
   exportNotes,
   nowStamp,
+  writeAtomic,   /* 2.0 P3：清单写接口等共用（原子写） */
 };

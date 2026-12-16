@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MO 画布模板</title>
+<title>2.0 原型画布模板</title>
 <link rel="stylesheet" href="资源/画布.css">
 </head>
 <body>
@@ -21,9 +21,11 @@
 
 <div class="coord-indicator" id="coordIndicator">0, 0</div>
 
-<!-- ===== 右上角操作行：快捷键提示（.kbd-hint）排「导出」按钮左侧同一行；导出菜单和提示条仍在按钮正下方，不在这个容器里 ===== -->
+<!-- ===== 右上角操作行：从左到右为快捷键提示、拼装入口（拼清单 / 拼页面）、导出按钮；导出菜单和提示条仍在按钮正下方，不在这个容器里 ===== -->
 <div class="top-right-cluster">
   <div class="kbd-hint" id="kbdHint"></div>
+  <a class="tool-launcher" href="资源/拼装台.html" target="_blank" rel="noopener" title="在新标签页打开拼清单（通过本地服务打开可保存）">拼清单 ↗</a>
+  <a class="tool-launcher" href="资源/页面拼装台.html" target="_blank" rel="noopener" title="在新标签页打开拼页面（通过本地服务打开可保存）">拼页面 ↗</a>
 
   <!-- ===== 导出：把画布导出成图片（整个画布 / 各虚线框 / 当前视图）或单文件的 HTML 画布；界面文案由 UI_STRINGS.export 填入 ===== -->
   <button class="export-launcher" id="exportLauncher" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu">
@@ -42,7 +44,8 @@
     <button type="button" data-format="jpg" aria-pressed="true"></button>
     <button type="button" data-format="png" aria-pressed="false"></button>
   </div>
-  <!-- 菜单分两组（图片 / HTML 画布）：小标题和条目文字都由 UI_STRINGS.export 填入 -->
+  <!-- 菜单分两组（图片 / HTML 画布）：小标题和条目文字都由 UI_STRINGS.export 填入。
+       HTML 画布只有一个入口：单文件、真页面内嵌 + 快照兜底 -->
   <div class="export-group-title" data-export-group="imageGroup"></div>
   <button type="button" role="menuitem" data-export="all"><span data-export-text></span><small data-export-hint></small></button>
   <button type="button" role="menuitem" data-export="frames"><span data-export-text></span><small data-export-hint></small></button>
@@ -140,19 +143,25 @@
      没有这个文件画布也能工作，尺寸退回页面清单与默认值 -->
 <!-- 笔记清单.js：由同步脚本扫描 笔记\ 自动生成，放在 笔记\ 目录里（旧项目可能没有这个文件，404 不影响画布）；
      里面是 window.画布笔记清单：哪些页面的哪些组件有笔记、顺序、元信息和正文 -->
+<!-- 2.0 模板：示例页为声明式 .page.js（默认轨道）+ HTML 逃生页；拼装台入口在右上角 -->
 <script src="笔记/笔记清单.js"></script>
 <script src="页面索引.js"></script>
 <script src="页面清单.js"></script>
+<!-- 构建/布局.js：2.0 构建期产物（build-layout.js 生成），存在时画布只读渲染、不再现算；
+     没有这个文件回退 1.x 现算（404 不影响画布） -->
+<script src="构建/布局.js"></script>
 <script src="资源/画布.js"></script>
 <script src="资源/画布-页面.js"></script>
 <script src="资源/画布-排版.js"></script>
 <script src="资源/画布-连线.js"></script>
+<script src="资源/构建渲染.js"></script>
 <script src="资源/画布-交互.js"></script>
 <script src="资源/笔记渲染.js"></script>
 <script src="资源/画布-笔记.js"></script>
 <script src="资源/画布-笔记编辑.js"></script>
 <script src="资源/笔记编辑器.js"></script>
 <script src="资源/快照源.js"></script>
+<script src="资源/导出打包.js"></script>
 <script src="资源/画布-导出.js"></script>
 <script src="资源/导出画布.js"></script>
 

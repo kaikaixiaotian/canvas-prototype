@@ -102,8 +102,13 @@
   }
   /* 快照源模块的提示回调：统一起导出 toast */
   const hooks = { 提示: (文字, 是否错误) => showExportToast(文字, 是否错误) };
+  /* 交互版导出：打包器（window.导出打包器）是否已经选到项目根（file:// 下判断要不要弹框） */
+  function 打包器已可用() {
+    const p = window.导出打包器;
+    return !!(p && (!p.是否本地文件() || p.已选根()));
+  }
   /* file:// 下快照文件夹的选择状态（自己记一份，好判断这次点导出会不会弹框）：
-     true 已选到、这次打开期间不再弹；false 上次取消/选错、下次还会弹；null 还没弹过。
+     true 已选到、这次打开期间两个选择框都不再弹；false 上次取消/选错、下次还会弹；null 还没弹过。
      http 打开时始终是 null（快照源用不上选文件夹） */
   let 文件夹已记住 = null;
   function setExportMenu(open) {
@@ -692,9 +697,10 @@
       return new TextDecoder().decode(bytes);
     } catch (err) { return ''; }
   }
-  /* 解析一篇笔记 .md：返回 { 页面, 组件, 名称, 路径, 修订, rect, 正文 } 或 null
+  /* 解析一篇笔记 .md：返回 { 页面, 组件, 卡片, 名称, 路径, 修订, rect, 正文 } 或 null
      （没有头部、没有组件、正文为空都不算有笔记）。头部是第一个 --- 到第二个 --- 之间的
-     「键: 值」行；位置格式 x, y · w×h，四个数取整 */
+     「键: 值」行；位置格式 x, y · w×h，四个数取整。卡片 = 清单里的「文件」原样（可带 ?参数），
+     旧笔记没写这一行 = 底页卡 */
   function 解析笔记文本(text) {
     const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
     if ((lines[0] || '').trim() !== '---') return null;
@@ -714,6 +720,7 @@
     return {
       页面: String(head.页面 || '').trim(),
       组件: String(head.组件).trim(),
+      卡片: String(head.卡片 || '').trim(),
       名称: String(head.名称 || '').trim(),
       路径: String(head.路径 || '').trim(),
       修订,
@@ -741,9 +748,10 @@
     try { return String(window.笔记渲染(正文, 选项) || ''); }
     catch (err) { return '<p>' + escNoteHtml(正文) + '</p>'; }
   }
-  /* 取笔记包并整理：返回 { pages, 总数 }；没有本地服务返回 null。请求 / 解析失败向上抛，
-     由调用方接住（不中断导出） */
-  async function 取导出笔记() {
+  /* 取笔记包并整理：返回 { cards, 总数 }；没有本地服务返回 null。请求 / 解析失败向上抛，
+     由调用方接住（不中断导出）。笔记按画布卡片分组：头部写了「卡片」就用它，
+     旧笔记（没写）归到底页卡——画布上那张不带参数的卡。 */
+  async function 取导出笔记(sceneCards) {
     const svc = window.画布本地服务;
     if (!svc || !svc.令牌) return null;
     const resp = await fetch(NOTE_EXPORT.apiPath, { cache: 'no-store', headers: { 'x-canvas-token': String(svc.令牌) } });
@@ -757,7 +765,26 @@
       if (类型 === 'html') attachments.set(a.标识.toLowerCase(), { 类型, html: 笔记附件文本(a.数据) });
       else if (NOTE_MIME[类型]) attachments.set(a.标识.toLowerCase(), { 类型, dataUrl: 'data:' + NOTE_MIME[类型] + ';base64,' + a.数据 });
     });
-    const pages = {};
+    const 页面名 = (src) => {
+      const base = String(src).split('?')[0];
+      return base.slice(base.lastIndexOf('/') + 1).replace(/\.(html|page\.js)$/i, '');
+    };
+    const 底页卡 = new Map();           /* 页面名 → 画布上不带参数的那张卡 */
+    const 归一卡地址 = (src) => {
+      const s = String(src || '');
+      const q = s.indexOf('?');
+      if (q < 0) return s;
+      const base = s.slice(0, q);
+      const params = s.slice(q + 1).split('&').filter((kv) => kv && kv.split('=')[0] !== 'canvas');
+      return params.length ? base + '?' + params.join('&') : base;
+    };
+    (sceneCards || []).forEach((c) => {
+      const src = 归一卡地址(c.src || c.file || '');
+      if (!src || src.indexOf('?') >= 0) return;
+      const name = 页面名(src);
+      if (!底页卡.has(name)) 底页卡.set(name, src);
+    });
+    const cards = {};
     let count = 0;
     pack.笔记.forEach((item) => {
       if (!item || typeof item.文本 !== 'string') return;
@@ -765,8 +792,10 @@
       if (!parsed) return;               /* 空正文 = 没有笔记：不进导出 */
       const page = parsed.页面 || String(item.文件 || '').split('/')[0].trim();
       if (!page) return;
-      if (!pages[page]) pages[page] = [];
-      pages[page].push({
+      const cardSrc = parsed.卡片 || 底页卡.get(page) || '';
+      if (!cardSrc) return;              /* 画布上没有这张卡：不带笔记 */
+      if (!cards[cardSrc]) cards[cardSrc] = [];
+      cards[cardSrc].push({
         key: parsed.组件,
         name: parsed.名称 || parsed.组件,
         path: parsed.路径 || parsed.名称 || parsed.组件,
@@ -776,109 +805,87 @@
       });
       count += 1;
     });
-    Object.keys(pages).forEach((page) => {
-      pages[page].forEach((entry, i) => { entry.n = i + 1; });   /* 页内序号：按清单顺序，从 1 起 */
+    Object.keys(cards).forEach((cardSrc) => {
+      cards[cardSrc].forEach((entry, i) => { entry.n = i + 1; });   /* 卡内序号：按清单顺序，从 1 起 */
     });
-    return { pages, 总数: count };
+    return { cards, 总数: count };
   }
 
-  /* ===== 导出 HTML 画布 =====
-     把整个画布（页卡、虚线框、箭头的世界坐标与文字）连同内嵌的快照图片装进一个单文件，
-     文档由 资源/导出画布.js 的 画布导出HTML.build 生成；这里只负责备料：快照按实际取到的键去重后内嵌。
-     新文件快照（快照/_webp，本身就是 WebP）的 data 地址原样内嵌，不解码、不重压；
-     走了旧包的键在 jpg 格式下压成 WebP 0.85（比 JPEG 小得多、画质更好），png 格式一律原样内嵌 */
+  /* ===== 导出 HTML 画布（单文件 · 真页面内嵌 + 快照兜底）=====
+     页卡是内嵌的真实页面：HTML 页与 .page.js 声明页都由打包器内嵌进单文件，
+     交互不丢；打包失败的卡和标注卡退回快照图。file:// 打开时要选一次项目根文件夹
+     （快照文件夹也从里面顺带读）；http 打开全程不用选。 */
   async function exportHtml(pick) {
     if (exportBusy) return;
     setExportMenu(false);
     exportBusy = true;
     exportLauncher.setAttribute('aria-busy', 'true');
+    const 打包器 = window.导出打包器;
     try {
-      /* 先等选文件夹：file:// 下弹框期间保留「请在弹出的窗口里选择…」的提示，不急着起「正在生成」 */
-      const snapInfo = await 准备快照源(pick);
-      if (!snapInfo) return;                /* 什么快照都没有：提示已给，直接结束 */
+      if (!打包器) throw new Error('导出打包器');
+      const picked = await pick;
+      if (picked && picked.记住 === false) {
+        showExportToast(EXPORT.htmlCancel, true);
+        return;
+      }
+      /* file:// 刚选的项目根：文件列表同时喂给快照源（快照给兜底卡用）。
+         根里一个快照都没有也照常导出（允许为空：真页面卡不靠快照） */
+      if (picked && picked.记住 === true && picked.文件列表) {
+        await 快照源.用根文件夹(picked.文件列表);
+      }
+      const snapInfo = await 快照源.就绪(hooks);
       showExportToast(EXPORT.htmlLoading);
-      /* 带笔记（第二期）：只有本地服务打开时才有得取；请求失败不算导出失败，
-         提示一句、照旧导出不带笔记的文件 */
-      let notes = null;                     /* scene.notes 的值；null = 这份文件不带笔记 */
+      const bounds = exportRegions('all')[0].bounds;
+      const prepared = await prepareScene(bounds);
+      if (!prepared.scene.cards.length) {
+        showExportToast(EXPORT.htmlNoPages, true);
+        return;
+      }
+      /* 笔记：只有本地服务打开时才有得取；失败不算导出失败，照旧导出并提示 */
+      let notes = null;
       let notesHint = '';
       try {
-        const got = await 取导出笔记();
-        if (got === null) notesHint = NOTE_EXPORT.fileHint;         /* 没有本地服务（file:// / 预览服务） */
-        else if (got.总数 > 0) notes = { pages: got.pages };
+        const got = await 取导出笔记(prepared.scene.cards);
+        if (got === null) notesHint = NOTE_EXPORT.fileHint;
+        else if (got.总数 > 0) notes = { cards: got.cards };
       } catch (err) {
         notesHint = NOTE_EXPORT.fileHint;
         if (window.console && console.warn) console.warn('笔记没有一起导出（' + NOTE_EXPORT.apiPath + ' 请求失败：' + ((err && err.message) || err) + '）。' + NOTE_EXPORT.fileHint);
       }
-      const bounds = exportRegions('all')[0].bounds;
-      const prepared = await prepareScene(bounds);
-      const lowRes = new Set();            /* 还在用旧版 1× 快照的页面：导出文件里这几张卡放大后会偏糊 */
-      const paramMiss = new Set();
-      prepared.fellBack.forEach((src) => paramMiss.add(src));
-      /* 每张卡记下实际取到的快照键：exact 为 false 就是键本身没取到、回退到了回退键——
-         同一快照（同一页的几个参数状态都回了退、多张卡引用同一标注……）只内嵌一份 */
-      const imgBySnapshot = new Map();     /* 快照键 → 解码后的图（旧包 jpg 模式重压要用） */
-      const legacyKeys = new Set();        /* 走了旧包的快照键：只有它们要重压、判断低清 */
+      /* 逐页打包（页路径不带参数，参数由查看器挂 srcdoc 时经垫片给）；标注卡不进 */
+      const 页列表 = prepared.scene.cards.filter((c) => !c.annot).map((c) => c.file);
+      const packed = await 打包器.打包(页列表, (done, total) => {
+        showExportToast(fillText(EXPORT.htmlPacking, { done: done, total: total }));
+      });
+      /* 逐卡决定真页面卡还是快照卡 */
+      const 打包失败 = [];
+      const 参数不生效 = [];
       prepared.scene.cards.forEach((card) => {
+        if (card.annot) return;
+        const st = packed.状态表[card.file];
+        if (!st || !st.ok) { 打包失败.push(card.file); return; }
+        const 有参数 = card.src !== card.file;
+        if (有参数 && st.页面改写 === 0) { 参数不生效.push(card.file); return; }
+        card.page = card.file;
+        card.snapshot = '';
+      });
+      /* 快照备料：只给仍是快照卡的卡嵌快照（真页面卡不需要） */
+      const keys = new Set();
+      prepared.scene.cards.forEach((card) => {
+        if (card.page) return;
         const wanted = card.src || card.file;
         const meta = prepared.metas.get(wanted);
-        if (!meta) { card.snapshot = ''; return; }
-        const key = meta.exact ? wanted : card.file;
-        card.snapshot = key;
-        const img = prepared.images.get(wanted);
-        if (img) imgBySnapshot.set(key, img);
-        if (meta.来源 === 'legacy') {
-          legacyKeys.add(key);
-          /* 旧包可能是旧版 1× 密度，低清判断统一按解码后的宽；新文件按 2 倍截，不判断 */
-          if (img && img.naturalWidth < card.w * 1.5) lowRes.add(key);
-        }
+        card.snapshot = meta ? (meta.exact ? wanted : card.file) : '';
+        if (card.snapshot) keys.add(card.snapshot);
       });
-      /* 快照内嵌：新文件的 data 地址原样内嵌（不解码、不重压，这是快照改成图片文件的主要目的）。
-         走了旧包的键在 jpg（体积小）模式下压成 WebP 0.85——界面截图压成 JPEG 0.92 体积和原 PNG 差不多，
-         WebP 只有原来的三分之一到一半、画质还更接近原图；先垫白底再画（快照可能带透明底，
-         直接编码透明处会变黑），拿不到 WebP（浏览器不支持编码）或出错就退回原 data 地址。
-         png 模式一律原样内嵌。同一键只处理一次，逐张让出主线程，提示才能刷新出进度 */
-      const keys = Array.from(new Set(prepared.scene.cards.map((card) => card.snapshot).filter(Boolean)));
-      const legacyTotal = keys.filter((key) => legacyKeys.has(key)).length;
-      const snapshotData = new Map();      /* 快照键 → 内嵌的 data 地址 */
-      let webpCount = 0;                   /* 成功压成 WebP 的旧包快照数 */
-      let done = 0;
+      const snapshotData = new Map();
       for (const key of keys) {
-        const got = await 快照源.取数据地址(key);
-        let dataUrl = got.dataUrl;
-        if (got.来源 === 'legacy' && exportFormat === 'jpg') {
-          done += 1;
-          showExportToast(fillText(EXPORT.htmlCompress, { done, total: legacyTotal }));
-          let tile = null;
-          try {
-            const img = imgBySnapshot.get(key);
-            if (img) {
-              tile = document.createElement('canvas');
-              tile.width = img.naturalWidth;
-              tile.height = img.naturalHeight;
-              const ctx = tile.getContext('2d');
-              if (ctx) {
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, tile.width, tile.height);
-                ctx.drawImage(img, 0, 0);
-                const blob = await new Promise((resolve) => tile.toBlob(resolve, 'image/webp', 0.85));
-                if (blob && blob.type === 'image/webp') {
-                  dataUrl = await new Promise((resolve) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(String(reader.result));
-                    reader.onerror = () => resolve(got.dataUrl);
-                    reader.readAsDataURL(blob);
-                  });
-                }
-              }
-            }
-          } catch (err) { dataUrl = got.dataUrl; }    /* 压缩失败：退回原 data 地址 */
-          if (tile) { tile.width = 0; tile.height = 0; }    /* 立刻释放画布内存 */
-          if (dataUrl !== got.dataUrl) webpCount += 1;
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        }
-        snapshotData.set(key, dataUrl);
+        try {
+          const got = await 快照源.取数据地址(key);
+          snapshotData.set(key, got.dataUrl);
+        } catch (err) { /* 这张快照取不到：查看器显示「暂无快照」 */ }
       }
-      /* 每张卡标上所属虚线框的序号（框元素在 _cards 里记着它的页卡元素）：导出文件的目录抽屉按框分组要用 */
+      /* 每张卡标上所属虚线框的序号（目录抽屉按框分组用） */
       const frameEls = Array.from(world.querySelectorAll('.group-frame'));
       const frameOfCard = new Map();
       frameEls.forEach((el, fi) => (el._cards || []).forEach((c) => frameOfCard.set(c, fi)));
@@ -892,19 +899,31 @@
       });
       if (!window.画布导出HTML) throw new Error('画布导出HTML');
       showExportToast(EXPORT.htmlWorking);
+      /* 页面池进 scene：html 是打包好的模板（含参数占位符），bridge 记这页带不带画布桥
+         （不带的页卡不做「等桥 hello」的门控，直接放开鼠标） */
+      const 页面池 = {};
+      Object.keys(packed.页面池).forEach((页) => {
+        const st = packed.状态表[页];
+        页面池[页] = { html: st.模板, bridge: st.带桥 ? true : undefined };
+      });
       const scene = Object.assign({}, prepared.scene, {
         title: (window.画布清单 && window.画布清单.标题) || 'MO 画布',
         generatedAt: snapInfo.生成时间 || '',
         bounds,
         snapshots: Object.fromEntries(snapshotData),
-        notes: notes || undefined,        /* 没有笔记时不留字段（JSON.stringify 会略过 undefined） */
+        pages: 页面池,
+        notes: notes || undefined,
       });
-      /* 笔记区自己的两条界面文字（keyLine / 角标 aria-label 前缀）跟着 strings 一起进文件：
-         画布.js 里的 EXPORT.viewer 名下没有这两条，也不归这里改，就地补上 */
       const html = window.画布导出HTML.build(scene, {
         theme: collectThemeVars(),
-        strings: Object.assign({}, EXPORT.viewer, { noteKeyLine: NOTE_EXPORT.keyLine, noteBadgeLabel: NOTE_EXPORT.badgeLabel }),
-        version: 'v1.14',
+        strings: Object.assign({}, EXPORT.viewer, {
+          noteKeyLine: NOTE_EXPORT.keyLine,
+          noteBadgeLabel: NOTE_EXPORT.badgeLabel,
+          footNote: EXPORT.viewer.footNoteLive,
+          drawerSub: EXPORT.viewer.drawerSubLive,
+          navMiss: EXPORT.viewer.navMiss,
+        }),
+        version: 'v2.0',
       });
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const now = new Date();
@@ -913,15 +932,14 @@
       const mb = blob.size / 1048576;
       const size = (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + ' MB';
       const url = downloadBlob(blob, EXPORT_PREFIX + '-' + safeName(EXPORT.html) + '-' + stamp + '.html');
-      const lowResNote = lowRes.size ? ' ' + fillText(EXPORT.lowRes, { n: lowRes.size }) : '';
-      const paramNote = paramMiss.size ? ' ' + fillText(EXPORT.paramMiss, { n: paramMiss.size }) : '';
-      /* jpg 模式下只在走了旧包时带一句压缩情况：压成了 WebP 说压缩了；一张都没成（浏览器不支持）提醒文件会大。
-         新文件快照原样内嵌、没有压缩这一步；png 模式两句都不带；一张快照都没有时也不带 */
-      const compressNote = exportFormat !== 'jpg' || !legacyTotal ? '' :
-        (webpCount > 0 ? ' ' + EXPORT.htmlCompressedNote : ' ' + EXPORT.htmlNoCompressNote);
-      showExportToast(fillText(EXPORT.htmlDone, { size }) + ' ' +
-        fillText(EXPORT.htmlSnapshotAt, { time: snapInfo.生成时间 || '-' }) + compressNote + lowResNote + paramNote +
-        (notesHint ? ' ' + notesHint : ''), false, url);
+      /* 完成提示：打包失败的卡、参数不生效的卡、外链、笔记提示 */
+      const 截短 = (列表) => 列表.slice(0, 3).join('、') + (列表.length > 3 ? ' 等' : '');
+      const failNote = 打包失败.length ? ' ' + fillText(EXPORT.htmlFail, { n: 打包失败.length, list: 截短(打包失败) }) : '';
+      const paramNote = 参数不生效.length ? ' ' + fillText(EXPORT.htmlParam, { n: 参数不生效.length }) : '';
+      const 外链页数 = Object.keys(packed.状态表).filter((页) => packed.状态表[页].ok && packed.状态表[页].外链 > 0).length;
+      const extNote = 外链页数 ? ' ' + fillText(EXPORT.htmlExternal, { n: 外链页数 }) : '';
+      showExportToast(fillText(EXPORT.htmlDone, { size: size }) + ' ' +
+        fillText(EXPORT.htmlSnapshotAt, { time: snapInfo.生成时间 || '-' }) + failNote + paramNote + extNote + (notesHint ? ' ' + notesHint : ''), false, url);
     } catch (err) {
       showExportToast(fillText(EXPORT.failed, { error: err.message || err }), true);
     } finally {
@@ -929,6 +947,7 @@
       exportLauncher.removeAttribute('aria-busy');
     }
   }
+
   /* 实时画布 :root 上的全部 --* 自定义属性，原样注入导出文件的 :root。
      优先读样式表里 :root 规则的声明（http 下读得到）；file:// 下样式表对脚本是跨源的、cssRules 读不了，
      就按模板 :root 现有的变量清单逐个取计算值——模板加了新变量时记得同步这份清单 */
@@ -963,14 +982,20 @@
   exportMenu.querySelectorAll('[data-export]').forEach((item) => {
     item.addEventListener('click', () => {
       if (exportBusy) return;
+      if (item.dataset.export === 'html') {
+        /* 单文件 HTML：file:// 下要选「项目根」文件夹（快照也从里面读）——选框必须在
+           点击事件里同步触发；http 打开全程不用选 */
+        if (快照源.是否本地文件() && !(打包器已可用())) showExportToast(EXPORT.htmlPickRoot);
+        else showExportToast(EXPORT.htmlLoading);
+        exportHtml(window.导出打包器.开始选择(hooks));
+        return;
+      }
       /* 选快照文件夹必须在点击事件里同步触发（file:// 下还没选过时，这里会同步弹出选择框）：
-         弹框前先提示一句去哪选；已记住文件夹（true）或 http 打开时不会弹，就不提示。
-         不弹框时先给「正在加载原型快照」，等来源就绪——导出流程里的下一句提示要等它完成 */
+         弹框前先提示一句去哪选；已记住文件夹（true）或 http 打开时不会弹，就不提示 */
       if (快照源.是否本地文件() && 文件夹已记住 !== true) showExportToast(EXPORT.pickFolder);
       else showExportToast(EXPORT.loading);
       const pick = 快照源.开始选择(hooks);
-      if (item.dataset.export === 'html') exportHtml(pick);
-      else exportImages(item.dataset.export, pick);
+      exportImages(item.dataset.export, pick);
     });
   });
 })();

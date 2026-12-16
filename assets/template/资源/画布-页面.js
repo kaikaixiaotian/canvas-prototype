@@ -22,6 +22,8 @@
      卡片建好时只有白底占位（页面名称写在占位里），等它进入视野再由懒加载创建 iframe（见下面
      「懒加载」一段）；页面地址记在 data-src、data-file 里，截图、导出都从这两个属性取 */
   let _pageNum = 0;
+  const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
   function addPageFrame(x, y, w, h, label, src, num, isAnnot, labelColor) {
     _pageNum++;
     const labelNum = num || String(_pageNum).padStart(2, '0');
@@ -39,9 +41,9 @@
     el._pageLabel = label;
     el._lazy = 'ph';                        /* 占位状态：进入视野后由懒加载换成 iframe */
     el.innerHTML = `<div class="design-page" style="width:${w}px;height:${h}px;">
-      <div class="page-ph"><span class="page-ph-name">${label}</span></div>
+      <div class="page-ph"><span class="page-ph-name">${esc(label)}</span></div>
     </div>
-    <div class="page-label"><span class="label-num">${labelNum}</span>${label}</div>`;
+    <div class="page-label"><span class="label-num">${esc(labelNum)}</span>${esc(label)}</div>`;
     /* 标题色（页卡的 标题色、标注卡的 标注名称色）用属性赋值：写错的值被样式表忽略，按默认色显示 */
     if (labelColor) el.querySelector('.page-label').style.color = labelColor;
     world.appendChild(el);
@@ -71,7 +73,7 @@
     }
     const label = el.querySelector('.page-label');
     if (label) {
-      label.innerHTML = `<span class="label-num">${spec.num}</span>${spec.label}`;
+      label.innerHTML = `<span class="label-num">${esc(spec.num)}</span>${esc(spec.label)}`;
       label.style.color = spec.labelColor || '';
     }
     el._pageLabel = spec.label;
@@ -106,12 +108,21 @@
     return Math.hypot(Math.max(r.x - px, 0, px - r.x - r.w), Math.max(r.y - py, 0, py - r.y - r.h));
   }
   /* 给卡片真正创建 iframe：占位 → 加载中 → 就绪。load / error 都算加载完，队伍继续走 */
+  /* 2.0 双轨：.page.js 的卡片经声明页壳加载；dataset.src/file 保持清单文件名
+     （快照键、目录抽屉、笔记、尺寸上报匹配都不变），只有 iframe 实际地址换成壳 */
+  function frameSrcOf(src) {
+    const m = String(src || '').match(/^(原型\/[^?]+\.page\.js)(\?|$)/);
+    if (!m) return src;
+    /* 查询串必须用 & 接到壳地址后（壳已有 页 参数；用 ? 会把 canvas=1 吞进 页 值里，桥不激活） */
+    const qs = src.indexOf('?') >= 0 ? src.slice(src.indexOf('?') + 1) : 'canvas=1';
+    return '资源/声明页.html?页=' + encodeURIComponent('../' + m[1]) + '&' + qs;
+  }
   function ensureFrame(el) {
     if (!el.isConnected || el._lazy && el._lazy !== 'ph') return;
     const page = el.querySelector('.design-page');
     if (!page) return;
     const f = document.createElement('iframe');
-    f.src = el.dataset.src;
+    f.src = frameSrcOf(el.dataset.src);
     f.title = el._pageLabel || '';
     f.style.cssText = 'display:block;width:100%;height:100%;border:0;pointer-events:none;background:#fff;';
     const done = () => {

@@ -4,7 +4,8 @@
    然后用浏览器打开 http://127.0.0.1:8642/index.html ；看完 Ctrl+C（或结束后台任务）停掉。
    人自己看效果不需要它——直接双击项目里的 index.html 即可。
    被别的脚本引用时（require）：导出 createStaticServer(项目根目录)，返回一个还没监听端口的服务，由调用方决定怎么用；
-   另有 isBlockedPort(端口) 和 listenSafePort(server, 重试次数)，给截图、测试脚本挑一个 Chromium 不禁用的随机端口。 */
+   另有 isBlockedPort(端口) 和 listenSafePort(server, 重试次数)，给截图、测试脚本挑一个 Chromium 不禁用的随机端口。
+   （2.0 P0：自 1.x scripts/serve.js 原样复制，作为测试基建；渲染器重写时再评估。） */
 "use strict";
 const http = require("http");
 const fs = require("fs");
