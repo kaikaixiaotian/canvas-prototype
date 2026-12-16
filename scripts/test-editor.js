@@ -73,8 +73,15 @@ function unitWriteBackChecks() {
     目标.可解析(demo, "C", 0) && 目标.可解析(demo, "a", 0) && 目标.可解析(demo, 0, 0) && !目标.可解析(demo, "不存在", 0));
 }
 async function saveAndWait(page) {
-  const [resp] = await Promise.all([page.waitForResponse((r) => r.url().includes("/api/canvas/save"), { timeout: 20000 }), page.click("#btnSave")]);
-  return resp.json();
+  try {
+    const [resp] = await Promise.all([page.waitForResponse((r) => r.url().includes("/api/canvas/save"), { timeout: 20000 }), page.click("#btnSave")]);
+    return resp.json();
+  } catch (err) {
+    console.log("保存调试：status =", await page.locator("#status").textContent(),
+      "｜ lint =", (await page.locator("#lint").textContent()).trim().slice(0, 240),
+      "｜ saveState =", await page.locator("#saveState").textContent());
+    throw err;
+  }
 }
 /* 模拟真实拖拽：dragstart → dragover（带落点坐标）→ drop */
 async function simulateDrag(page, sourceSel, targetSel, where) {
@@ -131,7 +138,8 @@ async function main() {
     const fileOpts = await page.locator("#fFile option").allTextContents();
     check("页面下拉同时写中文名与原始文件名", fileOpts.length >= 2 && fileOpts.every((t) => t.includes(" · ")) && fileOpts.some((t) => t.includes("原型/") || t.includes("示例")), fileOpts.join(" | "));
     const anchorOpts = await page.locator("#fAnchor option").allTextContents();
-    check("对齐目标一律下拉选择且带中文 + 原始编号", anchorOpts.length >= 2 && anchorOpts.some((t) => t.includes("编号")), anchorOpts.slice(0, 4).join(" | "));
+    check("对齐目标下拉：本框画布名（编号 名字），只列当前虚线框", anchorOpts.length >= 2 && anchorOpts.some((t) => /^\d/.test(t) && t.includes("示例页A")) && !anchorOpts.some((t) => t.includes("N-首页")),
+      anchorOpts.join(" | "));
     await page.fill("#fArrow", "点击进入下一页（保留注释）");
     await page.keyboard.press("Tab");
 
@@ -159,16 +167,11 @@ async function main() {
     check("修改后自动刷新预览（不写盘）", previewCards > 0 && fs.readFileSync(manifestFile, "utf8") === beforeText,
       "预览卡片 " + previewCards + " / " + (await page.locator("#previewBadge").textContent()));
 
-    /* ④ 添加分支：下拉选目标，列表出现分支小标签 */
+    /* ④ 添加分支：下拉只列本流程页面（虚线框过滤）；此时流程里只有 1 步，可选项只有自己（禁用） */
     await page.click("#btnAddBranch");
     await sleep(200);
-    const branchSelect = page.locator("#branchList select").first();
-    const branchOpts = await branchSelect.locator("option").allTextContents();
-    check("分支目标也是下拉选择，带编号等中文标注", branchOpts.length >= 3 && branchOpts.some((t) => t.includes("编号")), branchOpts.slice(0, 3).join(" | "));
-    const targetVal = await branchSelect.locator("option").nth(1).getAttribute("value");
-    await branchSelect.selectOption(targetVal);
-    await sleep(250);
-    check("添加分支后列表出现分支小标签", (await page.locator("#stepList .step-branch").count()) === 1);
+    const branchOpts = await page.locator("#branchList select").first().locator("option").allTextContents();
+    check("分支目标下拉只列本流程页面（虚线框过滤）", branchOpts.length === 2 && branchOpts[1].includes("就是这一页"), branchOpts.join(" | "));
 
     /* ⑤ 拖拽排序 + 从页面库拖入（列表交互） */
     await page.locator("#library .lib-item").nth(2).locator(".lib-item__add").click();
@@ -187,6 +190,16 @@ async function main() {
     await page.click("#btnUndo"); await sleep(400);
     const names3 = await stepNames(page);
     check("撤销可还原拖动前的顺序", JSON.stringify(names3) === JSON.stringify(beforeReorder), names3.join(" → "));
+
+    /* ④b 分支去向选定（美化下拉交互）：先选中带着分支的那一步，再选去向。
+       本框里 N-状态页 有两份（本测试故意重复加），所以目标写法会落到画布编号兜底 */
+    await page.locator("#stepList .step").nth(1).click();
+    await sleep(300);
+    await page.locator("#branchList .wb-select__btn").first().click();
+    await sleep(200);
+    await page.locator(".wb-select__pop:not([hidden]) .wb-select__opt").nth(1).click();
+    await sleep(300);
+    check("分支去向选定后步骤列表出现分支小标签", (await page.locator("#stepList .step-branch").count()) === 1 && (await page.locator("#stepList .step-branch").first().textContent()).includes("N-状态页"), (await page.locator("#stepList .step-branch").first().textContent()));
 
     /* ⑥ 保存落盘：注释保留 + 连续保存不重复追加 */
     const saveResp = await saveAndWait(page);
@@ -221,6 +234,18 @@ async function main() {
     const dialogErr = await page.locator(".wb-dialog .wb-field__error").textContent();
     check("尖括号流程名被拦截", dialogErr.includes("尖括号") && (await page.locator("#flowTabs .flow-tab").count()) === framesBefore, dialogErr);
     await page.keyboard.press("Escape");
+
+    /* ⑨ 状态选择：声明页 = 状态下拉；HTML 页 = 状态参数输入；目标下拉只列本框（换一条流程再验一次） */
+    await page.locator("#flowTabs .flow-tab").nth(1).click();
+    await sleep(400);
+    await page.locator("#stepList .step").nth(3).click();   /* N-声明页.page.js（有 状态: done） */
+    await sleep(600);
+    check("声明页显示状态下拉并认出已有状态", await page.locator("#fieldScene").isVisible() && (await page.locator("#fScene option").allTextContents()).some((t) => t.includes("状态：done")));
+    const anchorOpts2 = await page.locator("#fAnchor option").allTextContents();
+    check("对齐目标只列本流程（换条流程再验虚线框过滤）", anchorOpts2.some((t) => t.includes("N-首页")) && !anchorOpts2.some((t) => t.includes("N-手机") || t.includes("示例页A")), anchorOpts2.join(" | "));
+    await page.locator("#stepList .step").nth(0).click();   /* N-首页.html */
+    await sleep(500);
+    check("HTML 页也有状态入口：状态参数输入框", await page.locator("#fieldScene").isVisible() && await page.locator("#sceneInput").isVisible());
 
     check("下载清单按钮存在（无本地服务时的兜底）", (await page.locator("#btnDownload").count()) === 1);
     check("全程无未捕获错误", errors.length === 0, errors.slice(0, 3).join("；"));

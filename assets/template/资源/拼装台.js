@@ -485,14 +485,20 @@
   }
 
   /* ---------- 右侧设置面板：全部点选 / 下拉，选项写成「中文 · 原始名」 ---------- */
+  /* 分支「到」与「锚」的目标下拉：只列当前虚线框（这条流程）里的页面卡，选项写成画布卡片上的
+     样子「编号 名字」——用户在画布上看到什么，下拉里就是什么。写进文件的值仍按唯一性挑最稳的
+     写法（本框内名称唯一 → 名称；其次文件名；再退到画布编号），与引擎「先本框再跨框」的解析
+     规则一致，跨框同名也不会解析错。 */
   function 目标选项(当前框, 当前页序) {
-    var list = 编号表(), 名称数 = {}, 文件数 = {};
+    var list = 编号表().filter(function (e) { return e.框序 === 当前框; });
+    var 名称数 = {}, 文件数 = {};
     list.forEach(function (e) { 名称数[e.名称] = (名称数[e.名称] || 0) + 1; 文件数[e.文件名] = (文件数[e.文件名] || 0) + 1; });
     return list.map(function (e) {
       var value = 名称数[e.名称] === 1 ? e.名称 : (文件数[e.文件名] === 1 ? e.文件名 : e.编号);
-      var 补充 = "编号 " + e.编号 + (e.框序 !== 当前框 ? " · 流程：" + e.框名 : "");
-      var o = T.下拉选项(value, e.名称, value, 补充);
-      if (e.框序 === 当前框 && e.页序 === 当前页序) { o.中文 = e.名称 + "（就是这一页）"; o.禁用 = true; }
+      var 画布名 = (e.编号 ? e.编号 + " " : "") + e.名称;
+      var o = T.下拉选项(value, 画布名, 画布名);
+      o.次 = e.文件名 !== e.名称 ? e.文件名 : "";
+      if (e.框序 === 当前框 && e.页序 === 当前页序) { o.中文 = 画布名 + "（就是这一页）"; o.原始 = o.中文; o.次 = ""; o.禁用 = true; }
       return o;
     });
   }
@@ -516,6 +522,23 @@
       document.head.appendChild(s);
     });
     return 状态缓存[base];
+  }
+  /* 当前文件带的场景参数值：文件 = 基名 + "?scene=done" → "done"；没有 scene 参数 → ""。
+     其他参数（tab=x 这类）不当作状态。 */
+  function 当前场景值(file) {
+    var m = T.文件参数(file).match(/^scene=([^&]*)/);
+    return m ? m[1] : "";
+  }
+  /* 选状态（两种页面通用）：状态值写进文件参数 ?scene=…；名字沿用「页面名 · 状态」的自动拼法 */
+  function 设页面状态(状态值) {
+    var p = 当前页(); if (!p) return;
+    remember(true);
+    var base = String(p.文件 || "").split("?")[0], scene = String(状态值 || "").trim();
+    var lib = 全部页面().filter(function (x) { return x.文件 === base; })[0], libName = lib ? lib.名称 : T.文件基名(base);
+    p.文件 = base + (scene ? "?scene=" + scene : "");
+    if (!p.名称 || p.名称 === libName || p.名称.indexOf(libName + " · ") === 0) p.名称 = libName + (scene ? " · " + scene : "");
+    已改(true);
+    say(scene ? "这一步现在显示状态「" + scene + "」（保存后生效）" : "这一步现在显示完整页面（保存后生效）");
   }
   function 用色板(host, 色表, getter, setter) {
     var touched = false;
@@ -546,14 +569,20 @@
     });
     el.addEventListener("blur", function () { 已记 = false; schedulePreview(); });
   }
+  /* 字段标签：主文字 + 可选的灰色原始字段名。必须用 DOM 拼，别把 HTML 串当纯文本传（会被原样显示） */
+  function 字段标签(text, raw) {
+    var s = T.el("span", "wb-field__label", text);
+    if (raw) { s.appendChild(document.createTextNode(" ")); s.appendChild(T.el("span", "raw", raw)); }
+    return s;
+  }
   function renderBranches() {
     var host = $("branchList"); host.innerHTML = "";
     var p = 当前页(); if (!p) return;
-    var branches = Array.isArray(p.分支) ? p.分支 : [];
+    var branches = 分支列表(p);
     if (!branches.length) {
       var empty = T.el("div", "wb-empty"); empty.appendChild(document.createTextNode("还没有其他去向。"));
       var add0 = T.el("button", "text-btn"); add0.type = "button"; add0.textContent = "＋ 添加一条分支";
-      add0.onclick = function () { var cur = 当前页(); if (!cur) return; remember(true); if (!Array.isArray(cur.分支)) cur.分支 = cur.分支 ? [cur.分支] : []; cur.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
+      add0.onclick = function () { var cur = 当前页(); if (!cur) return; remember(true); if (cur.分支 && !Array.isArray(cur.分支)) cur.分支 = [cur.分支]; (Array.isArray(cur.分支) ? cur.分支 : (cur.分支 = [])).push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) T.聚焦下拉(s); };
       empty.appendChild(add0); host.appendChild(empty); return;
     }
     branches.forEach(function (b, bi) {
@@ -561,20 +590,40 @@
       var head = T.el("div", "branch-card__head");
       var ttl = T.el("span"); ttl.innerHTML = 图标("fork", 12) + "分支 " + (bi + 1); head.appendChild(ttl);
       var rm = T.el("button", "text-btn text-btn--danger"); rm.type = "button"; rm.innerHTML = 图标("trash", 12) + "删除"; rm.title = "删掉这条分支";
-      rm.onclick = function () { var cur = 当前页(); if (!cur || !Array.isArray(cur.分支)) return; remember(true); cur.分支.splice(bi, 1); if (!cur.分支.length) delete cur.分支; 已改(true); };
+      rm.onclick = function () {
+        var cur = 当前页(); if (!cur) return;
+        remember(true);
+        if (cur.分支 && !Array.isArray(cur.分支)) cur.分支 = [cur.分支];
+        if (Array.isArray(cur.分支)) { cur.分支.splice(bi, 1); if (!cur.分支.length) delete cur.分支; }
+        已改(true);
+      };
       head.appendChild(rm); row.appendChild(head);
-      var toWrap = T.el("label", "wb-field"); toWrap.appendChild(T.el("span", "wb-field__label", "走到哪一页"));
+      var toWrap = T.el("div", "wb-field");
+      toWrap.appendChild(字段标签("走到哪一页"));
+      toWrap.appendChild(T.el("small", "wb-help", "只列这条流程（虚线框）里的页面；选项的名字就是画布卡片上的「编号 名字」。"));
       var to = T.el("select"); T.填下拉(to, [空选项("请选择页面")].concat(目标选项(sel.frame, sel.page)), b.到 === undefined ? "" : b.到, "（文件里现在写着的目标）");
-      to.onchange = function () { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; if (!it) return; remember(true); if (to.value === "") delete it.到; else it.到 = to.value; 已改(true); };
+      to.onchange = function () {
+        var cur = 当前页(); if (!cur) return;
+        var it = 分支列表(cur)[bi]; if (!it) return;
+        remember(true);
+        if (to.value === "") {
+          delete it.到;
+          if (!Array.isArray(cur.分支) && cur.分支 && !Object.keys(cur.分支).length) delete cur.分支;
+        } else it.到 = to.value;
+        已改(true);
+      };
       toWrap.appendChild(to); row.appendChild(toWrap);
-      var textWrap = T.el("label", "wb-field"); textWrap.appendChild(T.el("span", "wb-field__label", "连线上的文字 <span class=\"raw\">文字</span>"));
+      T.美化下拉(to);
+      var textWrap = T.el("div", "wb-field");
+      textWrap.appendChild(字段标签("连线上的文字", "文字"));
       var text = T.el("input"); text.value = b.文字 || ""; text.placeholder = "例如：审核不通过"; text.maxLength = 60; text.autocomplete = "off";
-      绑定小输入(text, function (v) { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; if (!it) return; if (v) it.文字 = v; else delete it.文字; });
+      绑定小输入(text, function (v) { var cur = 当前页(); var it = cur && cur.分支 ? 分支列表(cur)[bi] : null; if (!it) return; if (v) it.文字 = v; else delete it.文字; });
       textWrap.appendChild(text); row.appendChild(textWrap);
-      var colorWrap = T.el("div", "wb-field"); colorWrap.appendChild(T.el("span", "wb-field__label", "这条线的颜色 <span class=\"raw\">文字色</span>"));
+      var colorWrap = T.el("div", "wb-field");
+      colorWrap.appendChild(字段标签("这条线的颜色", "文字色"));
       var colorHost = T.el("div"); colorWrap.appendChild(colorHost); row.appendChild(colorWrap);
-      用色板(colorHost, 颜色表, function () { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; return it ? (it.文字色 || "") : ""; },
-        function (c) { var cur = 当前页(); var it = cur && cur.分支 ? cur.分支[bi] : null; if (it) { if (c) it.文字色 = c; else delete it.文字色; } });
+      用色板(colorHost, 颜色表, function () { var cur = 当前页(); var it = cur && cur.分支 ? 分支列表(cur)[bi] : null; return it ? (it.文字色 || "") : ""; },
+        function (c) { var cur = 当前页(); var it = cur && cur.分支 ? 分支列表(cur)[bi] : null; if (it) { if (c) it.文字色 = c; else delete it.文字色; } });
       host.appendChild(row);
     });
   }
@@ -649,10 +698,25 @@
       取页面状态(p.文件).then(function (states) {
         var cur = 当前页();
         if (!cur || cur !== p || cur.文件 !== 期望文件) return;
-        $("fieldScene").hidden = !states.length;
-        if (states.length) {
+        var base = String(cur.文件 || "").split("?")[0];
+        var 是声明页 = /\.page\.js$/i.test(base);
+        var scene = 当前场景值(cur.文件);
+        $("fieldScene").hidden = false;
+        $("fScene").hidden = !是声明页;
+        $("sceneInput").hidden = 是声明页;
+        if (是声明页) {
           var 选项 = [T.下拉选项("", "完整页面", "不带状态参数")].concat(states.map(function (s) { return T.下拉选项(s, "状态：" + s, "?scene=" + s); }));
-          T.填下拉($("fScene"), 选项, T.文件参数(cur.文件).replace(/^scene=/, ""), "（文件里现在的状态）");
+          T.填下拉($("fScene"), 选项, scene, "（文件里现在的状态）");
+          var 有状态 = states.length > 0;
+          $("sceneLink").hidden = 有状态;
+          $("sceneLink").href = 有状态 ? "" : "页面拼装台.html?页=" + encodeURIComponent(base);
+          $("sceneHelp").textContent = 有状态
+            ? "状态是同一页面的另一种样子（弹窗、完成提示等）；画布上这张卡显示的就是选中的状态。"
+            : "这个页面还没有状态。状态是同一页面的另一种样子——弹窗、完成提示这类；点下面去「拼页面」给页面加状态。";
+        } else {
+          $("sceneInput").value = scene;
+          $("sceneLink").hidden = true;
+          $("sceneHelp").textContent = "HTML 页面的状态由页面自己响应链接参数（例如 ?scene=done 显示完成弹窗）。填状态名即可，留空 = 完整页面；页面没响应的参数不会有效果。";
         }
       });
       renderBranches(); renderColors(); renderPlace();
@@ -774,6 +838,7 @@
       hasChanges = false;
       原文 = 当前文本(); 原清单 = clone(清单); 标记整份(清单); 标记整份(原清单);
       undoStack = []; redoStack = []; updateState();
+      状态缓存 = {};   /* 保存后页面文件可能已在别处（拼页面）更新过，状态列表重新读 */
       say("已保存到 页面清单.js"); T.提示("清单已保存", "ok");
       previewReady = false;
       if (previewOn) {
@@ -830,20 +895,14 @@
     remember(true);
     if (!p.名称 || p.名称 === T.文件基名(oldBase)) p.名称 = T.文件基名(base);
     p.文件 = base; delete p.标注; delete p.标注名称色;
+    状态缓存 = {};   /* 换了页面文件：状态列表按新文件重新读 */
     已改(true); say("已换成页面「" + T.文件基名(base) + "」（保存后生效）");
   };
-  $("fScene").onchange = function () {
-    var p = 当前页(); if (!p) return;
-    remember(true);
-    var base = String(p.文件 || "").split("?")[0], scene = this.value;
-    var lib = 全部页面().filter(function (x) { return x.文件 === base; })[0], libName = lib ? lib.名称 : T.文件基名(base);
-    p.文件 = base + (scene ? "?scene=" + scene : "");
-    if (!p.名称 || p.名称 === libName || p.名称.indexOf(libName + " · ") === 0) p.名称 = libName + (scene ? " · " + scene : "");
-    已改(true); say(scene ? "这一步现在显示状态「" + scene + "」（保存后生效）" : "这一步现在显示完整页面（保存后生效）");
-  };
+  $("fScene").onchange = function () { 设页面状态(this.value); };
+  $("sceneInput").addEventListener("change", function () { 设页面状态(this.value); });
   $("fAnchor").onchange = function () { var p = 当前页(); if (!p) return; remember(true); if (this.value === "") delete p.锚; else p.锚 = this.value; 已改(true); };
   $("fAnnot").onchange = function () { var p = 当前页(); if (!p) return; remember(true); if (this.value === "") { delete p.标注; delete p.标注名称色; } else p.标注 = this.value; 已改(true); };
-  $("btnAddBranch").onclick = function () { var p = 当前页(); if (!p) return; remember(true); if (!Array.isArray(p.分支)) p.分支 = p.分支 ? [p.分支] : []; p.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) s.focus(); };
+  $("btnAddBranch").onclick = function () { var p = 当前页(); if (!p) return; remember(true); if (!Array.isArray(p.分支)) p.分支 = p.分支 ? [p.分支] : []; p.分支.push({ 到: "" }); 已改(true); var s = $("branchList").querySelector("select"); if (s) T.聚焦下拉(s); };
   $("btnUp").onclick = function () { if (sel) 移动(sel.frame, sel.page, -1); };
   $("btnDown").onclick = function () { if (sel) 移动(sel.frame, sel.page, 1); };
   $("btnDup").onclick = function () { if (sel) 复制页(sel.frame, sel.page); };
@@ -886,6 +945,7 @@
   });
   window.addEventListener("beforeunload", function (e) { if (hasChanges) { e.preventDefault(); e.returnValue = ""; } });
   window.addEventListener("focus", function () {
+    状态缓存 = {};   /* 回到本页时页面文件可能已在「拼页面」里改过：状态列表重新读 */
     if (!有服务) return;
     var prev = window.页面索引;
     var s = document.createElement("script"); s.src = "../页面索引.js?t=" + Date.now();
@@ -895,6 +955,9 @@
   });
 
   绑定末尾放置();
+  /* 静态下拉（页面文件 / 状态 / 标注 / 对齐目标）统一换自定义弹层（原生 select 仍是事实源）；
+     分支卡里的下拉在 renderBranches 里随渲染美化 */
+  ["fFile", "fScene", "fAnnot", "fAnchor"].forEach(function (id) { T.美化下拉($(id)); });
   var 预览偏好 = T.记住("mf-preview");
   setPreview(预览偏好 === null ? window.innerWidth >= 1360 : 预览偏好 === "1");
   renderLibrary(); renderList(); fillForm(); showLint(); updateState();

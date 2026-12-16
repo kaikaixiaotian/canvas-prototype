@@ -81,7 +81,8 @@
     var text = a && b && a !== b ? a + " · " + b : (a || b);
     return 说明 ? text + " · " + 说明 : text;
   }
-  /* 填下拉：选项 = [{ 值, 中文, 原始, 说明, 禁用 }]；当前值不在选项里时补一条「原值」让人看见并能改掉 */
+  /* 填下拉：选项 = [{ 值, 中文, 原始, 说明, 次, 禁用 }]；当前值不在选项里时补一条「原值」让人看见并能改掉。
+     次：弹层右侧的灰色补充说明（如文件名），不写进文字里。 */
   function 填下拉(select, 选项, 当前值, 原值说明) {
     select.innerHTML = "";
     var cur = 当前值 === undefined || 当前值 === null ? "" : String(当前值);
@@ -90,6 +91,7 @@
       var op = document.createElement("option");
       op.value = o.值 === undefined || o.值 === null ? "" : String(o.值);
       op.textContent = 选项文字(o.中文, o.原始, o.说明);
+      if (o.次 !== undefined && o.次 !== null && o.次 !== "") op.setAttribute("data-wb次", String(o.次));
       if (o.禁用) op.disabled = true;
       if (op.value === cur && !o.禁用) hit = true;
       select.appendChild(op);
@@ -101,9 +103,139 @@
       select.appendChild(extra);
     }
     select.value = cur;
+    if (select._wbSelUpd) select._wbSelUpd();
     return select;
   }
-  function 下拉选项(值, 中文, 原始, 说明) { return { 值: 值, 中文: 中文, 原始: 原始 === undefined ? 值 : 原始, 说明: 说明 }; }
+  function 下拉选项(值, 中文, 原始, 说明, 次) { return { 值: 值, 中文: 中文, 原始: 原始 === undefined ? 值 : 原始, 说明: 说明, 次: 次 }; }
+
+  /* ---------- 美化下拉：原生 <select> 仍是唯一事实源，外面包一层统一好看的自定义界面 ----------
+     - 触发钮显示当前选中项文字；点开是自定义弹层（统一样式、悬停 / 选中 / 禁用态、可滚动）；
+     - 选择时把值写回 <select> 并触发 change，既有 onchange 逻辑一行不用改；
+     - 弹层是 <select> 包裹层的子节点、position:fixed（配合偏移补偿，对话框遮罩的 backdrop-filter
+       也不影响定位），包裹层被重建时弹层随之销毁，不泄漏；
+     - 弹层每次打开都按 <select> 当前选项重画；填下拉() 重新填选项后经 _wbSelUpd 自动同步。 */
+  var 弹层序号 = 0;
+  function 美化下拉(select) {
+    if (!select || select._wb美化) return select;
+    select._wb美化 = true;
+    var wrap = el("div", "wb-select");
+    if (select.parentNode) select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    var btn = el("button", "wb-select__btn"); btn.type = "button";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    wrap.appendChild(btn);
+    var pop = el("div", "wb-select__pop");
+    pop.setAttribute("role", "listbox");
+    pop.hidden = true;
+    wrap.appendChild(pop);
+    var 打开 = false, 活动序 = -1, 行表 = [];
+
+    function 当前选项() { return select.selectedOptions && select.selectedOptions[0] || null; }
+    function 刷新按钮() {
+      var op = 当前选项();
+      btn.textContent = op ? op.textContent : "";
+      btn.classList.toggle("is-empty", !op || op.value === "");
+      btn.classList.toggle("is-raw", !!(op && op.classList.contains("wb-raw-value")));
+      btn.title = btn.textContent;
+    }
+    function 外点(e) { if (!pop.contains(e.target) && !btn.contains(e.target)) 关闭(); }
+    function 关闭() {
+      if (!打开) return;
+      打开 = false; pop.hidden = true; btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", 外点, true);
+      window.removeEventListener("resize", 关闭);
+      window.removeEventListener("scroll", 关闭, true);
+    }
+    function 定位() {
+      /* 先贴到 (0,0) 探测「固定定位真正的原点」：遇到 backdrop-filter / transform 这类
+         会改写固定定位包含块的祖先时，probe 不在视口左上角，把差值补回去 */
+      pop.style.visibility = "hidden"; pop.style.left = "0px"; pop.style.top = "0px";
+      var probe = pop.getBoundingClientRect();
+      var offX = probe.left, offY = probe.top;
+      var r = btn.getBoundingClientRect();
+      var 下方空 = window.innerHeight - r.bottom - 6;
+      var y = 下方空 >= Math.min(pop.offsetHeight + 8, 160) || 下方空 >= r.top ? r.bottom + 6 : Math.max(6, r.top - pop.offsetHeight - 6);
+      var x = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
+      pop.style.left = (x - offX) + "px";
+      pop.style.top = (y - offY) + "px";
+      pop.style.visibility = "";
+    }
+    function 亮活动() {
+      行表.forEach(function (row, i) { row.classList.toggle("active", i === 活动序); });
+      if (活动序 >= 0 && 行表[活动序]) {
+        if (行表[活动序].scrollIntoView) 行表[活动序].scrollIntoView({ block: "nearest" });
+        btn.setAttribute("aria-activedescendant", 行表[活动序].id);
+      }
+    }
+    function 画弹层() {
+      pop.innerHTML = "";
+      行表 = [];
+      Array.prototype.forEach.call(select.options, function (op, i) {
+        var row = el("div", "wb-select__opt"
+          + (op.disabled ? " is-dis" : "") + (op.selected ? " is-sel" : "")
+          + (op.value === "" ? " is-empty" : "") + (op.classList.contains("wb-raw-value") ? " is-raw" : ""));
+        row.id = "wb-selopt-" + (++弹层序号);
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", op.selected ? "true" : "false");
+        row.appendChild(el("span", "wb-select__opt-text", op.textContent));
+        var 次 = op.getAttribute("data-wb次");
+        if (次) row.appendChild(el("span", "wb-select__opt-sub", 次));
+        if (op.selected && !op.disabled) row.appendChild(el("span", "wb-select__tick", "✓"));
+        row._i = i;
+        row.onclick = function () { if (!op.disabled) 选中(i); };
+        行表.push(row); pop.appendChild(row);
+      });
+    }
+    function 选中(i) {
+      var op = select.options[i];
+      if (!op || op.disabled) return;
+      var changed = select.value !== op.value;
+      select.value = op.value;
+      刷新按钮(); 关闭();
+      if (changed) select.dispatchEvent(new Event("change"));
+      btn.focus();
+    }
+    function 打开弹层() {
+      if (select.disabled || select.options.length === 0) return;
+      画弹层();
+      活动序 = -1;
+      Array.prototype.some.call(select.options, function (op, i) { if (!op.disabled) { 活动序 = i; return true; } return false; });
+      打开 = true; pop.hidden = false; 定位(); 亮活动();
+      btn.setAttribute("aria-expanded", "true");
+      document.addEventListener("mousedown", 外点, true);
+      window.addEventListener("resize", 关闭);
+      window.addEventListener("scroll", 关闭, true);
+    }
+    function 键盘(e) {
+      if (!打开) {
+        if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); 打开弹层(); }
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); e.stopPropagation();
+        var dir = e.key === "ArrowDown" ? 1 : -1, n = select.options.length;
+        for (var k = 1; k <= n; k++) {
+          var i = (活动序 + dir * k + n * 2) % n;
+          if (!select.options[i].disabled) { 活动序 = i; 亮活动(); break; }
+        }
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault(); e.stopPropagation();
+        if (活动序 >= 0) 选中(活动序);
+      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); 关闭(); }
+      else if (e.key === "Tab") { 关闭(); }
+    }
+    btn.addEventListener("keydown", 键盘);
+    btn.addEventListener("click", function () { if (打开) 关闭(); else 打开弹层(); });
+    刷新按钮();
+    select._wbSelUpd = function () { 刷新按钮(); if (打开) { 画弹层(); 定位(); } };
+    return select;
+  }
+  /* 让被美化的下拉获得焦点：焦点落在触发钮上（select 本体已隐藏） */
+  function 聚焦下拉(select) {
+    if (select && select._wb美化) { var btn = select.parentNode.querySelector(".wb-select__btn"); if (btn) btn.focus(); }
+    else if (select && select.focus) select.focus();
+  }
 
   /* ---------- 对话框 ---------- */
   var mask = null;
@@ -133,10 +265,11 @@
       wrap.appendChild(input); body.appendChild(wrap);
     }
     if (opt.选择) {
-      var sw = el("label", "wb-field");
+      var sw = el("div", "wb-field");
       sw.appendChild(el("span", "wb-field__label", opt.选择.标签 || ""));
       select = el("select"); 填下拉(select, opt.选择.选项 || [], opt.选择.值 === undefined ? "" : opt.选择.值);
       sw.appendChild(select); body.appendChild(sw);
+      美化下拉(select);   /* 必须在 select 挂到 DOM 之后：美化下拉把 select 包进新包裹层 */
     }
     if (opt.输入 && opt.输入.校验) { err = el("p", "wb-field__error"); err.hidden = true; body.appendChild(err); }
     if (opt.内容) body.appendChild(typeof opt.内容 === "string" ? el("p", "wb-dialog__note", opt.内容) : opt.内容);
@@ -173,7 +306,7 @@
     m.onclick = function (e) { if (e.target === m) 关闭(null); };
     var resolve;
     var p = new Promise(function (r) { resolve = r; });
-    setTimeout(function () { (input || select || okBtn).focus(); if (input) input.select(); }, 0);
+    setTimeout(function () { if (input) { input.focus(); input.select(); } else if (select) 聚焦下拉(select); else okBtn.focus(); }, 0);
     return p;
   }
   function 确认(标题, 说明, 确定文字, 危险) { return 对话框({ 标题: 标题, 说明: 说明, 确定文字: 确定文字 || "确定", 危险: !!危险 }).then(function (v) { return v !== null; }); }
@@ -236,6 +369,6 @@
     return sw;
   }
 
-  window.工作台 = { 图标: 图标, 选项文字: 选项文字, 填下拉: 填下拉, 下拉选项: 下拉选项, 对话框: 对话框, 确认: 确认, 输入: 输入, 提示: 提示, 色板: 色板, 开关: 开关, 归一色: 归一色,
+  window.工作台 = { 图标: 图标, 选项文字: 选项文字, 填下拉: 填下拉, 下拉选项: 下拉选项, 美化下拉: 美化下拉, 聚焦下拉: 聚焦下拉, 对话框: 对话框, 确认: 确认, 输入: 输入, 提示: 提示, 色板: 色板, 开关: 开关, 归一色: 归一色,
     记住: 记住, 忘掉: 忘掉, 转义: 转义, 文件基名: 文件基名, 文件参数: 文件参数, 名称非法: 名称非法, el: el };
 })();

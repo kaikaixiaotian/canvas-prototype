@@ -106,16 +106,18 @@
           <input id="fName" placeholder="留空就用页面文件名" maxlength="80" autocomplete="off">
           <small class="wb-help">流程列表和画布卡片上显示的文字。</small>
         </label>
-        <label class="wb-field">
+        <div class="wb-field">
           <span class="wb-field__label">显示哪个页面 <span class="raw">文件</span></span>
           <select id="fFile"></select>
           <small class="wb-help">下拉写着「页面名 · 文件名」；换页面后名字、连线都会保留。</small>
-        </label>
-        <label class="wb-field" id="fieldScene" hidden>
+        </div>
+        <div class="wb-field" id="fieldScene" hidden>
           <span class="wb-field__label">显示页面的哪个状态 <span class="raw">?scene=</span></span>
           <select id="fScene"></select>
-          <small class="wb-help">状态是同一页面的另一种样子，例如「提交完成」。选「完整页面」就是普通底页。</small>
-        </label>
+          <input id="sceneInput" placeholder="例如：done" maxlength="40" autocomplete="off" hidden>
+          <small class="wb-help" id="sceneHelp">状态是同一页面的另一种样子（弹窗、完成提示等）。选「完整页面」就是不带状态的底页。</small>
+          <a class="text-btn" id="sceneLink" href="#" target="_blank" rel="noopener" hidden>去「拼页面」给页面加状态 ↗</a>
+        </div>
       </section>
 
       <section class="wb-card">
@@ -127,7 +129,7 @@
         </label>
         <div class="chips" id="arrowChips"></div>
         <div class="wb-subhead"><b>其他去向（分支）</b><button id="btnAddBranch" class="text-btn" type="button">＋ 添加一条</button></div>
-        <p class="wb-help" style="margin-top:0">一页可以走到好几个结果，例如「审核通过」和「审核驳回」。每加一条，画布上就多一根分支连线。</p>
+        <p class="wb-help" style="margin-top:0">一页可以走到好几个结果，例如「审核通过」和「审核驳回」。每加一条，画布上就多一根分支连线；去向从当前流程（虚线框）里的页面里选。</p>
         <div id="branchList" class="branch-list"></div>
       </section>
 
@@ -141,11 +143,11 @@
           <span class="wb-field__label">连线文字的颜色 <span class="raw">箭头文字色</span></span>
           <div id="fArrowColor"></div>
         </div>
-        <label class="wb-field">
+        <div class="wb-field">
           <span class="wb-field__label">挂一份标注 <span class="raw">标注</span></span>
           <select id="fAnnot"></select>
           <small class="wb-help">标注是补充说明，会显示在卡片下方；不需要就选「不挂标注」。</small>
-        </label>
+        </div>
         <div class="wb-field" id="fieldAnnotColor" hidden>
           <span class="wb-field__label">标注名字的颜色 <span class="raw">标注名称色</span></span>
           <div id="fAnnotColor"></div>
@@ -159,7 +161,7 @@
         <div class="wb-field" id="fieldAnchor">
           <span class="wb-field__label">上下对齐到哪一页 <span class="raw">锚</span></span>
           <select id="fAnchor"></select>
-          <small class="wb-help">让这一页和另一页上下对齐（分支的结果常用）；一般不用设置。</small>
+          <small class="wb-help">让这一页和这条流程里的另一页上下对齐（分支的结果常用）；下拉只列这条流程（虚线框）里的页面。</small>
         </div>
         <details class="wb-details">
           <summary>更多位置选项（一般不用改）</summary>
