@@ -625,6 +625,44 @@ check("转发：CLI new-page 的骨架和拼页面新建用的是同一份", 模
   const out6 = 补丁.应用(存量, 补丁.差异(m6.def, d6));
   const 回 = 补丁.建模(out6.文本, {}).def.数据块;
   check("模板示例首页的数据块：改一个列标题后，文件里只有那一处变了，写法一字不差", out6.ok && out6.文本 === 存量.replace('"title": "成员", "key": "name"', '"title": "成员（改）", "key": "name"') && JSON.stringify(回.成员数据.值) === JSON.stringify(d6.数据块.成员数据.值), (中间差异(存量, out6.文本).前) + "：" + 中间差异(存量, out6.文本).旧 + " → " + 中间差异(存量, out6.文本).新);
+
+  /* ———— 拼页面新建的数据块（2.4 补）：差异出「数据块新增」，整段 <script> 写进文件；落点、缩进、幂等、字节核对 ———— */
+  {
+    const m7 = 补丁.建模(存量, {}), d7 = clone(m7.def);
+    d7.数据块["新表"] = { 值: { columns: [ { title: "名称", key: "name" }, { title: "状态", key: "state" } ], rows: [ { name: "张三", state: "" } ] } };
+    const ops7 = 补丁.差异(m7.def, d7);
+    const out7 = 补丁.应用(存量, ops7);
+    const 块尾 = 存量.indexOf("</script>", 存量.indexOf('<script type="application/json" id="成员数据">')) + "</script>".length;
+    const 新段 = '\n<script type="application/json" id="新表">\n{\n  "columns": [\n    { "title": "名称", "key": "name" },\n    { "title": "状态", "key": "state" }\n  ],\n  "rows": [{ "name": "张三", "state": "" }]\n}\n</script>';
+    check("新增数据块：差异只有一条「数据块新增」（不带细目），应用成功没有回退", ops7.length === 1 && ops7[0].类型 === "数据块新增" && ops7[0].块 === "新表" && ops7[0].细目 === undefined && out7.ok && out7.回退.length === 0, JSON.stringify(ops7) + " " + out7.错误);
+    check("新增数据块：整段写在前一个数据块后面（同一层、同一缩进，短的一行写一行），数据块以外一个字节不变",
+      out7.ok && out7.文本 === 存量.slice(0, 块尾) + 新段 + 存量.slice(块尾), out7.ok ? JSON.stringify(中间差异(存量.slice(0, 块尾) + 新段 + 存量.slice(块尾), out7.文本)).slice(0, 200) : out7.错误);
+    const 回7 = 补丁.建模(out7.文本, {}).def;
+    check("新增数据块：回读的值一致，再比一次没有差异（幂等）", JSON.stringify(回7.数据块["新表"].值) === JSON.stringify(d7.数据块["新表"].值) && 补丁.差异(回7, d7).length === 0, "");
+    check("核对：新增的数据块还在 → 生效；整块被拿掉 → 找不到", 补丁.核对(out7.文本, { 标识: "数据块:新表", 字段: "新增", 新值: "数据块" }).状态 === "生效" &&
+      补丁.核对(存量, { 标识: "数据块:新表", 字段: "新增", 新值: "数据块" }).状态 === "找不到", JSON.stringify(补丁.核对(存量, { 标识: "数据块:新表", 字段: "新增", 新值: "数据块" })));
+    /* 没有数据块的页面：插在 body 最后一个可见元素后面（和组件用法示例一致：组件后面跟着它的数据块）、脚本之前 */
+    const 源8 = '<html><body>\n  <x-table src="#新表"></x-table>\n  <script src="a.js"></script>\n</body></html>\n';
+    const m8 = 补丁.建模(源8, {}), d8 = clone(m8.def);
+    d8.数据块 = { 新表: { 值: { columns: [ { title: "甲", key: "k1" } ], rows: [ { k1: "" } ] } } };
+    const out8 = 补丁.应用(源8, 补丁.差异(m8.def, d8));
+    check("新增数据块：没有现有块时插在 body 最后一个可见元素后面、脚本之前，缩进照它（两个空格）",
+      out8.ok && out8.文本 === '<html><body>\n  <x-table src="#新表"></x-table>\n  <script type="application/json" id="新表">\n  {\n    "columns": [{ "title": "甲", "key": "k1" }],\n    "rows": [{ "k1": "" }]\n  }\n  </script>\n  <script src="a.js"></script>\n</body></html>\n', out8.ok ? out8.文本.slice(0, 300) : out8.错误);
+    /* 同一遍里两个新块：按顺序都写进，前一个块后面接着后一个 */
+    const m9 = 补丁.建模(存量, {}), d9 = clone(m9.def);
+    d9.数据块["块甲"] = { 值: [ { a: "1" } ] };
+    d9.数据块["块乙"] = { 值: [ { b: "2" } ] };
+    const out9 = 补丁.应用(存量, 补丁.差异(m9.def, d9));
+    check("新增数据块：同一遍新建两个，先后都写进、互不覆盖", out9.ok && out9.文本.indexOf('id="块甲"') > -1 && out9.文本.indexOf('id="块甲"') < out9.文本.indexOf('id="块乙"') &&
+      out9.文本.includes('id="块甲">\n[{ "a": "1" }]'), out9.错误 || "顺序或写法不对");
+    const 坏9 = 补丁.应用(存量, [{ 类型: "数据块新增", 块: "成员数据", 值: { a: 1 } }]);
+    check("新增数据块：页面里已有同名块时整份拒绝（不静默覆盖），文件原样", 坏9.ok === false && /已经有/.test(坏9.错误) && 坏9.文本 === 存量, 坏9.错误);
+    const 源10 = '<html><body>\r\n  <x-table src="#t"></x-table>\r\n</body></html>\r\n';
+    const m10 = 补丁.建模(源10, {}), d10 = clone(m10.def);
+    d10.数据块 = { t: { 值: { columns: [ { title: "甲", key: "k1" } ], rows: [] } } };
+    const out10 = 补丁.应用(源10, 补丁.差异(m10.def, d10));
+    check("新增数据块：CRLF 文件里新块也用 CRLF，没混进 LF", out10.ok && !/(?<!\r)\n/.test(out10.文本), out10.错误 || "混进了 LF");
+  }
 })();
 
 const failed = results.filter((r) => !r.ok);

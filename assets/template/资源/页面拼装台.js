@@ -13,7 +13,10 @@
      老块原文本整段搬、新块按文件的缩进写，加进来的块记「新增」、删掉的块记「删除」。
    2.4 组件里的内容也能改：x-table / x-steps 这类组件的内容在数据块里（<script type="application/json">），以前只能选到组件本身。
      现在数据块进 def.数据块，「内容」tab 里按表格 / 列表 / 字段画编辑器；组件里由参数、数据生成的文字标着 data-x-路径
-     （资源/套件/套件.js），点画面里的哪一格就对到哪一格（资源/预览桥.js 把路径带回来）。 */
+     （资源/套件/套件.js），点画面里的哪一格就对到哪一格（资源/预览桥.js 把路径带回来）。
+   2.4 补：需要 src 的组件当场就能配一份新内容，不用先去页面文件里手写数据块 —— 「参数」里 src 是下拉
+     （本页已有的块 + 「＋ 新建数据块」 + 手写 #id），拖进 / 点添加这类组件时自动配一份；新建的块保存时整段
+     写进文件（资源/页面补丁.js 的 数据块新增），改动日志记一条「新增」（标识 数据块:名字）。 */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -33,6 +36,12 @@
   var undoStack = [], redoStack = [], lastHistoryAt = 0, zoomFactor = 1;
   var 页面列表 = [], 新建状态 = null;
   var 库拖动 = null, 拖路径 = null, 套件顺序 = [];
+  /* 外壳菜单（2.4）：x-shell 的菜单默认在 原型/组件/公共/菜单.js（window.外壳，所有页面共用）。
+     外壳菜单 = 盘上这份文件的现状（启动读一次、保存后用响应里的文本更新）；外壳菜单草稿 = 菜单卡上正在编辑的
+     { 范围: "共用"|"页面", title, 菜单: [项] }——共用模式攒着等「保存菜单」，页面模式随改随写 x-shell 的 menu 属性 */
+  var 外壳菜单 = { 状态: "未载入", 原文: "", title: "", 菜单: [], 错误: "" };
+  var 外壳菜单草稿 = null;
+  var 外壳菜单请求 = 0;
 
   /* ---------- 基础工具 ---------- */
   function baseName(file) { return String(file || "").split("/").pop().replace(/\.(html|page\.js)$/i, ""); }
@@ -303,6 +312,7 @@
   }
   function 建模(text) { return 补丁.建模(text, { 组件登记: window.组件登记 || {} }); }
   function loadPage(file, opts) {
+    外壳菜单草稿 = null;   /* 换了一页：菜单卡按这一页的现状（menu 属性 / 菜单.js）重新算 */
     opts = opts || {};
     var token = ++loadToken;
     selected = null; activeScene = ""; currentTab = "content"; previewLoaded = false; zoomFactor = 1;
@@ -586,16 +596,24 @@
     if (slot && (!父.组件 || !插槽列表(父).some(function (s) { return s.名称 === slot; }))) slot = "";
     return { arr: 父.子级, at: i + 1, path: 同级路径(path, i + 1), slot: slot };
   }
-  /* 没指定落点时的去处：页面主内容区（外壳 x-shell 里）的最后；没有外壳就接在 body 的最后 */
-  function 主内容落点() {
-    var root = activeRoot(), shell = null;
-    walk(root, function (node, path) { if (!shell && node && node.组件 === "x-shell") shell = { node: node, path: path }; });
-    if (shell && 有子容器(shell.node)) return 子级落点(shell.node, shell.path);
+  /* body 层落点：接在页面根的最后（状态浮层同一层） */
+  function body落点(root) {
     if (!Array.isArray(root.子级)) root.子级 = [];
     return { arr: root.子级, at: root.子级.length, path: [["子级", root.子级.length]], slot: "" };
   }
-  /* 选中这一块时点一下加内容会落在哪：容器 → 放进它里面；文字 / 按钮 → 放它后面；没选中 → 主内容区最后 */
-  function 找插入位置() {
+  /* 没指定落点时的去处：页面主内容区（外壳 x-shell 里）的最后；没有外壳就接在 body 的最后。
+     x-banner 是固定顶部的浮层提示条、不占页面布局：也接在 body 的最后（状态浮层同一层），不塞进外壳内容区 */
+  function 主内容落点(新块) {
+    var root = activeRoot(), shell = null;
+    walk(root, function (node, path) { if (!shell && node && node.组件 === "x-shell") shell = { node: node, path: path }; });
+    if (新块 && 新块.组件 === "x-banner") return body落点(root);
+    if (shell && 有子容器(shell.node)) return 子级落点(shell.node, shell.path);
+    return body落点(root);
+  }
+  /* 选中这一块时点一下加内容会落在哪：容器 → 放进它里面；文字 / 按钮 → 放它后面；没选中 → 主内容区最后。
+     x-banner（浮层提示条）不占布局，点一下加也接在 body 层，不进容器 */
+  function 找插入位置(新块) {
+    if (新块 && 新块.组件 === "x-banner") return { 落点: 主内容落点(新块), 模式: "main" };
     if (selected && selected.node && selected.path) {
       if (有子容器(selected.node)) return { 落点: 子级落点(selected.node, selected.path), 模式: "child" };
       var sib = 兄弟落点(selected.path);
@@ -612,7 +630,10 @@
     var loc = locate(落点.path);
     selected = loc.node ? { node: loc.node, path: 落点.path } : null;
     currentTab = "content";
-    afterEdit({ inspector: true });
+    /* 之前没选中任何块时，右侧要从「页面设置」切到新块的属性：两个面板谁显示只在 renderInspector 里换，
+       afterEdit 只重画面板里的内容——少了这一步，新块加进来了、结构树里也选中了，右边却还停在页面设置 */
+    renderInspector();
+    afterEdit({ noInspector: true });
     say(说明 || "已加进页面，在右边改文字和外观");
     var tt = 文本目标(newNode);
     if (tt) setTimeout(function () { var t = $("pText"); if (t) { t.focus(); t.select(); } }, 80);
@@ -620,8 +641,8 @@
   }
   function addNode(newNode, label) {
     if (!def) { toast("请先打开或新建一个页面", "warn"); return; }
-    var t = 找插入位置();
-    var where = t.模式 === "sibling" ? "「" + nodeDisplayName(selected.node) + "」后面" : t.模式 === "child" ? "「" + nodeDisplayName(selected.node) + "」里面" + (t.落点.slot ? "的 " + t.落点.slot + " 插槽" : "") : "页面主内容区的最后";
+    var t = 找插入位置(newNode);
+    var where = t.模式 === "sibling" ? "「" + nodeDisplayName(selected.node) + "」后面" : t.模式 === "child" ? "「" + nodeDisplayName(selected.node) + "」里面" + (t.落点.slot ? "的 " + t.落点.slot + " 插槽" : "") : (newNode && newNode.组件 === "x-banner" ? "body 层（提示条是浮层，不占页面布局）" : "页面主内容区的最后");
     放入(t.落点, newNode, "已把「" + label + "」加到" + where + "，在右边改文字和外观");
   }
   function addComponent(tag) {
@@ -630,6 +651,9 @@
     var node = { 组件: tag }, attrs = 默认组件属性(tag);
     if (Object.keys(attrs).length) node.属性 = attrs;
     addNode(node, (entry.描述 || tag) + "（组件 " + tag + "）");
+    /* 需要 src 的组件（数据表格这类）：当场自动配一份新数据块，一进来就能填内容，不是体检报错的状态 */
+    var 配了 = 自动配数据块(node);
+    if (配了) 落到内容格(node);
   }
   function 插入说明() {
     var hint = $("addHint");
@@ -784,8 +808,11 @@
       落点 = 兄弟落点(hit.path);
       if (落点) 说明 = "已把「" + label + "」放在「" + nodeDisplayName(loc.node) + "」后面，在右边改文字和外观";
     }
-    if (!落点) 落点 = 主内容落点();
+    if (!落点) 落点 = 主内容落点(node);
     放入(落点, node, 说明);
+    /* 需要 src 的组件（数据表格这类）：松手就自动配一份新数据块，焦点直接落到它的第一格上 */
+    var 配了 = 自动配数据块(node);
+    if (配了) 落到内容格(node);
   }
 
   /* ---------- 页面结构大纲 ---------- */
@@ -996,7 +1023,17 @@
     html += "</section>";
     }
     if (数据) html += 数据编辑器HTML(数据);
+    else if (node.组件 && 有数据规格(entry)) {
+      /* 内容全在数据块里的组件，src 却指不到有效的块（手写错了、块被删了、还没配）：给一条路子当场新建，不让它停在报错状态 */
+      var curSrc = String((node.属性 && node.属性.src) || "");
+      html += '<section class="wb-card"><h3 class="wb-card__title">内容</h3><div class="wb-empty">' +
+        "这个组件的内容放在页面的数据块里，" + (curSrc ? "现在写的 " + esc(curSrc) + " 在本页不存在。" : "还没有指定数据来源。") +
+        '<div style="margin-top:8px"><button type="button" class="wb-btn" data-新建数据块>＋ 新建数据块并填写</button></div>' +
+        '<p class="wb-help">也可以到「参数」页签，把数据来源指到本页已有的数据块。</p></div></section>';
+    }
     host.innerHTML = html;
+    var 新块钮 = host.querySelector("[data-新建数据块]");
+    if (新块钮) 新块钮.addEventListener("click", function () { 新建数据块流程(node); });
 
     var ta = $("pText");
     if (ta && !ta.disabled) {
@@ -1131,6 +1168,192 @@
     else if (是对象(值)) h += 项内容HTML(值, "", 字段表);
     else h += '<div class="wb-empty">这个数据块的内容不是表格 / 列表 / 字段，暂时不能在这里改。</div>';
     return h + "</section>";
+  }
+
+  /* ---------- 数据块的「新建」（2.4 补）：需要 src 的组件当场配一份内容，不用先去页面文件里造 ----------
+     需要 src 的组件 = 套件里带「数据」规格的（x-table / x-steps / x-tabs 的 src 必填；x-desc 的可省，也能新建）。
+     「参数」里 src 的控件是下拉：本页已有的数据块（带简介）＋「＋ 新建数据块」＋「手写 #id」；新建：起一个
+     不重复的中文名 → 按套件「数据」规格生成起步内容 → 写进 def.数据块、组件 src="#名字" → 切到「内容」把
+     焦点落在第一格。拖进 / 点添加这类组件时自动配一份（不弹框），一进来就不是体检报错的状态。保存时整块
+     写进文件（差异 出 数据块新增，见 资源/页面补丁.js），改动日志记一条「新增」（标识 数据块:名字）。 */
+  function 有数据规格(entry) { return !!(entry && 是对象(entry.数据)); }
+  function 必须有数据块(node) {
+    var entry = 组件信息(node);
+    var r = entry && entry.属性规则 && entry.属性规则.src ? 规范规则(entry.属性规则.src) : null;
+    return !!(r && r.必填);
+  }
+  /* 下拉里给每个块的一句话简介：表格 X 行 / 列表 X 项 / 字段 N 个 */
+  function 数据块简介(值) {
+    if (Array.isArray(值)) return "列表 " + 值.length + " 项";
+    if (是对象(值) && Array.isArray(值.columns)) return "表格 " + (Array.isArray(值.rows) ? 值.rows.length : 0) + " 行";
+    if (是对象(值)) return "字段 " + Object.keys(值).length + " 个";
+    return "内容";
+  }
+  function 数据块选项() {
+    var out = [];
+    if (def && def.数据块) Object.keys(def.数据块).forEach(function (id) {
+      var rec = def.数据块[id];
+      out.push({ 值: "#" + id, 中文: id + " · " + (rec.错误 !== undefined ? "读不出来" : 数据块简介(rec.值)) });
+    });
+    return out;
+  }
+  /* 默认名：组件的中文描述当基名（备注本身是中文就用备注），页面里重了就在后面拼 2、3… */
+  function 生成数据块名(node, entry) {
+    var 备注 = node && node.备注 ? String(node.备注).trim() : "";
+    var 描述 = entry && entry.描述 ? String(entry.描述) : "";
+    var 基 = /[\u4e00-\u9fa5]/.test(备注) ? 备注 : 描述.split(/[：:，,。；;（(]/)[0].trim();
+    if (!基) 基 = "数据";
+    if (基.indexOf("数据") < 0) 基 += "数据";
+    if (!def || !def.数据块 || !def.数据块[基]) return 基;
+    var i = 2;
+    while (def.数据块[基 + i]) i += 1;
+    return 基 + i;
+  }
+  /* 按套件「数据」规格生成一份起步内容：表格给两列 + 一行空格子；数组给一项；字段表给一组空格子。
+     只有规格里标了 string 的字段给空串（新项），别的不写——组件按自己的默认显示 */
+  function 起步数据(entry) {
+    var 规 = entry && 是对象(entry.数据) ? entry.数据 : null;
+    var 字段表 = 规 && 是对象(规.字段) ? 规.字段 : {};
+    if (是对象(字段表.columns) && 是对象(字段表.rows)) {
+      return { columns: [{ title: "名称", key: "name" }, { title: "说明", key: "desc" }], rows: [{ name: "", desc: "" }] };
+    }
+    if (规 && String(规.类型) === "数组") return [新项(字段表)];
+    if (Object.keys(字段表).length) return 新项(字段表);
+    return {};
+  }
+  /* 新块的第一个可改的格子（数据路径）：新建完把焦点落到它上面，直接就能填 */
+  function 起步首格(值) {
+    if (是对象(值) && Array.isArray(值.columns) && Array.isArray(值.rows) && 值.rows.length && 值.columns.length && 值.columns[0] && 值.columns[0].key) return "rows.0." + 值.columns[0].key;
+    if (Array.isArray(值) && 值.length) {
+      if (是对象(值[0])) { var k = Object.keys(值[0])[0]; return k ? "0." + k : "0"; }
+      return "0";
+    }
+    if (是对象(值)) return Object.keys(值)[0] || "";
+    return "";
+  }
+  /* 拖进 / 点添加时给组件自动配一份新数据块（不弹框，名字取不重复的）；返回 null 表示不用配 */
+  function 自动配数据块(node) {
+    if (!def) return null;
+    var entry = 组件信息(node);
+    if (!entry || !有数据规格(entry) || !必须有数据块(node)) return null;
+    var cur = node.属性 && node.属性.src ? String(node.属性.src) : "";
+    if (/^#/.test(cur)) return null;
+    var 名字 = 生成数据块名(node, entry), 值 = 起步数据(entry);
+    if (!def.数据块) def.数据块 = {};
+    def.数据块[名字] = { 值: 值 };
+    node.属性 = node.属性 || {};
+    node.属性.src = "#" + 名字;
+    return { 名字: 名字, 值: 值 };
+  }
+  /* 新块跟着组件放进画面以后：面板切到这块（放入 只换选中、不切面板可见性，这里补上）、「内容」的编辑器
+     焦点落到第一格；体检重跑一遍——src 是刚补上的，别把「缺少必填参数 src」的旧错误留在面板里 */
+  function 落到内容格(node) {
+    if (!selected || selected.node !== node || currentTab !== "content") return;
+    var 信息 = 数据块信息(node);
+    if (!信息 || 信息.值 === undefined) return;
+    var 首 = 起步首格(信息.值);
+    if (!首) return;
+    selected.内部 = 首;
+    selected.待聚焦 = true;
+    renderInspector();
+    renderLint();
+    say("已自动配上数据块「" + 信息.id + "」：在「内容」里直接填，保存时写进文件");
+  }
+  /* 「＋ 新建数据块」：起名（默认不重复，可改）→ 按套件规格生成起步内容 → 写进 def.数据块、src 指过去 → 切「内容」直接填 */
+  function 新建数据块流程(node) {
+    if (!def || !selected || selected.node !== node) return;
+    var entry = 组件信息(node);
+    T.对话框({
+      标题: "新建数据块",
+      说明: "数据块是页面里放重复内容的地方（表格的行、步骤名这些），组件用 src=\"#名字\" 引用它；保存时会整段写进页面文件。",
+      输入: {
+        标签: "数据块名称（组件的 src 写 #名称）", 值: 生成数据块名(node, entry), 提示: "例如：申请列表", 最大长度: 40,
+        校验: function (v) {
+          var s = trim(v);
+          if (!s) return "先给数据块起个名字";
+          if (!/^[\w\-.\u4e00-\u9fa5]+$/.test(s)) return "名称只能用中文、字母、数字、下划线、短横线和点";
+          if (def.数据块 && def.数据块[s]) return "已经有同名数据块了，换一个名字";
+          return "";
+        }
+      },
+      确定文字: "创建并填写"
+    }).then(function (名字) {
+      if (名字 === null) { renderTabPanel(); return; }
+      var s = trim(名字);
+      remember(true);
+      if (!def.数据块) def.数据块 = {};
+      var 值 = 起步数据(entry);
+      def.数据块[s] = { 值: 值 };
+      写参数(node, "src", "#" + s);
+      currentTab = "content";
+      selected.内部 = 起步首格(值) || null;
+      selected.待聚焦 = !!selected.内部;
+      afterEdit({ inspector: true });
+      toast("已新建数据块「" + s + "」，直接在「内容」里填", "ok");
+    });
+  }
+  /* src 的下拉选项：本页已有的块（带简介）＋ 新建 ＋ 手写；现在写的值对不上已有块时先原样列出来，不至于一打开就被改掉 */
+  function src下拉选项(node, rule) {
+    var cur = String((node.属性 && node.属性.src) || "");
+    var opts = [];
+    if (!rule.必填) opts.push(T.下拉选项("", "不引用数据块", ""));
+    数据块选项().forEach(function (b) { opts.push(T.下拉选项(b.值, b.中文, b.值)); });
+    if (cur && !opts.some(function (o) { return o.值 === cur; })) opts.unshift(T.下拉选项(cur, cur + "（本页没有这个数据块）", cur));
+    opts.push(T.下拉选项("__新__", "＋ 新建数据块", "新建"));
+    opts.push(T.下拉选项("__写__", "手写 #id…", "手写"));
+    return opts;
+  }
+  function 更新src值行(card, node, rule) {
+    var line = card.querySelector(".prop-value");
+    if (line) line.innerHTML = 值行HTML("src", rule, 取参数(node, "src", rule));
+  }
+  function src卡片HTML(node, rule) {
+    var info = 取参数(node, "src", rule);
+    return '<div class="prop-card" data-src-card data-prop-key="src">' +
+      '<div class="prop-card__head"><div><div class="prop-card__title">数据来源' + (rule.必填 ? ' <span class="badge badge--danger">必填</span>' : "") + ' <span class="badge">数据块</span></div>' +
+      '<span class="prop-card__raw">参数名 · src</span></div>' +
+      '<button type="button" class="text-btn" data-src-换写法 hidden title="不用手写，回到下拉选">改用下拉</button></div>' +
+      '<div class="prop-control"><select data-ctl="src-select" aria-label="数据来源"></select></div>' +
+      '<p class="prop-card__help">这个组件的内容（表格的行、步骤名）放在页面的数据块里：选一个本页已有的，或新建一份直接填。</p>' +
+      '<div class="prop-value">' + 值行HTML("src", rule, info) + "</div></div>";
+  }
+  function 绑定src卡片(card, node, rule) {
+    var sel = card.querySelector('[data-ctl="src-select"]');
+    var 换写法 = card.querySelector("[data-src-换写法]");
+    if (sel && 换写法) 换写法.addEventListener("click", function () { afterEdit({ inspector: true }); });   /* 重画整个面板：回到下拉视图（手写视图那一次不重复绑，按钮没被换掉） */
+    if (!sel) {
+      /* 手写视图：prop-control 里是文本框。input 只写值不重画（不丢焦点），面板重画后值对得上已有块就回到下拉 */
+      var ip = card.querySelector('[data-ctl="src-text"]');
+      if (!ip) return;
+      ip.addEventListener("focus", function () { ip._hist = false; });
+      ip.addEventListener("input", function () {
+        if (!ip._hist) { remember(true); ip._hist = true; }
+        写参数(node, "src", trim(ip.value));
+        更新src值行(card, node, rule);
+        afterEdit({ noInspector: true });
+      });
+      return;
+    }
+    T.填下拉(sel, src下拉选项(node, rule), String((node.属性 && node.属性.src) || ""), "（文件里现在写的）");
+    sel.addEventListener("change", function () {
+      var v = sel.value;
+      if (v === "__新__") { 新建数据块流程(node); return; }
+      if (v === "__写__") {
+        var box = card.querySelector(".prop-control");
+        var cur = String((node.属性 && node.属性.src) || "");
+        box.innerHTML = '<input type="text" data-ctl="src-text" value="' + esc(cur) + '" placeholder="#数据块的 id，例如 #成员数据" autocomplete="off">' +
+          '<small class="wb-help">直接写数据块的 id（# 开头）。写成本页已有的块，「内容」页签就会出现编辑器。</small>';
+        if (换写法) 换写法.hidden = false;
+        绑定src卡片(card, node, rule);
+        var ip2 = card.querySelector('[data-ctl="src-text"]');
+        if (ip2) setTimeout(function () { ip2.focus(); }, 40);
+        return;
+      }
+      remember(true);
+      写参数(node, "src", v);
+      afterEdit({ inspector: true });
+      say(v ? "数据来源已指向 " + v + "（保存后生效）" : "已去掉数据来源（保存后生效）");
+    });
   }
 
   /* ---------- 数据块的写回 ---------- */
@@ -1690,17 +1913,364 @@
       inp.addEventListener("input", function () { remember(); 值(inp.value); });
     }
   }
+  /* ---------- 参数 tab：外壳菜单卡（x-shell，2.4） ----------
+     菜单默认所有页面共用，配置在 原型/组件/公共/菜单.js 的 window.外壳 里；过去「参数」里 menu 只是一个 JSON
+     文本框，模板自带的两项示例菜单没有任何地方能改。现在菜单卡直接改：一行一项（图标下拉 / 菜单名 / 跳转下拉，
+     行尾上移 / 下移 / 删除，底部加一项），没有菜单就只有「还没有菜单，加一项」，不塞任何预置项。
+     卡顶选范围——「所有页面共用（菜单.js）」走本地服务 save-shell-menu 存回文件（带令牌、原文比对 409、
+     只换 window.外壳 里的 menu 数组和 title 字面量，注释、缩进原样保留；没有 菜单.js 就按模板的写法新建）；
+     「只给这一页（menu 属性）」写成 x-shell 的 menu 属性（和手写一样的 JSON 数组），走现有的属性写回 / 保存 /
+     改动日志，删光就删掉属性。active 的当前高亮项也改成下拉，选项是当前生效菜单里各项的 title，可以「不写」。
+     保存共用菜单后预览要重新载入（菜单.js 改了，预览里的外壳菜单才会变）。 */
+
+  /* 菜单.js 读成数据（不执行文件内容）。原文留着给 save-shell-menu 做原文比对（别处改过 409） */
+  function 载入外壳菜单() {
+    var token = ++外壳菜单请求;
+    外壳菜单 = { 状态: "载入中", 原文: "", title: "", 菜单: [], 错误: "" };
+    return window.fetch("../原型/组件/公共/菜单.js", { cache: "no-store" }).then(function (r) {
+      if (token !== 外壳菜单请求) return null;
+      if (r.status === 404) { 外壳菜单 = { 状态: "没有", 原文: "", title: "", 菜单: [], 错误: "" }; return null; }
+      if (!r.ok) throw new Error("读不到 菜单.js（" + r.status + "）");
+      return r.text();
+    }).then(function (text) {
+      if (token !== 外壳菜单请求 || text === null) return;
+      var got = window.JS对象 ? window.JS对象.读取(text, "外壳") : { ok: false, 错误: "缺 资源/JS对象.js" };
+      if (!got.ok || !got.值 || typeof got.值 !== "object" || Array.isArray(got.值)) {
+        外壳菜单 = { 状态: "读不出", 原文: text, title: "", 菜单: [], 错误: got.错误 || "菜单.js 里没有 window.外壳 = { … }" };
+        return;
+      }
+      外壳菜单 = { 状态: "读到", 原文: text, title: String(got.值.title === undefined || got.值.title === null ? "" : got.值.title), 菜单: Array.isArray(got.值.menu) ? got.值.menu : [], 错误: "" };
+    }).catch(function (err) {
+      if (token !== 外壳菜单请求) return;
+      外壳菜单 = { 状态: "读不出", 原文: "", title: "", 菜单: [], 错误: err && err.message ? err.message : String(err) };
+    });
+  }
+  /* 一项菜单的规整写法：icon / title / go 是空的就不写这个键，其余键（手写进去的备注这类）原样带着 */
+  function 整菜单项(m) {
+    var out = {};
+    ["icon", "title", "go"].forEach(function (k) {
+      var v = m ? m[k] : undefined;
+      if (v !== undefined && v !== null && String(v) !== "") out[k] = String(v);
+    });
+    if (m && typeof m === "object") Object.keys(m).forEach(function (k) { if (!(k in out)) out[k] = m[k]; });
+    return out;
+  }
+  /* 这一页现在生效的菜单：写了 menu 属性就是它（只给这一页），否则是 菜单.js 里的共用菜单 */
+  function 生效菜单项(node) {
+    var attr = node.属性 && typeof node.属性.menu === "string" ? trim(node.属性.menu) : "";
+    if (attr !== "") {
+      try { var a = JSON.parse(attr); if (Array.isArray(a)) return a; } catch (err) { /* 写法坏了：下拉里就没有 */ }
+      return [];
+    }
+    return 外壳菜单.菜单 || [];
+  }
+  function 页面attr菜单(node) {
+    var attr = node.属性 && typeof node.属性.menu === "string" ? node.属性.menu : "";
+    if (trim(attr) === "") return null;
+    try { var a = JSON.parse(attr); return Array.isArray(a) ? a : []; } catch (err) { return []; }
+  }
+  function 菜单草稿初值(node) {
+    var 页 = 页面attr菜单(node);
+    if (页) return { 范围: "页面", title: 外壳菜单.title || "", 菜单: clone(页) };
+    return { 范围: "共用", title: 外壳菜单.title || "", 菜单: clone(外壳菜单.菜单 || []) };
+  }
+  /* 菜单卡开着的话重画一次（菜单.js 读完 / 别处改动后）；共用的草稿还没被人编过就按盘上的新内容重算 */
+  function 刷新外壳菜单卡() {
+    if (!selected || !selected.node || selected.node.组件 !== "x-shell" || currentTab !== "params" || !$("shellMenuBody")) return;
+    if (!外壳菜单草稿 || (外壳菜单草稿.范围 === "共用" && !外壳菜单草稿.编过)) 外壳菜单草稿 = null;
+    渲染外壳菜单体(selected.node);
+  }
+  function 外壳菜单改了吗() {
+    var d = 外壳菜单草稿;
+    if (!d || d.范围 !== "共用") return false;
+    if (外壳菜单.状态 === "没有") return trim(d.title) !== "" || d.菜单.length > 0;
+    if (外壳菜单.状态 !== "读到") return false;
+    var 原菜单 = JSON.stringify((外壳菜单.菜单 || []).map(整菜单项));
+    return trim(d.title) !== trim(外壳菜单.title) || JSON.stringify(d.菜单.map(整菜单项)) !== 原菜单;
+  }
+  function 菜单行HTML(m, i, len) {
+    return '<div class="wb-menu-row" data-menu行="' + i + '">' +
+      '<select class="wb-menu-icon" data-menu-ctl="icon" aria-label="图标"></select>' +
+      '<input type="text" class="wb-menu-title" data-menu-ctl="title" value="' + esc(m && m.title !== undefined && m.title !== null ? String(m.title) : "") + '" placeholder="菜单名" aria-label="菜单名" autocomplete="off">' +
+      '<select class="wb-menu-go" data-menu-ctl="go" aria-label="跳转"></select>' +
+      '<span class="wb-menu-ops">' +
+        '<button type="button" class="icon-btn" data-menu-op="up" title="上移"' + (i === 0 ? " disabled" : "") + ">" + 图标("up", 13) + "</button>" +
+        '<button type="button" class="icon-btn" data-menu-op="down" title="下移"' + (i === len - 1 ? " disabled" : "") + ">" + 图标("down", 13) + "</button>" +
+        '<button type="button" class="icon-btn" data-menu-op="del" title="删掉这一项" aria-label="删掉这一项">' + 图标("trash", 13) + "</button>" +
+      "</span></div>";
+  }
+  function 外壳菜单体HTML(node) {
+    var d = 外壳菜单草稿;
+    if (!d) {
+      if (外壳菜单.状态 === "未载入" || 外壳菜单.状态 === "载入中") return '<div class="wb-empty">正在读取菜单…</div>';
+      外壳菜单草稿 = 菜单草稿初值(node);
+      d = 外壳菜单草稿;
+    }
+    var h = '<div class="wb-menu-range" role="group" aria-label="菜单范围">' +
+      '<button type="button" class="wb-menu-pill' + (d.范围 === "共用" ? " active" : "") + '" data-menu-范围="共用">所有页面共用（菜单.js）</button>' +
+      '<button type="button" class="wb-menu-pill' + (d.范围 === "页面" ? " active" : "") + '" data-menu-范围="页面">只给这一页（menu 属性）</button></div>';
+    if (d.范围 === "共用") {
+      h += '<label class="wb-field wb-menu-sys"><span class="wb-field__label">系统名 <span class="raw">菜单.js 的 title</span></span>' +
+        '<input type="text" data-menu-ctl="sysTitle" value="' + esc(d.title) + '" placeholder="例如：采购系统" autocomplete="off">' +
+        '<small class="wb-help">x-shell 不写 title 参数时，外壳左上角显示的就是这个名字。</small></label>';
+      if (外壳菜单.状态 === "读不出") h += '<div class="wb-error">菜单.js 读不出来，先在编辑器里修好再在这里改：' + esc(外壳菜单.错误 || "") + "</div>";
+    }
+    if (!d.菜单.length) h += '<div class="wb-empty wb-menu-empty">还没有菜单，加一项。</div>';
+    else h += '<div class="wb-menu-list">' + d.菜单.map(function (m, i) { return 菜单行HTML(m, i, d.菜单.length); }).join("") + "</div>";
+    h += '<div class="wb-menu-foot"><button type="button" class="wb-btn wb-btn--sm" data-menu-op="add">＋ 加一项</button>' +
+      (d.范围 === "共用" ? '<button type="button" class="wb-btn wb-btn--sm wb-btn--primary" data-menu-op="save"' + (外壳菜单改了吗() ? "" : " disabled") + ">保存菜单（所有页面生效）</button>" : "") +
+      "</div>";
+    h += d.范围 === "共用"
+      ? '<p class="wb-help" style="margin-top:8px">菜单.js 是所有页面共用的项目配置：保存只改 window.外壳 里的 menu 数组和 title，注释、缩进一字不动。</p>'
+      : '<p class="wb-help" style="margin-top:8px">只给这一页的菜单写成 x-shell 的 menu 属性（和手写一样的 JSON 数组），跟页面一起保存；删光就删掉这个属性。</p>';
+    return h;
+  }
+  function 渲染外壳菜单体(node) {
+    var 旧 = $("shellMenuBody");
+    if (!旧 || !selected || selected.node !== node) return;
+    if (外壳菜单草稿 && 外壳菜单草稿.范围 === "页面") {
+      /* 页面模式的草稿跟着 menu 属性走：撤销 / 重做把属性改回去了，卡上要跟得上；删光后属性没了就停在空状态 */
+      var 页 = 页面attr菜单(node);
+      if (页) 外壳菜单草稿.菜单 = clone(页);
+      else if (外壳菜单草稿.菜单.length) { 外壳菜单草稿 = 菜单草稿初值(node); }
+    }
+    /* 卡体重画时换掉整个节点：监听器跟着旧节点一起销毁，不会一层一层叠上去（叠上去的话上移会被连点两次又换回来） */
+    var body = document.createElement("div");
+    body.id = "shellMenuBody";
+    旧.parentNode.replaceChild(body, 旧);
+    body.innerHTML = 外壳菜单体HTML(node);
+    if (!外壳菜单草稿) return;   /* 还在「正在读取菜单…」 */
+    Array.prototype.forEach.call(body.querySelectorAll(".wb-menu-row"), function (row) {
+      var m = 外壳菜单草稿.菜单[Number(row.getAttribute("data-menu行"))];
+      if (!m) return;
+      var names = Object.keys(window.图标 || {});
+      T.填下拉(row.querySelector('[data-menu-ctl="icon"]'), [T.下拉选项("", "（不带图标）")].concat(names.map(function (nm) { return T.下拉选项(nm, 图表中文(nm)); })), String(m.icon || ""));
+      T.填下拉(row.querySelector('[data-menu-ctl="go"]'), [T.下拉选项("", "不跳转")].concat(跳转目标表().map(function (x) {
+        return T.下拉选项(x.页名, x.名称 && x.名称 !== x.页名 ? x.名称 + " · " + x.页名 : x.页名, x.页名, x.文件);
+      })), String(m.go || ""));
+    });
+    绑定外壳菜单体(body, node);
+    美化全部下拉(body);
+  }
+  /* 菜单卡上的一次编辑：页面模式写回 menu 属性（走预览 / 保存 / 改动日志那条路），共用模式只更新草稿和保存钮 */
+  function 绑定外壳菜单体(body, node) {
+    var d = 外壳菜单草稿;
+    function 项(e) {
+      var row = e.target.closest ? e.target.closest(".wb-menu-row") : null;
+      if (!row) return null;
+      var i = Number(row.getAttribute("data-menu行"));
+      return { i: i, m: d.菜单[i] };
+    }
+    function 存菜单属性() {
+      if (d.菜单.length) 写参数(node, "menu", JSON.stringify(d.菜单.map(整菜单项)));
+      else 写参数(node, "menu", "");   /* 删光了：属性一起删掉 */
+    }
+    function 改了(opts) {
+      d.编过 = true;
+      if (d.范围 === "页面") {
+        remember(true);
+        存菜单属性();
+        afterEdit(opts || { noInspector: true });
+        刷新active下拉(node);
+      } else {
+        var btn = body.querySelector('[data-menu-op="save"]');
+        if (btn) btn.disabled = !外壳菜单改了吗();
+      }
+    }
+    body.addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.tagName !== "SELECT" || !t.matches("[data-menu-ctl]")) return;
+      var it = 项(e);
+      if (!it || !it.m) return;
+      it.m[t.getAttribute("data-menu-ctl")] = t.value;
+      改了({ noInspector: true });
+    });
+    body.addEventListener("input", function (e) {
+      var t = e.target;
+      if (t.matches('[data-menu-ctl="title"]')) {
+        var it = 项(e);
+        if (!it || !it.m) return;
+        if (!t._hist) { remember(); t._hist = true; }
+        t.addEventListener("blur", function () { t._hist = false; }, { once: true });
+        it.m.title = t.value;
+        改了({ noInspector: true });
+      } else if (t.matches('[data-menu-ctl="sysTitle"]')) {
+        d.title = t.value;
+        d.编过 = true;
+        var btn = body.querySelector('[data-menu-op="save"]');
+        if (btn) btn.disabled = !外壳菜单改了吗();
+      }
+    });
+    body.addEventListener("click", function (e) {
+      var opBtn = e.target.closest ? e.target.closest("[data-menu-op]") : null;
+      if (!opBtn || opBtn.disabled) return;
+      var op = opBtn.getAttribute("data-menu-op");
+      if (op === "add") {
+        d.编过 = true;
+        d.菜单.push({ title: "", icon: "", go: "" });
+        if (d.范围 === "页面") { remember(true); 存菜单属性(); afterEdit({ inspector: true }); 刷新active下拉(node); }
+        else 渲染外壳菜单体(node);
+        return;
+      }
+      if (op === "save") { 保存共用菜单(node); return; }
+      var it = 项(e);
+      if (!it || !it.m) return;
+      if (op === "del") d.菜单.splice(it.i, 1);
+      else if (op === "up" || op === "down") {
+        var j = op === "up" ? it.i - 1 : it.i + 1;
+        if (j < 0 || j >= d.菜单.length) return;
+        var tmp = d.菜单[it.i]; d.菜单[it.i] = d.菜单[j]; d.菜单[j] = tmp;
+      } else return;
+      改了({ inspector: true });
+      if (d.范围 !== "页面") 渲染外壳菜单体(node);   /* 页面模式 inspector 重画已经把卡重画了 */
+    });
+    Array.prototype.forEach.call(body.querySelectorAll("[data-menu-范围]"), function (b) {
+      b.addEventListener("click", function () {
+        var 目标 = b.getAttribute("data-menu-范围");
+        if (!d || 目标 === d.范围) return;
+        remember(true);
+        d.编过 = true;
+        if (目标 === "页面") {
+          d.范围 = "页面";
+          if (d.菜单.length) 写参数(node, "menu", JSON.stringify(d.菜单.map(整菜单项)));
+          else 写参数(node, "menu", "");
+        } else {
+          写参数(node, "menu", "");   /* 切回共用：这一页不再带自己的 menu 属性，回到共用的那份 */
+          d.范围 = "共用";
+          d.title = 外壳菜单.title || "";
+          d.菜单 = clone(外壳菜单.菜单 || []);
+        }
+        afterEdit({ inspector: true });
+        say(目标 === "页面" ? "菜单已改成只给这一页（menu 属性），跟页面一起保存" : "已切回所有页面共用（菜单.js）");
+      });
+    });
+  }
+  /* 共用菜单存回 菜单.js：本地服务的 save-shell-menu，同一套安全约定（令牌、原文比对 409、写完记改动日志）。
+     保存后用响应里的文本当新的原文，预览重新载入（预览里的外壳菜单才会变） */
+  function 保存共用菜单(node) {
+    var d = 外壳菜单草稿;
+    if (!d || d.范围 !== "共用") return;
+    var token = 取页面令牌();
+    if (!token) { say("没有本地服务：请双击项目启动器后再打开本页；在启动器打开的窗口里才能保存菜单", true); T.提示("没有本地服务，不能直接保存菜单", "err"); return; }
+    var btn = $("shellMenuBody") ? $("shellMenuBody").querySelector('[data-menu-op="save"]') : null;
+    if (btn) btn.disabled = true;
+    window.fetch("/api/canvas/save-shell-menu", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-canvas-token": token },
+      body: JSON.stringify({ 原文: 外壳菜单.原文, title: trim(d.title), 菜单: d.菜单.map(整菜单项), 新建: 外壳菜单.状态 === "没有" }),
+    }).then(function (r) { return r.json().then(function (j) { return { 状态: r.status, j: j }; }); }).then(function (out) {
+      if (!out.j || !out.j.ok) {
+        if (out.状态 === 409) {
+          say("没有保存：菜单.js 在别处改过了，没有覆盖它的改动", true);
+          T.确认("菜单.js 在别处改过了", "这个文件被编辑器、agent 或同步改过，和拼页面打开时不一样。要放弃这里的菜单修改、重新载入文件吗？", "放弃修改并重新载入", true).then(function (重来) {
+            if (!重来) { if (btn) btn.disabled = false; return; }
+            外壳菜单草稿 = null;
+            载入外壳菜单().then(刷新外壳菜单卡);
+          });
+          return;
+        }
+        throw new Error((out.j && out.j.错误) || "服务返回失败");
+      }
+      外壳菜单 = { 状态: "读到", 原文: String(out.j.文本 || ""), title: trim(d.title), 菜单: clone(d.菜单.map(整菜单项)), 错误: "" };
+      say("菜单.js 已保存（所有页面共用）" + (out.j.日志 ? "，" + out.j.日志 : ""));
+      T.提示("菜单已保存，所有页面生效", "ok");
+      previewLoaded = false;
+      previewNow(true);
+      afterEdit({ inspector: true });   /* 重画面板：active 下拉的选项、保存钮的状态都跟着新菜单走 */
+    }).catch(function (err) {
+      say("菜单保存失败：" + (err && err.message ? err.message : err), true);
+      T.提示("菜单保存失败：" + (err && err.message ? err.message : err), "err");
+      if (btn) btn.disabled = false;
+    });
+  }
+  /* active（当前高亮项）的下拉：选项 = 当前生效菜单里各项的 title，可以「不写」；
+     菜单变了（改名字 / 保存共用菜单 / 切范围）就重填一遍选项，当前值还在就不动 */
+  function active下拉选项(node) {
+    var 见过 = {}, opts = [T.下拉选项("", "不写（没有高亮项）")];
+    生效菜单项(node).forEach(function (m, i) {
+      var t = m && m.title !== undefined && m.title !== null ? String(m.title) : "";
+      if (!t || 见过[t]) return;
+      见过[t] = true;
+      opts.push(T.下拉选项(t, "第 " + (i + 1) + " 项 · " + t));
+    });
+    return opts;
+  }
+  function 刷新active下拉(node) {
+    var card = $("tabContent") ? $("tabContent").querySelector("[data-active-card]") : null;
+    if (!card) return;
+    var sel = card.querySelector('[data-ctl="active"]');
+    var entry = 组件信息(node);
+    var rule = 规范规则(entry && entry.属性规则 && entry.属性规则.active ? entry.属性规则.active : {});
+    T.填下拉(sel, active下拉选项(node), 取参数(node, "active", rule).val, "（文件里现在写着的值）");
+    更新参数卡片值(card, node, "active", rule);
+  }
+  function active卡片HTML(node, rule) {
+    var info = 取参数(node, "active", rule);
+    var cn = 参数中文("active", rule);
+    return '<div class="prop-card" data-active-card data-prop-key="active">' +
+      '<div class="prop-card__head"><div><div class="prop-card__title">' + esc(cn) + ' <span class="badge">文字</span></div>' +
+      '<span class="prop-card__raw">参数名 · active</span></div>' +
+      '<button type="button" class="text-btn" data-reset' + (info.explicit ? "" : " hidden") + ">恢复默认</button></div>" +
+      '<div class="prop-control"><select data-ctl="active" aria-label="' + esc(cn) + '"></select></div>' +
+      (rule.说明 && rule.说明 !== cn ? '<p class="prop-card__help">' + esc(rule.说明) + "</p>" : "") +
+      '<div class="prop-value">' + 值行HTML("active", rule, info) + "</div></div>";
+  }
+  function 绑定active卡片(card, node, rule) {
+    var sel = card.querySelector('[data-ctl="active"]');
+    T.填下拉(sel, active下拉选项(node), 取参数(node, "active", rule).val, "（文件里现在写着的值）");
+    sel.addEventListener("change", function () {
+      remember(true);
+      写参数(node, "active", sel.value);
+      更新参数卡片值(card, node, "active", rule);
+      afterEdit({ noInspector: true });
+    });
+    var reset = card.querySelector("[data-reset]");
+    if (reset) reset.addEventListener("click", function () {
+      remember(true);
+      写参数(node, "active", rule.默认 !== undefined && rule.默认 !== "" ? String(rule.默认) : "");
+      afterEdit({ inspector: true });
+    });
+  }
+  /* x-shell 的参数 tab：菜单卡在最上面（这是外壳最主要的东西），后面还是 active / title / size 的参数卡，
+     只是 active 从文本框换成了下拉 */
+  function renderShellParams(host, node, entry, rawRules) {
+    var keys = Object.keys(rawRules).filter(function (k) { return k !== "menu"; });
+    var rules = {};
+    keys.forEach(function (k) { rules[k] = 规范规则(rawRules[k]); });
+    host.innerHTML = '<div class="callout" style="margin-bottom:10px">' + 图标("sliders", 14) +
+      "<span>外壳的菜单默认来自 <b>原型/组件/公共/菜单.js</b>（所有页面共用一份），下面这张菜单卡直接改；个别页面要不一样的菜单，就切到「只给这一页」。点选或输入立刻生效。</span></div>" +
+      '<section class="wb-card" id="shellMenuCard"><h3 class="wb-card__title">菜单 <span class="raw">原型/组件/公共/菜单.js · menu 属性</span></h3><div id="shellMenuBody"><div class="wb-empty">正在读取菜单…</div></div></section>' +
+      keys.map(function (k, i) {
+        if (k === "active") return active卡片HTML(node, rules[k]);
+        return 参数卡片HTML(node, k, rules[k], i);
+      }).join("");
+    Array.prototype.forEach.call(host.querySelectorAll("[data-prop-card]"), function (card) {
+      var i = Number(card.getAttribute("data-prop-card"));
+      var k = keys[i];
+      if (k) 绑定参数卡片(card, node, k, rules[k]);
+    });
+    var active卡 = host.querySelector("[data-active-card]");
+    if (active卡) 绑定active卡片(active卡, node, rules.active);
+    渲染外壳菜单体(node);
+  }
+
   function renderParamsTab(host, node) {
     var entry = 组件信息(node);
     if (entry) {
+      if (node.组件 === "x-shell") { renderShellParams(host, node, entry, entry.属性规则 || {}); return; }   /* 外壳：菜单卡 + active 下拉，menu 不再是 JSON 文本框 */
       var rawRules = entry.属性规则 || {}, keys = Object.keys(rawRules);
       if (!keys.length) { host.innerHTML = '<div class="wb-empty">这个组件没有可配置的参数。</div>'; return; }
       var rules = {}; keys.forEach(function (k) { rules[k] = 规范规则(rawRules[k]); });
       host.innerHTML = '<div class="callout" style="margin-bottom:10px">' + 图标("sliders", 14) + "<span>点选或输入就会立刻生效。每张卡片下面写着这个参数在文件里的真实写法；点「恢复默认」回到组件默认值。</span></div>" +
-        keys.map(function (k, i) { return 参数卡片HTML(node, k, rules[k], i); }).join("");
+        keys.map(function (k, i) {
+          if (k === "src" && 有数据规格(entry)) return src卡片HTML(node, rules[k]);   /* 数据来源不用手抄 id：下拉选块、或新建一份 */
+          return 参数卡片HTML(node, k, rules[k], i);
+        }).join("");
       Array.prototype.forEach.call(host.querySelectorAll("[data-prop-card]"), function (card) {
         var i = Number(card.getAttribute("data-prop-card")); 绑定参数卡片(card, node, keys[i], rules[keys[i]]);
       });
+      var src卡 = host.querySelector("[data-src-card]");
+      if (src卡) 绑定src卡片(src卡, node, rules.src);
       return;
     }
     var fields = 上下文字段(node);
@@ -2298,6 +2868,7 @@
   try { qp = new URLSearchParams(location.search).get("页") || ""; } catch (err) { qp = ""; }
   var wanted = qp.replace(/^\.\.\//, "");
   (async function 启动() {
+    载入外壳菜单().then(刷新外壳菜单卡);   /* 菜单.js 是项目配置，启动读一次；读完时菜单卡正开着就刷新它 */
     await 载入套件登记();
     buildLibrary();   /* 套件组件登记进来以后内容库才是全的 */
     var all = 索引页面();

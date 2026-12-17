@@ -232,13 +232,48 @@
       window.removeEventListener("resize", 关闭);
       window.removeEventListener("scroll", 滚动, true);
     }
+    /* 弹层的「活动范围」：按钮往上最近一个会裁剪内容的祖先（overflow 非 visible，比如右侧属性面板、
+       对话框、表格包裹层），用它和视口求出可视区间；一个都找不到就只用视口。
+       弹层是 position:fixed，不会被这些祖先裁掉，以前只按视口夹，弹层一宽（长选项撑到 420px）
+       就从面板左缘横出去压在画布上——面板越窄伸出去越多 */
+    function 可视区() {
+      var 左 = 8, 右 = window.innerWidth - 8;
+      var n = btn.parentNode;
+      while (n && n !== document.body && n.parentNode) {
+        var s = n.currentStyle || getComputedStyle(n);
+        if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+          var cr = n.getBoundingClientRect();
+          if (cr.right - cr.left >= 80) {
+            var 条 = n.offsetWidth - n.clientWidth;   /* 竖向滚动条占的宽：弹层别压在滚动条上 */
+            左 = Math.max(左, cr.left + 6);
+            右 = Math.min(右, cr.right - 条 - 6);
+          }
+          break;   /* 只看最近一层：更外层的裁剪容器只会更宽，夹最近的才贴合「它所在的容器」 */
+        }
+        n = n.parentNode;
+      }
+      if (右 - 左 < 80) { 左 = 8; 右 = window.innerWidth - 8; }   /* 容器几乎没宽（被折叠之类）时退回视口 */
+      return { 左: 左, 右: 右 };
+    }
     function 定位() {
       /* 先贴到 (0,0) 探测「固定定位真正的原点」：遇到 backdrop-filter / transform 这类
          会改写固定定位包含块的祖先时，probe 不在视口左上角，把差值补回去 */
-      pop.style.maxHeight = ""; pop.style.visibility = "hidden"; pop.style.left = "0px"; pop.style.top = "0px";
+      pop.style.maxHeight = ""; pop.style.minWidth = ""; pop.style.maxWidth = "";
+      pop.style.visibility = "hidden"; pop.style.left = "0px"; pop.style.top = "0px";
       var probe = pop.getBoundingClientRect();
       var offX = probe.left, offY = probe.top;
       var r = btn.getBoundingClientRect();
+      var 区 = 可视区();
+      var 右距 = 区.右 - r.left;
+      /* 弹层从按钮左缘往右展开：按钮右边放得下一个窄弹层（≥120px）时就地展开，最宽到容器右缘为止；
+         放不下才往左收。宽也按容器夹：容器比弹层的 180px 最小宽还窄时连最小宽一起压，不再横跨出去 */
+      if (右距 >= 120) {
+        pop.style.minWidth = Math.min(180, Math.max(96, 右距)) + "px";
+        pop.style.maxWidth = Math.max(96, Math.min(420, 右距)) + "px";
+      } else {
+        pop.style.minWidth = "96px";
+        pop.style.maxWidth = Math.max(96, Math.min(420, 区.右 - 区.左)) + "px";
+      }
       var 上方 = r.top - 6, 下方 = window.innerHeight - r.bottom - 6;
       var 高 = pop.offsetHeight;
       var 朝上 = 下方 < 高 && 上方 > 下方;      /* 下方放不下、且上方更宽裕时才朝上弹 */
@@ -246,7 +281,8 @@
       pop.style.maxHeight = Math.max(120, Math.min(288, 朝上 ? 上方 : 下方)) + "px";
       高 = pop.offsetHeight;
       var y = 朝上 ? Math.max(6, r.top - 6 - 高) : r.bottom + 6;
-      var x = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
+      var 宽 = pop.offsetWidth;
+      var x = 右距 >= 120 ? r.left : Math.max(区.左, Math.min(r.left, 区.右 - 宽));
       pop.style.left = (x - offX) + "px";
       pop.style.top = (y - offY) + "px";
       pop.style.visibility = "";

@@ -1,12 +1,14 @@
 {
   "标签": "x-banner",
   "分类": "模式",
-  "描述": "页内提示条。",
+  "描述": "顶部浮层提示条：固定浮在窗口顶部居中（不占页面布局、宽度随内容有上限，不铺满页宽），个别页面放全局提示用。",
   "属性规则": {
-    "tone": { "类型": "enum", "说明": "提示级别", "选项": ["info", "success", "warning", "danger"], "默认": "info" }
+    "tone": { "类型": "enum", "说明": "提示级别", "选项": ["info", "success", "warning", "danger"], "默认": "info" },
+    "placement": { "类型": "enum", "说明": "浮层位置", "选项": ["top", "bottom"], "默认": "top" },
+    "closable": { "类型": "boolean", "说明": "显示关闭按钮，点了整条隐藏" }
   },
   "插槽": [{ "名称": "", "说明": "提示文字" }],
   "免标识": true,
-  "可调项": ["tone"],
-  "用法": "<x-banner tone=\"warning\" data-note=\"提示条\">金额超过 5,000 元时需要财务总监审批。</x-banner>"
+  "可调项": ["tone", "placement", "closable"],
+  "用法": "<x-banner tone=\"warning\" closable data-note=\"提示条\">金额超过 5,000 元时需要财务总监审批。</x-banner>"
 }

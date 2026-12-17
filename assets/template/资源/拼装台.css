@@ -58,9 +58,11 @@ select{cursor:pointer;padding-right:30px;appearance:none;-webkit-appearance:none
 select.wb-raw-value,option.wb-raw-value{color:var(--warn);font-style:italic}
 
 /* ============ 美化下拉（原生 select 仍是事实源，外面包统一好看的自定义界面） ============ */
-.wb-select{position:relative}
+/* 包裹层和触发钮都允许收到容器以下（td、栅格列、窄面板里 width:100% 才真的等于容器宽，
+   不会被自身的内容或别的推挤伸出所在卡片） */
+.wb-select{position:relative;min-width:0;max-width:100%}
 .wb-select>select{display:none}
-.wb-select__btn{display:block;width:100%;min-height:36px;padding:7px 30px 7px 10px;border:1px solid var(--border-strong);border-radius:8px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235b6573' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--ink);font:inherit;font-size:13px;line-height:1.4;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-select__btn{display:block;width:100%;max-width:100%;min-width:0;min-height:36px;padding:7px 30px 7px 10px;border:1px solid var(--border-strong);border-radius:8px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235b6573' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--ink);font:inherit;font-size:13px;line-height:1.4;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-select__btn:hover{border-color:#aeb8c5}
 .wb-select__btn:focus-visible{border-color:var(--brand);box-shadow:0 0 0 3px rgba(37,99,235,.14);outline:none}
 .wb-select__btn.is-empty{color:#a0a8b4}
@@ -217,7 +219,9 @@ input[type=checkbox]{width:auto;min-height:0}
 .data-field{display:flex;flex-direction:column;gap:3px;min-width:0}
 .data-field>span{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px}
 .data-field .raw{font-family:var(--mono);font-size:10px}
-.data-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:7px}
+/* 轨道最小宽用 min(170px,100%)：容器（比如嵌了几层的虚线 data-nested）比 170px 还窄时轨道跟着收，
+   不再保持 170px 把里面的控件推出卡片边 */
+.data-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:7px}
 .data-items{display:flex;flex-direction:column;gap:8px;margin:4px 0 8px}
 .data-item{border:1px solid var(--border);border-radius:10px;padding:8px 10px 10px;background:#fff}
 .data-item__head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12px;color:var(--ink-2)}
@@ -694,3 +698,17 @@ input[type=checkbox]{width:auto;min-height:0}
 .wb-details > .two-col:first-of-type{margin-top:8px}
 .wb-details[open] summary + .two-col{margin-top:8px}
 .style-row select.ext-key{font-weight:600}
+
+/* 拼页面：外壳菜单卡（x-shell 的菜单在 菜单.js / menu 属性，右侧直接改）。只追加 wb-menu-* 这一组 */
+.wb-menu-range{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.wb-menu-pill{padding:4px 12px;border:1px solid var(--border-strong);border-radius:999px;background:#fff;color:var(--ink-2);font:inherit;font-size:12px;line-height:1.5;cursor:pointer;transition:all .12s}
+.wb-menu-pill:hover{border-color:var(--brand);color:var(--brand)}
+.wb-menu-pill.active{border-color:var(--brand);background:var(--brand);color:#fff}
+.wb-menu-sys{margin-bottom:10px}
+.wb-menu-list{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.wb-menu-row{display:grid;grid-template-columns:minmax(0,104px) minmax(0,1fr) minmax(0,1.25fr) auto;gap:6px;align-items:center}
+.wb-menu-row .wb-select,.wb-menu-row input,.wb-menu-row select{min-width:0;width:100%;max-width:100%}
+.wb-menu-row .wb-menu-title{min-height:34px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:8px;font:inherit;font-size:13px;color:var(--ink);background:#fff}
+.wb-menu-row .wb-menu-title:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(37,99,235,.14);outline:none}
+.wb-menu-ops{display:inline-flex;gap:2px;flex:0 0 auto}
+.wb-menu-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}

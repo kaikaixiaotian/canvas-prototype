@@ -83,7 +83,6 @@ const PAGE = `<!DOCTYPE html>
     <x-empty id="empty" icon="plus" title="还没有申请" desc="新建一张采购申请">
       <button class="btn btn--primary" id="empty-btn">新建申请</button>
     </x-empty>
-    <x-banner id="banner" tone="warning">金额超过 5,000 元需要总监审批</x-banner>
     <x-card title="手机顶栏"><x-nav id="nav" title="购物车" data-note="nav"><button slot="right" class="btn btn--ghost btn--sm" id="edit">编辑</button></x-nav></x-card>
     <x-card title="参数与数据写错时"><x-table id="bad-table" src="#bad-data"></x-table><x-table id="no-table" src="#nope"></x-table></x-card>
     <x-row id="gap7" gap="7" align="middle" justify="zzz"><span>a</span><span>b</span></x-row>
@@ -95,7 +94,11 @@ const PAGE = `<!DOCTYPE html>
 </x-dialog>
 <button class="btn" id="opener" data-open="dlg" style="position:fixed;right:8px;bottom:8px">打开弹窗</button>
 <x-dialog data-state="rejected" id="state-dlg" title="已驳回" width="600"><p id="state-body">驳回原因：预算不足</p></x-dialog>
-<x-banner data-state="warn" id="state-banner" tone="danger" style="position:fixed;top:0;left:0;right:0">状态：被驳回</x-banner>
+<!-- 提示条是固定顶部的浮层：写在 body 层（外壳之后，和状态浮层同一层），不再靠内联样式凑固定 -->
+<x-banner id="banner" tone="warning">金额超过 5,000 元需要总监审批</x-banner>
+<x-banner id="banner-bottom" tone="info" placement="bottom">这一条贴着窗口底部</x-banner>
+<x-banner id="banner-close" tone="success" closable>这一条可以关掉</x-banner>
+<x-banner data-state="warn" id="state-banner" tone="danger">状态：被驳回</x-banner>
 <script type="application/json" id="table-data">
 {
   "columns": [
@@ -147,6 +150,7 @@ function 探针() {
   const $ = (s) => document.querySelector(s);
   const txt = (s) => (($(s) || {}).textContent || "").replace(/\s+/g, " ").trim();
   const vis = (s) => { const el = $(s); if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return cs.display !== "none" && r.width > 0 && r.height > 0; };
+  const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: Math.round(r.left * 10) / 10, r: Math.round(r.right * 10) / 10, t: Math.round(r.top * 10) / 10, b: Math.round(r.bottom * 10) / 10, w: Math.round(r.width * 10) / 10 }; };
   const icons = Array.from(document.querySelectorAll("i[data-icon]"));
   const r7 = $("#gap7");
   return {
@@ -204,6 +208,18 @@ function 探针() {
     emptyIcon: !!$("#empty .x-empty__icon svg"),
     banner: txt("#banner.x-banner") || txt("#banner .x-banner"),
     bannerClass: ($("#banner .alert") || {}).className || "",
+    /* 提示条浮层量测：宿主标签自己是 fixed 浮层（和 x-dialog 同一个做法），量它的实际渲染位置 */
+    bannerPos: getComputedStyle($("#banner")).position,
+    bannerOffFlow: $("#banner").offsetParent === null,
+    bannerRect: rect($("#banner")),
+    bannerInShell: !!$("#banner").closest("x-shell"),
+    bannerTextIn: txt("#banner .x-banner"),
+    bannerCloseIn: !!$("#banner .x-banner"),
+    bottomPos: getComputedStyle($("#banner-bottom")).position,
+    bottomRect: rect($("#banner-bottom")),
+    closeBtn: !!$("#banner-close .x-banner__close svg"),
+    vw: innerWidth,
+    vh: innerHeight,
     badBand: txt("#bad-table .x-error"),
     nopeBand: txt("#no-table .x-error"),
     gap7: r7 ? getComputedStyle(r7).gap : null,
@@ -271,6 +287,15 @@ async function main() {
     check("x-desc 子元素：data-label 变成标签", r.descKids.join("|") === "申请人=张明|金额=3,200 元|状态=待审批", r.descKids.join("|"));
     check("x-empty：图标、标题、插槽里的按钮", r.emptyTitle === "还没有申请" && r.emptyBtn && r.emptyIcon);
     check("x-banner：按 tone 出 alert--warning", r.bannerClass.indexOf("alert--warning") !== -1 && r.banner.indexOf("总监审批") !== -1, r.bannerClass + " / " + r.banner);
+    /* 提示条是固定顶部的浮层：fixed、水平居中（左右留白相等 ≤1px）、贴顶 ≤20px、宽度不满页（< 100vw − 40px）、不在外壳里、不占页面布局 */
+    const 居中差 = Math.abs(r.bannerRect.l - (r.vw - r.bannerRect.r));
+    check("x-banner：固定顶部浮层（fixed、水平居中 ≤1px、贴顶 ≤20px、宽度不满页、不在外壳里、不占布局）",
+      r.bannerPos === "fixed" && r.bannerOffFlow && !r.bannerInShell && r.bannerTextIn.indexOf("总监审批") !== -1 &&
+      居中差 <= 1 && r.bannerRect.t <= 20 && r.bannerRect.w < r.vw - 40 && r.bannerRect.w >= 280,
+      JSON.stringify([r.bannerPos, r.bannerOffFlow, r.bannerInShell, 居中差, r.bannerRect]));
+    check("x-banner placement=bottom：贴底居中", r.bottomPos === "fixed" && Math.abs(r.bottomRect.l - (r.vw - r.bottomRect.r)) <= 1 && r.bottomRect.b >= r.vh - 20 && r.bottomRect.t > r.vh / 2,
+      JSON.stringify([r.bottomPos, r.bottomRect, r.vh]));
+    check("x-banner closable：右侧关闭钮填成了 svg", r.closeBtn);
     check("数据块没有列：原位显示提示带，不白屏", r.badBand.indexOf("columns") !== -1, r.badBand);
     check("数据块不存在：提示带", r.nopeBand.indexOf("nope") !== -1, r.nopeBand);
     check("参数写了没有的档位和对齐：回退默认（gap 7 → space-3，align middle → center，justify zzz → 起点对齐）", r.gap7 === "12px" && r.gap7Align === "center" && ["flex-start", "flow-start", "start", "normal"].indexOf(r.gap7Justify) !== -1, JSON.stringify([r.gap7, r.gap7Align, r.gap7Justify]));
@@ -320,10 +345,36 @@ async function main() {
     check("状态浮层盖在底页内容上（底页照常渲染，点中央落在弹窗上）", s.baseStill && s.dlgTop && s.dlgText.indexOf("已驳回") !== -1, JSON.stringify([s.baseStill, s.dlgTop]));
     await page.screenshot({ path: path.join(out, "套件冒烟-rejected.png"), fullPage: false });
 
+    /* 状态提示条：?scene=warn 时它按新样式（固定顶部浮层）显示，弹窗不显示 */
+    await page.goto(origin + "/原型/套件冒烟.html?scene=warn", { waitUntil: "load" });
+    await sleep(500);
+    const w = await page.evaluate(() => {
+      const el = document.querySelector("#state-banner");
+      const cs = getComputedStyle(el);
+      const rc = el.getBoundingClientRect();
+      const dlg = document.querySelector("#state-dlg");
+      return {
+        on: Array.from(document.querySelectorAll("[data-state-on]")).map((e) => e.id),
+        pos: cs.position, disp: cs.display,
+        rect: { l: rc.left, r: rc.right, t: rc.top, w: rc.width },
+        vw: innerWidth, dlgShown: getComputedStyle(dlg).display !== "none",
+      };
+    });
+    check("?scene=warn：状态提示条显示（固定顶部居中的浮层），弹窗不显示",
+      w.on.join() === "state-banner" && w.pos === "fixed" && w.disp !== "none" &&
+      Math.abs(w.rect.l - (w.vw - w.rect.r)) <= 1 && w.rect.t <= 20 && w.rect.w < w.vw - 40 && !w.dlgShown,
+      JSON.stringify(w));
+    await page.screenshot({ path: path.join(out, "套件冒烟-warn.png"), fullPage: false });
+
     /* 页面里没有的状态名：什么都不显示 */
     await page.goto(origin + "/原型/套件冒烟.html?scene=nope", { waitUntil: "load" });
     await sleep(300);
     check("?scene=页面里没有的名字：浮层都不显示", await page.evaluate(() => !document.querySelector("[data-state-on]")));
+
+    /* closable：点了关闭钮整条隐藏（状态浮层的隐藏机制不碰它：它没写 data-state） */
+    await page.click("#banner-close .x-banner__close");
+    await sleep(200);
+    check("x-banner closable：点关闭钮整条隐藏", await page.evaluate(() => { const el = document.querySelector("#banner-close"); return el.hidden === true && getComputedStyle(el).display === "none"; }));
 
     /* 手机档外壳 + x-nav */
     const mobilePage = `<!DOCTYPE html><html data-page-name="手机" data-page-size="390x844"><head><meta charset="utf-8"><link rel="stylesheet" href="组件/公共/令牌.css"><link rel="stylesheet" href="组件/公共/基础.css"><link rel="stylesheet" href="../资源/套件/套件.css"><script src="组件/公共/菜单.js"></script></head><body><x-shell size="mobile" active="首页"><x-nav title="购物车" data-note="nav"><button slot="right" class="btn btn--ghost btn--sm" id="edit">编辑</button></x-nav><x-card title="商品"><p>内容</p></x-card></x-shell><script src="组件/公共/图标.js"></script><script src="组件/公共/跳转.js"></script><script src="组件/公共/基础.js"></script><script src="../资源/套件/套件.js"></script></body></html>`;

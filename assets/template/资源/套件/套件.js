@@ -390,9 +390,17 @@
     if (btn) btn.addEventListener("click", function () { h.hidden = true; });
   }); } });
 
-  /* x-banner：页内提示条。tone 是 info / success / warning / danger；文字放默认插槽 */
+  /* x-banner：顶部浮层提示条。标签自己是浮层（套件.css），固定浮在窗口顶部居中，不占页面布局、宽度随内容有上限；
+     个别页面放全局提示用，别当页内的一块。tone 是 info / success / warning / danger；文字放默认插槽；
+     placement 是 top（默认）/ bottom（贴着窗口底部居中）；closable 显示右侧关闭钮，点了整条隐藏 */
   define("x-banner", class extends HTMLElement { connectedCallback() { var h = this; S.ready(h, function () {
-    S.mount(h, '<div class="alert alert--' + S.tone(h.getAttribute("tone"), "info") + ' x-banner"><slot></slot></div>');
+    var closable = S.bool(h.getAttribute("closable"), false);
+    S.mount(h,
+      '<div class="alert alert--' + S.tone(h.getAttribute("tone"), "info") + ' x-banner"><slot></slot>' +
+        (closable ? '<button type="button" class="x-banner__close" aria-label="关闭"><i data-icon="close"></i></button>' : "") +
+      '</div>');
+    var btn = h.querySelector(".x-banner__close");
+    if (btn) btn.addEventListener("click", function () { h.hidden = true; });
   }); } });
 
   /* x-tabs：选项卡。数据块 src="#id"：[{ title, value, go }]；active 是选中的那一项（value，或从 0 数的序号） */

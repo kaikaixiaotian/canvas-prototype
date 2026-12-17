@@ -16,6 +16,8 @@ const { chromium } = require("playwright");
 const 补丁 = require("../assets/template/资源/页面补丁.js");
 const 骨架 = require("../assets/template/资源/页面骨架.js");
 const JS对象 = require("../assets/template/资源/JS对象.js");
+const htmlRules = require("./lib/html-rules.js");
+const kitLib = require("./lib/kit.js");
 
 const WORK = path.resolve(process.argv[2] || path.join(__dirname, "../out/test-page-builder"));
 const results = [];
@@ -708,6 +710,459 @@ async function main() {
       check("拼清单打开、搜索全程无未捕获错误", 台错.length === 0, 台错.slice(0, 3).join("；"));
       await 台.close();
       fs.unlinkSync(文件);
+    }
+
+    /* ---------- 选择框不伸出容器：美化下拉的触发钮和弹层都不得超出所在卡片 / 虚线框 / 面板 ----------
+       用户反馈「部分组件的选择框存在超出范围问题」。量出来的根因有两处：
+       ① 弹层 position:fixed 不会被祖先裁剪，以前只按视口夹位置，长选项把弹层撑到 420px 时
+          就从右侧面板左缘横出去压在画布上（372 宽面板伸出 56px，280 宽伸出 148px）；
+       ② 数据编辑器的 .data-fields 栅格轨道最小 170px，容器（嵌了几层的虚线 data-nested）比
+          170px 还窄时轨道不跟着收，里面的下拉被推出卡片 ~11px。 */
+    {
+      /* 页内量取（字符串表达式）：面板的可视区间（让开滚动条）+ 每个触发钮和它所在容器的矩形 */
+      const 量取 = () => page.evaluate("(function() {" +
+        " function rect(e) { var r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }" +
+        " var insp = document.getElementById('inspector'); var ir = insp.getBoundingClientRect();" +
+        " var 钮们 = Array.prototype.map.call(document.querySelectorAll('#tabContent .wb-select__btn'), function (btn) {" +
+        "  var 容 = btn.closest('.prop-card') || btn.closest('.wb-card');" +
+        "  return { 文: btn.textContent.slice(0, 10), 钮: rect(btn), 容: 容 ? rect(容) : null };" +
+        " });" +
+        " return JSON.stringify({ 可视左: ir.left, 可视右: ir.right - (insp.offsetWidth - insp.clientWidth), 钮们: 钮们 });" +
+      "})()").then((s) => JSON.parse(s));
+      /* 点开第 序 个下拉量弹层，量完关掉 */
+      const 量弹层 = (序) => page.evaluate("(function() {" +
+        " var btn = document.querySelectorAll('#tabContent .wb-select__btn')[" + 序 + "]; if (!btn) return 'null';" +
+        " var pop = btn.parentNode.querySelector('.wb-select__pop');" +
+        " btn.click();" +
+        " function rect(e) { var r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }" +
+        " var insp = document.getElementById('inspector'); var ir = insp.getBoundingClientRect();" +
+        " var o = { 弹: rect(pop), 钮左: btn.getBoundingClientRect().left, 可视左: ir.left, 可视右: ir.right - (insp.offsetWidth - insp.clientWidth), 视宽: window.innerWidth, 视高: window.innerHeight };" +
+        " btn.click();" +
+        " return JSON.stringify(o);" +
+      "})()").then((s) => (s === "null" ? null : JSON.parse(s)));
+      const 钮都合规 = (数据) => 数据.钮们.length > 0 && 数据.钮们.every((b) => b.容 && b.钮.r <= b.容.r + 0.5 && b.钮.l >= b.容.l - 0.5);
+      const 弹层合规 = (o) => !!o && o.弹.l >= o.钮左 - 1 && o.弹.l <= o.钮左 + 1 &&   /* 左边和触发钮对齐（≤1px） */
+        o.弹.r <= o.可视右 + 0.5 && o.弹.l >= o.可视左 - 0.5 &&                        /* 不伸出面板可视区 */
+        o.弹.t >= -0.5 && o.弹.b <= o.视高 + 0.5 && o.弹.r <= o.视宽 + 0.5;            /* 完整落在视口里 */
+      /* 上面新建页面的检查把当前页切走了：回示例-首页再量 */
+      await 选(page.locator("#pageSelect"), 页);
+      await sleep(900);
+      const 回归预览 = await 等预览框('[data-note="member-table"] td[data-x-路径]');
+      if (!回归预览) throw new Error("回归段：预览画面没就绪");
+      await 按钮行().click(); await sleep(250);
+      await page.click('[data-tab="params"]'); await sleep(350);
+      const 参数372 = await 量取();
+      check("选择框不伸出容器：参数页签每个美化下拉的触发钮都在所在卡片里", 钮都合规(参数372), JSON.stringify(参数372).slice(0, 220));
+      const 跳转弹层372 = await 量弹层(0);
+      check("下拉弹层不伸出面板：跳转下拉的弹层左边和触发钮对齐、完整落在面板可视区和视口里（372 宽）", 弹层合规(跳转弹层372), JSON.stringify(跳转弹层372));
+      /* 面板拉窄再量（320 / 280）：面板越窄弹层伸出去越多，是用户截图里的场景 */
+      let 窄全过 = true, 窄细节 = "";
+      for (const 宽 of [320, 280]) {
+        await page.evaluate("document.querySelector('.pb-shell').style.gridTemplateColumns = '264px minmax(0,1fr) " + 宽 + "px'");
+        await sleep(250);
+        await 按钮行().click(); await sleep(200);
+        await page.click('[data-tab="params"]'); await sleep(300);
+        const 参数窄 = await 量取();
+        const 弹窄 = await 量弹层(0);
+        if (!钮都合规(参数窄) || !弹层合规(弹窄)) 窄细节 += " @" + 宽 + " 钮合规=" + 钮都合规(参数窄) + " 弹层=" + JSON.stringify(弹窄);
+        if (!钮都合规(参数窄) || !弹层合规(弹窄)) 窄全过 = false;
+      }
+      /* 内容页签：表格「列设置」里的对齐下拉（格子只有 130px 宽）+ 三层虚线嵌套里的下拉（容器比 170px 还窄，仍在 280 宽下量） */
+      await 行({ hasText: "数据表格" }).click(); await sleep(300);
+      await page.click('[data-tab="content"]'); await sleep(300);
+      await page.evaluate("(function () { var s = document.querySelector('#tabContent .data-cols-box summary'); if (s) s.click(); return true; })()");
+      await sleep(250);
+      const 列设置窄 = await 量取();
+      if (!钮都合规(列设置窄)) { 窄全过 = false; 窄细节 += " 列设置：" + JSON.stringify(列设置窄).slice(0, 160); }
+      const 对齐弹层窄 = await 量弹层(0);
+      if (!弹层合规(对齐弹层窄)) { 窄全过 = false; 窄细节 += " 对齐弹层：" + JSON.stringify(对齐弹层窄); }
+      await page.evaluate("(function() {" +
+        " var d = document.createElement('div'); d.id = 'sel回归探针';" +
+        " d.innerHTML = '<section class=\"wb-card\"><div class=\"data-fields\"><div class=\"data-nested\"><div class=\"data-fields\"><div class=\"data-nested\"><div class=\"data-fields\"><div class=\"data-nested\"><div class=\"data-fields\"><label class=\"data-field\"><span>状态</span><select id=\"sel回归C\"><option>在职</option><option>离职</option></select></label></div></div></div></div></div></div></div></section>';" +
+        " document.getElementById('tabContent').appendChild(d);" +
+        " window.工作台.美化下拉(document.getElementById('sel回归C'));" +
+        " return true;" +
+      "})()");
+      await sleep(150);
+      const 嵌套钮 = await page.evaluate("(function() {" +
+        " var btn = document.getElementById('sel回归C').parentNode.querySelector('.wb-select__btn');" +
+        " function rect(e) { var r = e.getBoundingClientRect(); return { l: Math.round(r.left * 10) / 10, r: Math.round(r.right * 10) / 10 }; }" +
+        " return JSON.stringify({ 钮: rect(btn), 卡: rect(btn.closest('.wb-card')), 框: rect(btn.closest('.data-nested')) });" +
+      "})()").then((s) => JSON.parse(s));
+      const 嵌套合规 = 嵌套钮.钮.r <= 嵌套钮.卡.r + 0.5 && 嵌套钮.钮.l >= 嵌套钮.卡.l - 0.5 && 嵌套钮.钮.r <= 嵌套钮.框.r + 0.5 && 嵌套钮.钮.l >= 嵌套钮.框.l - 0.5;
+      if (!嵌套合规) { 窄全过 = false; 窄细节 += " 嵌套：" + JSON.stringify(嵌套钮); }
+      await page.evaluate("document.querySelector('.pb-shell').style.gridTemplateColumns = ''");
+      await page.evaluate("(function () { var d = document.getElementById('sel回归探针'); if (d) d.remove(); return true; })()");
+      await sleep(200);
+      check("选择框不伸出容器：面板拉窄（320 / 280）后触发钮和弹层不伸出卡片 / 面板，列设置对齐下拉（窄格子）和三层虚线嵌套里的下拉也都在容器里", 窄全过, 窄细节.slice(0, 220));
+    }
+
+    /* ---------- 提示条浮层：x-banner 是固定顶部的浮层，不是页内的一块 ----------
+       用户反馈「提示条组件不该作为页内一块出现，应该是固定顶部等浮层，宽度也不该是整个页宽」：
+       新加的 x-banner 默认落在外壳之外的 body 层（和状态浮层同一层，不塞进外壳内容区）；
+       预览里它浮在顶部居中、宽度不满页；点它能选中，选框跟着它浮动的位置走
+       （预览桥用 outline 画框、画在元素自己的盒子上，fixed 元素不参与滚动换算，天然一致）；保存后写在外壳后面。 */
+    {
+      await page.click('[data-left-tab="insert"]'); await sleep(200);
+      await page.fill("#librarySearch", "x-banner"); await sleep(200);
+      const 卡 = page.locator("#palette .comp-card[data-tag='x-banner']");
+      if (!(await 卡.count())) throw new Error("组件库里找不到 x-banner");
+      await 卡.first().click();
+      await sleep(400);
+      /* 结构树里它在外壳后面（body 层），右侧选中的就是它 */
+      const 结构 = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll("#outline .outline-row"));
+        const i = rows.findIndex((r) => (r.getAttribute("title") || "").includes("x-banner"));
+        return { 有: i >= 0, 后面还有: i >= 0 && i < rows.length - 1, 选中: rows[i] ? rows[i].classList.contains("sel") : false };
+      });
+      check("新加提示条：结构树里落在外壳之后的 body 层，自动选中", 结构.有 && 结构.选中, JSON.stringify(结构));
+      /* 预览里：宿主标签自己是 fixed 浮层（和 x-dialog 同一个做法），浮在顶部居中、宽度不满页；
+         它的父级是 body（不在外壳内容区里），不占页面布局 */
+      const 预览 = await 等预览框("x-banner");
+      if (!预览) throw new Error("提示条段：预览画面没就绪");
+      const 浮层 = await 预览.evaluate(() => {
+        const b = document.querySelector("x-banner");
+        if (!b) return null;
+        const cs = getComputedStyle(b);
+        const rc = b.getBoundingClientRect();
+        return {
+          父: b.parentElement ? b.parentElement.tagName : "",
+          在外壳: !!b.closest("x-shell"),
+          pos: cs.position, zIndex: cs.zIndex,
+          l: Math.round(rc.left * 10) / 10, r: Math.round(rc.right * 10) / 10, t: Math.round(rc.top * 10) / 10, w: Math.round(rc.width * 10) / 10,
+          vw: innerWidth, vh: innerHeight,
+        };
+      });
+      check("新加提示条：预览里它是 fixed 浮层（父级是 body、在外壳之外），浮在顶部居中、宽度不满页",
+        !!浮层 && 浮层.父 === "BODY" && !浮层.在外壳 && 浮层.pos === "fixed" &&
+        Math.abs(浮层.l - (浮层.vw - 浮层.r)) <= 1 && 浮层.t <= 20 && 浮层.w < 浮层.vw - 40,
+        JSON.stringify(浮层));
+      /* 点它能选中，选框和它浮动的位置一致：预览桥把「画布预览选中」标在宿主上，宿主的盒子就是浮层的盒子 */
+      await 预览.locator("x-banner").click();
+      await sleep(400);
+      const 选中 = await 预览.evaluate(() => {
+        const el = document.querySelector(".画布预览选中");
+        if (!el) return null;
+        const rc = el.getBoundingClientRect();
+        return {
+          标: el.tagName, 路径: el.getAttribute("data-画布节点") || "",
+          l: Math.round(rc.left * 10) / 10, r: Math.round(rc.right * 10) / 10, t: Math.round(rc.top * 10) / 10, w: Math.round(rc.width * 10) / 10,
+          vw: innerWidth,
+        };
+      });
+      check("点提示条能选中（右侧面板认得组件 x-banner），选框和它浮动的位置一致（顶部居中那个盒子）",
+        (await page.locator("#nodeRaw").textContent()).includes("x-banner") && !!选中 && 选中.标 === "X-BANNER" &&
+        选中.t <= 20 && Math.abs(选中.l - (选中.vw - 选中.r)) <= 1 && 选中.w < 选中.vw - 40,
+        JSON.stringify([await page.locator("#nodeRaw").textContent(), 选中]));
+      /* 保存：新块写在 body 层（外壳之后），不是外壳内容区里 */
+      const [respB] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }),
+        page.click("#btnSave"),
+      ]);
+      const savedB = await respB.json();
+      const 盘B = fs.readFileSync(页文件, "utf8");
+      const 条 = 盘B.split("\n").filter((l) => l.includes("<x-banner"));
+      check("保存：提示条按 body 层缩进写在外壳后面（外壳之外只有这一条），服务端记了改动",
+        savedB.ok === true && 条.length === 1 && 条[0] === '<x-banner tone="info" placement="top"></x-banner>' &&
+        盘B.indexOf("<x-banner") > 盘B.indexOf("</x-shell>") && 盘B.indexOf("<x-banner") < 盘B.indexOf('<script type="application/json" id="'),
+        JSON.stringify([savedB.错误 || savedB.日志, 条]));
+    }
+
+    /* ---------- 新建数据块（2.4 补）：需要 src 的组件当场配一份新内容，不用先去页面文件里手写数据块 ----------
+       用户反馈「src 只能写已有内容，想加新内容做不到」。这一段切到 ⑨ 新建的「验收新页」（占位页：x-shell >
+       x-page-head + x-card，没有数据块），从组件库拖一张数据表格进画面：自动配上一份新数据块、src 指向它；
+       「参数」里 src 是下拉（已有块带简介 + ＋ 新建数据块 + 手写 #id）；新建的块保存时整段写进文件
+       （资源/页面补丁.js 的 数据块新增），改动日志记「新增」（标识 数据块:名字）；刷新重进编辑器还在。 */
+    {
+      const 新页文件 = path.join(WORK, "原型/验收新页.html");
+      const 占位原文 = fs.readFileSync(新页文件, "utf8");
+      /* 预览框要等它真的换到验收新页（并行跑测试时机器很忙，给足时间；等不到把现场状态带出来好排查） */
+      const 等新页框 = async (超次) => {
+        let fr = null;
+        for (let i = 0; i < (超次 || 200) && !fr; i += 1) {
+          fr = page.frames().find((f) => decodeURIComponent(f.url()).includes("__预览=") && decodeURIComponent(f.url()).includes("验收新页"));
+          if (fr) { try { if (!(await fr.locator('[data-note="content"]').count())) fr = null; } catch (e) { fr = null; } }
+          if (!fr) await sleep(200);
+        }
+        return fr;
+      };
+      const 现场 = async () => JSON.stringify({
+        页: await page.inputValue("#pageSelect").catch(() => ""),
+        框: page.frames().map((f) => decodeURIComponent(f.url()).split("?")[0].split("/").pop()).join(","),
+        脏: await page.locator("#saveState").textContent().catch(() => ""),
+        对话框: await page.locator(".wb-mask:not([hidden])").count(),
+      });
+      /* 切页时别的段落留下的未保存修改会弹确认：点「放弃修改并继续」（测试页面状态不需要保留） */
+      const 过确认 = async () => {
+        const ok钮 = page.locator('.wb-mask:not([hidden]) .wb-dialog [data-act="ok"]');
+        try { await ok钮.waitFor({ state: "visible", timeout: 2500 }); await ok钮.click(); await sleep(400); return true; }
+        catch (e) { return false; }
+      };
+      await page.fill("#librarySearch", ""); await sleep(150);
+      await 选(page.locator("#pageSelect"), "原型/验收新页.html");
+      await 过确认();
+      if (!(await 等新页框())) { await 过确认(); if (!(await 等新页框(100))) throw new Error("新数据块段：验收新页的预览画面没就绪 " + (await 现场())); }
+      await sleep(500);
+      /* ① 从组件库拖一张数据表格进画面：自动配上新数据块并选中，「内容」里直接是编辑器、焦点在第一格，体检没有报错 */
+      await page.click('[data-left-tab="insert"]'); await sleep(150);
+      const 表前 = await 计数("x-table");
+      const 拖卡片到新页 = async (cardSel, frameSel) => {
+        await page.evaluate((sel) => { const c = document.querySelector(sel); if (!c) throw new Error("找不到拖拽源 " + sel); c.scrollIntoView({ block: "center" }); const dt = new DataTransfer(); c.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt })); }, cardSel);
+        await sleep(140);
+        let fr = null;
+        for (let i = 0; i < 30 && !fr; i++) {
+          fr = page.frames().find((f) => decodeURIComponent(f.url()).includes("__预览=") && decodeURIComponent(f.url()).includes("验收新页"));
+          if (fr) { try { await fr.evaluate(() => 1); } catch (e) { fr = null; } }
+          if (!fr) await sleep(150);
+        }
+        if (!fr) throw new Error("新数据块段：预览画面还没就绪");
+        const 事件 = (a) => { const sel = a[0], t = document.querySelector(sel); if (!t) throw new Error("找不到落点 " + sel); const r = t.getBoundingClientRect(); const dt = new DataTransfer(); const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; let 后 = ""; a[1].forEach((n) => { t.dispatchEvent(new DragEvent(n, o)); 后 = t.className; }); return 后; };
+        await fr.evaluate(事件, [frameSel, ["dragenter", "dragover"]]);
+        await fr.evaluate(事件, [frameSel, ["drop"]]);
+        await page.evaluate((sel) => { const c = document.querySelector(sel); if (c) c.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true })); }, cardSel).catch(() => {});
+      };
+      await 拖卡片到新页(".comp-card[data-tag='x-table']", '[data-note="content"]');
+      await 等预览(page, (n) => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelectorAll("x-table").length === n + 1; }, 表前);
+      const 拖后 = await page.evaluate(() => {
+        const fr = document.getElementById("preview"), 表 = fr && fr.contentDocument ? fr.contentDocument.querySelector("x-table") : null;
+        return {
+          raw: document.getElementById("nodeRaw").textContent,
+          有编辑器: !!document.getElementById("dataEditor"),
+          焦点: document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-数据路径") : null,
+          src: 表 ? 表.getAttribute("src") : "",
+          报错: Array.prototype.map.call(document.querySelectorAll("#lint .err"), (e) => e.textContent).join("；"),
+        };
+      });
+      check("拖进数据表格：自动配上新数据块「数据表格」并选中它，src 指向它，「内容」直接是编辑器、焦点在第一格，体检没有报错",
+        拖后.raw === "组件 x-table" && 拖后.有编辑器 && 拖后.焦点 === "rows.0.name" && 拖后.src === "#数据表格" && 拖后.报错 === "", JSON.stringify(拖后));
+      /* ② 「参数」里 src 是下拉：本页已有的块（带简介）＋「＋ 新建数据块」＋ 手写 */
+      await page.click('[data-tab="params"]'); await sleep(250);
+      await page.waitForSelector("[data-src-card] select", { timeout: 5000, state: "attached" });   /* 原生 select 被美化下拉藏起来了，等到挂载就行 */
+      const src选项 = await page.locator("[data-src-card] select option").allTextContents();
+      check("「参数」的 src 是下拉：列出本页已有的块（带简介「表格 1 行」），还有「＋ 新建数据块」和手写",
+        (await page.locator("[data-src-card] select").inputValue()) === "#数据表格" && src选项.some((t) => t.includes("数据表格") && t.includes("表格 1 行")) &&
+        src选项.some((t) => t.includes("＋ 新建数据块")) && src选项.some((t) => t.includes("手写")), src选项.join(" | "));
+      /* ③ 选「＋ 新建数据块」→ 对话框起名 → 自动切到「内容」、焦点落在第一格 */
+      await 选(page.locator("[data-src-card] select"), "__新__"); await sleep(400);
+      await page.locator(".wb-mask:not([hidden]) .wb-dialog input").fill("销售数据");
+      await page.locator('.wb-mask:not([hidden]) .wb-dialog [data-act="ok"]').click(); await sleep(500);
+      const 建后 = await page.evaluate(() => {
+        const b = document.querySelector("[data-tab].active");
+        return {
+          tab: b ? b.getAttribute("data-tab") : "",
+          有编辑器: !!document.getElementById("dataEditor"),
+          标题: (document.querySelector("#dataEditor .raw") || {}).textContent || "",
+          焦点: document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-数据路径") : null,
+        };
+      });
+      check("选「＋ 新建数据块」起名创建：自动切到「内容」，新块 #销售数据 出现编辑器、焦点在第一格", 建后.tab === "content" && 建后.有编辑器 && 建后.标题.includes("销售数据") && 建后.焦点 === "rows.0.name", JSON.stringify(建后));
+      /* ④ 改一格、加一行（编辑器和画面同步） */
+      await page.fill('#dataEditor [data-数据路径="rows.0.name"]', "首单客户");
+      await waitPreview(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("首单客户"); });
+      await page.click('#dataEditor [data-数据操作="加行"]'); await sleep(450);
+      await page.fill('#dataEditor [data-数据路径="rows.1.name"]', "第二家客户");
+      await 等预览(page, (n) => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelectorAll("x-table tbody tr").length === n; }, 2);
+      /* ⑤ src 换一个块：先手写（文本框带着现在的值，写另一个已有块的 id），再切回下拉选 */
+      await page.click('[data-tab="params"]'); await sleep(200);
+      await 选(page.locator("[data-src-card] select"), "__写__"); await sleep(300);
+      const 手写框 = page.locator('[data-src-card] [data-ctl="src-text"]');
+      check("src 支持手写：切到手写出现文本框，带着现在写着的值", (await 手写框.count()) === 1 && (await 手写框.inputValue()) === "#销售数据", await 手写框.inputValue());
+      await 手写框.fill("#数据表格"); await sleep(400);
+      await page.click('[data-tab="content"]'); await sleep(250);
+      const 手写后 = await page.evaluate(() => ({ 标题: (document.querySelector("#dataEditor .raw") || {}).textContent || "", 行数: document.querySelectorAll("#dataEditor .data-grid tbody tr").length }));
+      check("手写 #id 指到另一个已有块：「内容」里换成那个块的编辑器（起步内容 1 行）", 手写后.标题.includes("#数据表格") && 手写后.行数 === 1, JSON.stringify(手写后));
+      await page.click('[data-tab="params"]'); await sleep(200);
+      await 选(page.locator("[data-src-card] select"), "#销售数据"); await sleep(400);
+      /* ⑥ 保存：两个数据块整段写进文件，数据块以外一个字节不变；体检（html-rules 的 kit 规则）不报「src 指向的数据块不存在」 */
+      const [resp4] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }),
+        page.click("#btnSave"),
+      ]);
+      const saved4 = await resp4.json();
+      await sleep(600);
+      const 盘后 = fs.readFileSync(新页文件, "utf8");
+      const 行前 = 占位原文.split("\n"), 行后 = 盘后.split("\n");
+      const 少 = 行前.filter((l) => 行后.indexOf(l) === -1);
+      const 多出 = 行后.filter((l) => 行前.indexOf(l) === -1);
+      const 多出应 = [
+        '<x-table empty="暂无数据" src="#销售数据"></x-table>',
+        '<script type="application/json" id="数据表格">',
+        "{",
+        '  "columns": [',
+        '    { "title": "名称", "key": "name" },',
+        '    { "title": "说明", "key": "desc" }',
+        "  ],",
+        '  "rows": [{ "name": "", "desc": "" }]',
+        "}",
+        "</script>",
+        '<script type="application/json" id="销售数据">',
+        "{",
+        '  "columns": [',
+        '    { "title": "名称", "key": "name" },',
+        '    { "title": "说明", "key": "desc" }',
+        "  ],",
+        '  "rows": [',
+        '    { "name": "首单客户", "desc": "" },',
+        '    { "name": "第二家客户", "desc": "" }',
+        "  ]",
+        "}",
+        "</script>",
+      ];
+      const 排 = (a) => a.slice().sort();
+      check("保存：两个数据块整段写进文件（自动配的 + 新建的），只增不减：原有每一行一字不动，多出来的只有表格那一行和两个数据块",
+        saved4.ok === true && 少.length === 0 && JSON.stringify(排(多出)) === JSON.stringify(排(多出应)),
+        saved4.错误 || ("少了：" + JSON.stringify(少) + "；多出：" + JSON.stringify(多出)));
+      let 体检OK = false, 体检细节 = "";
+      try {
+        const ctx = htmlRules.上下文(WORK, kitLib.loadKit(WORK));
+        const kit错 = htmlRules.检查页面(盘后, ctx, 页).filter((p) => p.级别 === "错误" && p.规则.indexOf("kit.data") === 0);
+        体检OK = kit错.length === 0;
+        体检细节 = JSON.stringify(kit错.slice(0, 3));
+      } catch (err) { 体检细节 = "体检跑不了：" + String(err && err.message || err); }
+      check("保存：新块紧跟在外壳后面（脚本之前、组件用法示例的位置，短的一行写一行），体检 kit 规则不报「src 指向的数据块不存在」",
+        /<\/x-shell>\n<script type="application\/json" id="数据表格">\n\{\n  "columns": \[\n    \{ "title": "名称", "key": "name" \},\n    \{ "title": "说明", "key": "desc" \}\n  \],\n  "rows": \[\{ "name": "", "desc": "" \}\]\n\}\n<\/script>\n<script type="application\/json" id="销售数据">/.test(盘后) && 体检OK,
+        体检细节 || "落点或写法不对");
+      const 日志4 = 补丁.读日志(fs.readFileSync(path.join(WORK, "页面改动.js"), "utf8"));
+      const 条4 = ((日志4 && 日志4.改动) || []).filter((e) => e.文件 === "原型/验收新页.html");
+      check("改动日志：自动配的块、新建的块、拖进来的表格各记一条「新增」（数据块按标识 数据块:名字），每条都核对生效",
+        条4.some((e) => e.字段 === "新增" && e.标识 === "数据块:数据表格") && 条4.some((e) => e.字段 === "新增" && e.标识 === "数据块:销售数据") &&
+        条4.some((e) => e.字段 === "新增" && e.标识.indexOf("数据块:") !== 0) &&
+        条4.length > 0 && 条4.every((e) => 补丁.核对(盘后, e).状态 === "生效"), JSON.stringify(条4.map((e) => [e.编号, e.字段, e.标识, e.新值, 补丁.核对(盘后, e).状态])));
+      const 索引4 = fs.readFileSync(path.join(WORK, "页面索引.js"), "utf8");
+      check("保存后页面索引的「改动」段也记到新页上", /改动: \{/.test(索引4) && /"原型\/验收新页\.html": \d+,/.test(索引4), 索引4.split("\n").filter((l) => l.includes("验收新页") || l.includes("改动")).join(" | "));
+      /* ⑦ 刷新重进：组件还指着新建的数据块，编辑器还在、改过的两行也在（重载后地址参数是示例-首页，切回验收新页再验） */
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelector("[data-画布节点]"); }, null, { timeout: 20000 });
+      await sleep(700);
+      await 选(page.locator("#pageSelect"), "原型/验收新页.html");
+      await 过确认();
+      if (!(await 等新页框())) { await 过确认(); if (!(await 等新页框(100))) throw new Error("新数据块段：重进后验收新页的预览画面没就绪 " + (await 现场())); }
+      await sleep(400);
+      await page.locator('#outline .outline-row[title^="组件 x-table"]').first().click(); await sleep(400);
+      await page.click('[data-tab="content"]'); await sleep(250);
+      const 重进 = await page.evaluate(() => ({
+        raw: document.getElementById("nodeRaw").textContent,
+        有编辑器: !!document.getElementById("dataEditor"),
+        首格: (document.querySelector('#dataEditor [data-数据路径="rows.0.name"]') || {}).value || "",
+        行数: document.querySelectorAll("#dataEditor .data-grid tbody tr").length,
+      }));
+      check("刷新重进：组件还指着新建的数据块，编辑器还在、改过的两行也在", 重进.raw === "组件 x-table" && 重进.有编辑器 && 重进.首格 === "首单客户" && 重进.行数 === 2, JSON.stringify(重进));
+      /* 收尾：切回示例-首页，把页面还给后面的段落 */
+      await 选(page.locator("#pageSelect"), 页);
+      await 过确认();
+      await sleep(600);
+      await 等预览框('[data-note="member-table"]');
+    }
+
+    /* ---------- 外壳菜单 ---------- */
+    /* x-shell 的菜单过去只在 菜单.js 里（模板自带两项示例，谁也改不了）。现在选中外壳 → 参数里有菜单卡：
+       加一项（图标 / 目标页用下拉）、上移、改名 → 保存到 菜单.js（只动数组，注释缩进原样，改动日志记到菜单.js）；
+       切「只给这一页」写成 menu 属性、菜单.js 不动；删光属性删掉；菜单.js 在别处改过 → 保存被拒（409）。 */
+    {
+      const 菜单文件 = path.join(WORK, "原型/组件/公共/菜单.js");
+      const 菜单原文 = fs.readFileSync(菜单文件, "utf8");
+      const 数组段 = (t) => { const m = t.match(/menu: \[[\s\S]*?\n  \],/); return m ? m[0] : ""; };
+      const 旧段 = 数组段(菜单原文);
+      if (!旧段) throw new Error("模板 菜单.js 里找不到 menu 数组段");
+      await 选(page.locator("#pageSelect"), 页); await sleep(900);
+      await 选结构行("组件 x-shell");
+      await page.click('[data-tab="params"]'); await sleep(250);
+      await page.waitForSelector("#tabContent .wb-menu-row", { timeout: 8000 });
+      const 行题 = () => page.evaluate(() => Array.from(document.querySelectorAll('#tabContent .wb-menu-row [data-menu-ctl="title"]')).map((x) => x.value));
+      check("选中外壳：参数里有菜单卡，默认范围「所有页面共用」，列出 菜单.js 的两项（不再有 menu 的 JSON 文本框）",
+        (await 行题()).join() === "首页,成员管理" && await page.evaluate(() => document.querySelector('#tabContent [data-menu-范围="共用"]').classList.contains("active")) &&
+        (await page.locator('#tabContent [data-prop-key="menu"]').count()) === 0, (await 行题()).join());
+      check("active（当前高亮项）是下拉：选项带「不写」和当前菜单各项的名字", await page.evaluate(() => {
+        const c = document.querySelector("#tabContent [data-active-card]"), s = c && c.querySelector('[data-ctl="active"]');
+        return !!s && s.tagName === "SELECT" && Array.from(s.options).some((o) => o.value === "") && Array.from(s.options).some((o) => o.textContent.includes("成员管理"));
+      }));
+      /* 加一项（图标 / 名字 / 目标页都用下拉或文本选）、上移、改名 → 保存到 菜单.js */
+      await page.click('#tabContent [data-menu-op="add"]'); await sleep(250);
+      await page.waitForFunction(() => document.querySelectorAll("#tabContent .wb-menu-row").length === 3, null, { timeout: 5000 }).catch(() => {});
+      const 新行 = page.locator("#tabContent .wb-menu-row").last();
+      await 选(新行.locator('[data-menu-ctl="icon"]'), "home");
+      await 选(新行.locator('[data-menu-ctl="go"]'), "示例-详情");
+      await 新行.locator('[data-menu-ctl="title"]').fill("帮助中心");
+      await sleep(400);
+      await 新行.locator('[data-menu-op="up"]').click(); await sleep(300);
+      await page.locator("#tabContent .wb-menu-row").nth(2).locator('[data-menu-ctl="title"]').fill("团队成员");
+      await sleep(300);
+      const 顺序卡 = await 行题();
+      check("菜单卡：加一项（图标 / 目标页用下拉选）、上移、改名，卡上的顺序和名字跟着变", 顺序卡.join() === "首页,帮助中心,团队成员", 顺序卡.join());
+      const [resp菜单] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/canvas/save-shell-menu"), { timeout: 15000 }),
+        page.click('#tabContent [data-menu-op="save"]'),
+      ]);
+      const j菜单 = await resp菜单.json();
+      await sleep(600);
+      const 菜单新文 = fs.readFileSync(菜单文件, "utf8");
+      const 新段 = 数组段(菜单新文);
+      const 读回 = JS对象.读取(菜单新文, "外壳");
+      const 除段与标题 = (t) => t.replace(数组段(t), "").replace(/title: "[^"]*"/, 'title: "X"');
+      check("保存菜单：菜单.js 只动了 window.外壳 的 menu 数组（注释、title 行、缩进一字不动），还能按数据读出来",
+        resp菜单.status() === 200 && j菜单.ok === true && 新段 !== 旧段 && 新段.includes("帮助中心") && 除段与标题(菜单新文) === 除段与标题(菜单原文) && !!读回.ok,
+        (j菜单.错误 || "") + " " + (读回 && 读回.错误 ? 读回.错误 : ""));
+      check("保存菜单：数组内容对（首页 / 帮助中心在第 2 位带图标和跳转 / 团队成员），改动日志记到 菜单.js 上",
+        !!读回.ok && 读回.值.menu.length === 3 && 读回.值.menu[1].title === "帮助中心" && 读回.值.menu[1].go === "示例-详情" && 读回.值.menu[1].icon === "home" && 读回.值.menu[2].title === "团队成员" && 读回.值.title === "示例系统" &&
+        ((补丁.读日志(fs.readFileSync(path.join(WORK, "页面改动.js"), "utf8")).改动) || []).some((e) => e.文件 === "原型/组件/公共/菜单.js" && e.字段 === "菜单" && e.标识 === "window.外壳"),
+        JSON.stringify(读回.ok ? 读回.值.menu : 读回.错误));
+      await 等预览(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && Array.from(fr.contentDocument.querySelectorAll(".x-shell__item .x-shell__label")).some((x) => x.textContent === "帮助中心"); });
+      const 预览菜单 = await page.evaluate(() => Array.from(document.getElementById("preview").contentDocument.querySelectorAll(".x-shell__item .x-shell__label")).map((x) => x.textContent));
+      check("保存后预览里的外壳菜单立刻更新（三项、含新加的帮助中心）", 预览菜单.join() === "首页,帮助中心,团队成员", 预览菜单.join());
+      /* 切「只给这一页」：写成 x-shell 的 menu 属性，菜单.js 不动 */
+      await page.click('#tabContent [data-menu-范围="页面"]'); await sleep(400);
+      await 等预览(page, () => { const fr = document.getElementById("preview"); const s = fr && fr.contentDocument && fr.contentDocument.querySelector("x-shell"); return s && s.getAttribute("menu"); });
+      const 页属性 = await previewAttrs(page, "x-shell");
+      const 属性三项 = (() => { try { return JSON.parse(页属性.menu).length === 3; } catch (err) { return false; } })();
+      check("切「只给这一页」：三项菜单写进 x-shell 的 menu 属性（JSON 数组，和手写一样），菜单.js 一个字节没动",
+        页属性 && typeof 页属性.menu === "string" && 属性三项 && fs.readFileSync(菜单文件, "utf8") === 菜单新文, String(页属性 && 页属性.menu).slice(0, 120));
+      /* 删光：属性一起删掉，卡上显示「还没有菜单，加一项」（不塞预置项） */
+      for (let k = 0; k < 3; k += 1) {
+        await page.click("#tabContent .wb-menu-row [data-menu-op=\"del\"]"); await sleep(350);
+      }
+      await 等预览(page, () => { const fr = document.getElementById("preview"); const s = fr && fr.contentDocument && fr.contentDocument.querySelector("x-shell"); return s && !s.hasAttribute("menu"); });
+      const 属性没了 = await previewAttrs(page, "x-shell");
+      check("删光：menu 属性从页面上删掉，菜单卡显示「还没有菜单，加一项」",
+        属性没了 && !("menu" in 属性没了) && (await page.locator("#tabContent .wb-menu-empty").textContent()).includes("还没有菜单") && (await page.locator("#tabContent .wb-menu-row").count()) === 0, JSON.stringify(属性没了 && 属性没了.menu));
+      /* 菜单.js 在别处改过：保存被拒（409），有提示，磁盘上的改动原样保留 */
+      const 盘上3 = fs.readFileSync(菜单文件, "utf8");
+      await page.click('#tabContent [data-menu-范围="共用"]'); await sleep(400);
+      await page.waitForSelector("#tabContent .wb-menu-row", { timeout: 5000 });
+      fs.writeFileSync(菜单文件, 盘上3 + "\n/* 别处改过 */\n", "utf8");
+      await page.locator("#tabContent .wb-menu-row").first().locator('[data-menu-ctl="title"]').fill("别处改的首页");
+      await sleep(250);
+      const [resp409] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/canvas/save-shell-menu"), { timeout: 15000 }),
+        page.click('#tabContent [data-menu-op="save"]'),
+      ]);
+      await sleep(400);
+      check("菜单.js 在别处改过：保存被拒（409），磁盘上的改动原样保留", resp409.status() === 409 && fs.readFileSync(菜单文件, "utf8").includes("别处改过"), resp409.status());
+      check("拼页面说明原因，并问要不要放弃修改重新载入菜单", (await page.locator("#status").textContent()).includes("别处改过") && (await page.locator(".wb-dialog .wb-dialog__title").allTextContents()).some((t) => t.includes("菜单.js")), await page.locator("#status").textContent());
+      await page.locator('.wb-dialog [data-act="cancel"]').first().click().catch(() => {});
+      await sleep(200);
+      fs.writeFileSync(菜单文件, 盘上3, "utf8");
+    }
+
+    /* ---------- 点一下添加：之前没选中任何块时，右侧要从「页面设置」切到新块的属性 ----------
+       放入 只重画块属性面板的内容，面板的显示 / 隐藏只在 renderInspector 里换：从「没选中」加第一块时，
+       结构树里新块是选中的，右边却还停在页面设置。以前的检查都读隐藏的 DOM，一直没暴露。 */
+    {
+      const 放行 = (d) => d.accept();
+      page.on("dialog", 放行);   /* 前面留下的未保存修改会让刷新弹确认，直接放行 */
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelector("[data-画布节点]"); }, null, { timeout: 20000 });
+      page.off("dialog", 放行);
+      await sleep(700);
+      const 没选中 = await page.evaluate(() => ({ 页: !document.getElementById("pagePanel").hidden, 块: !document.getElementById("nodePanel").hidden }));
+      await page.click('[data-left-tab="insert"]'); await sleep(200);
+      await page.fill("#librarySearch", "x-stat"); await sleep(200);
+      const 统计卡 = page.locator("#palette .comp-card[data-tag='x-stat']");
+      if (!(await 统计卡.count())) throw new Error("组件库里找不到 x-stat");
+      await 统计卡.first().click();
+      await sleep(500);
+      const 加后 = await page.evaluate(() => ({ 页: !document.getElementById("pagePanel").hidden, 块: !document.getElementById("nodePanel").hidden, raw: document.getElementById("nodeRaw").textContent }));
+      check("从没选中任何块的状态点一下添加：右侧从「页面设置」切到新加的块的属性（面板真的可见，不只是隐藏的 DOM 里有）",
+        没选中.页 && !没选中.块 && 加后.块 && !加后.页 && 加后.raw === "组件 x-stat", JSON.stringify([没选中, 加后]));
     }
 
     check("全程无未捕获错误", errors.length === 0, errors.slice(0, 3).join("；"));

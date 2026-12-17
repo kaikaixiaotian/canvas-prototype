@@ -78,6 +78,8 @@
                                                                      /原型/<名>.html?__预览=<编号> 返回它（不落盘）
        GET  /api/canvas/pages        （请求头带令牌）                → { ok, 页面: [{ 文件, 名称 }] }：现扫 原型/ 和 标注/，
                                                                      拼清单据此列出还没进 页面索引.js 的新页面
+       POST /api/canvas/save-shell-menu { 原文, title, 菜单, 新建? }  → 写 原型/组件/公共/菜单.js（只换 window.外壳
+                                                                     里的 menu 数组和 title 字面量，原文对不上 409）、记 页面改动.js
        细节见各处理函数前的注释。
 
    线上运行模式（环境变量 CANVAS_DATA_DIR 非空时启用；部署到 ZCode Sites 用）：
@@ -121,6 +123,10 @@ try {
   pagePatch = require("./页面补丁.js");
   分词 = require("./页面分词.js");
 } catch (err) { pagePatch = null; 分词 = null; }
+/* JS 对象字面量解析：外壳菜单接口写完 菜单.js 后按数据读一遍，确认 window.外壳 没被写坏。
+   同样不拦启动：缺了只是少一道写后核对。 */
+let jsObject = null;
+try { jsObject = require("./JS对象.js"); } catch (err) { jsObject = null; }
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -195,6 +201,7 @@ function listenSafePort(server, attempts) {
    覆盖层没有该文件再回项目根。 */
 function 是覆盖路径(rel) {
   return rel === "/页面清单.js" || rel === "/页面索引.js" || rel === "/页面改动.js" ||
+    rel === "/原型/组件/公共/菜单.js" ||
     /^\/原型\/[^\/]+\.page\.js$/.test(rel) || /^\/原型\/[^\/]+\.html$/.test(rel);
 }
 
@@ -575,6 +582,10 @@ if (require.main === module) {
         handlePageList(req, res);             /* 2.4：列目录里现有的页面文件，拼清单据此显示没进索引的新页面 */
         return true;
       }
+      if (pathname === "/api/canvas/save-shell-menu") {
+        handleShellMenuSave(req, res);        /* 2.4：拼页面写外壳菜单（原型/组件/公共/菜单.js，只换 window.外壳 里的 menu / title） */
+        return true;
+      }
       if (pathname === "/api/notes" || pathname.startsWith("/api/notes/")) {
         handleNotesApi(req, res, pathname);   /* 笔记接口：自己回响应（含 403 / 404 / 405），绝不落回静态文件 */
         return true;
@@ -806,7 +817,8 @@ if (require.main === module) {
 
   /* 2.3：POST /api/canvas/save-page —— 页面拼装台写 HTML 页（轻改：文字 / 外观 / 参数 / 属性 / 标识；
      2.4 起加上拼装：加内容 / 删除 / 挪动 / 状态浮层，改动列表里多出 删除、拼装 两种，老块原文本整段搬；
-     2.4 起加上数据块：x-table 这类组件的内容在 <script type="application/json"> 里，改动列表里的 数据块 一种只换那一段内容）。
+     2.4 起加上数据块：x-table 这类组件的内容在 <script type="application/json"> 里，改动列表里的 数据块 一种只换那一段内容；
+     2.4 补：拼页面当场新建的数据块走 数据块新增，整段 <script> 插进文件（落点见 资源/页面补丁.js 的 数据块新增一处）。
      安全边界：Origin → 令牌 → POST → ≤ 2 MB → 文件只允许 原型/<名称>.html → 拒绝符号链接 / 目录逃逸 → 原子写。
      两种请求：
        新建  { 文件, 内容, 新建: true }   同名页面（.html / .page.js）已存在就 409，不覆盖
@@ -1128,6 +1140,12 @@ if (require.main === module) {
           }
           记一条(标识, 标签, 行, 字段, 值文本(d.原值), 值文本(d.新值));
         });
+      } else if (op.类型 === "数据块新增") {
+        /* 拼页面新建的数据块（2.4 补）：记一条「新增」（标识 数据块:<id>，核对看这一块还在不在、还是不是合法 JSON）。
+           标签 / 行取引用它的组件；同一遍里才加进来的组件也能对上（改动列表先拼装后数据块，doc 是改后的文本） */
+        const did = String(op.块);
+        const 用 = doc.元素.find((x) => x.标签 !== "script" && String(x.属性.src || "") === "#" + did);
+        记一条("数据块:" + did, 用 ? 用.标签 : "数据块", 用 ? 用.行 : 0, { 字段: "新增" }, "", "数据块");
       } else {
         const 字段 = 改动字段(op);
         if (!字段) continue;
@@ -1261,6 +1279,296 @@ if (require.main === module) {
     }).catch((err) => {
       sendJson(res, err && err.超限 ? 413 : 400, { ok: false, 错误: err && err.超限 ? "页面超过 2 MB" : "请求体读取失败：" + (err && err.message ? err.message : err) });
     });
+  }
+
+  /* ---------- 2.4：POST /api/canvas/save-shell-menu —— 拼页面写外壳菜单（原型/组件/公共/菜单.js） ----------
+     x-shell 的菜单默认所有页面共用，配置在 菜单.js 的 window.外壳 里；拼页面右侧的菜单卡改完存这里。
+     只替换 window.外壳 里的 menu 数组和 title 字符串两个字面量（模板风格：一行一项、双引号、尾逗号），
+     注释、缩进、其余字节原样不动；项目里没有 菜单.js 时按模板的写法新建一份（同样的说明注释）。
+     安全边界同其它 /api/canvas/*：Origin → 令牌 → POST → ≤ 512 KB；落点固定这一个文件（线上模式写数据目录覆盖层），
+     原文 和磁盘对不上 409（别处改过，不覆盖）；写完后把这次改动记进 页面改动.js（文件是 菜单.js：核对按页面元素做，
+     这类记录只做记录，lint-2 的用户改动核对会跳过非页面文件）。 */
+
+  /* 没有菜单.js 的项目第一次保存时按模板的写法新建（说明注释和模板的 菜单.js 一致） */
+  const 菜单模板头 = [
+    "/* ============================================================",
+    "   外壳菜单：套件外壳（资源/套件/ 的 x-shell）读这里，所有页面共用一份。",
+    "   换菜单、改名字、改跳转只改这个文件，不用动组件代码。",
+    "   每一项：icon 图标名（原型/图标/ 下的 svg 文件名）、title 菜单名、",
+    "          go 目标页名（页面文件名去掉扩展名，如 原型/首页.html → go: \"首页\"；页面要在 页面清单.js 里）。",
+    "   ============================================================ */",
+  ].join("\n") + "\n";
+
+  /* 定位 window.外壳 = { … } 里的 menu 数组和 title 字符串：只做文本定位、不执行文件。
+     跳过字符串（单双引号 + 转义、模板串）和两种注释，按 {} [] () 配对找字面量边界。
+     返回 { ok, 对象起点, menu起点, menu终点, title起点, title终点, 行 }：区间都是 [起, 终)，menu终点在 "]" 之后，
+     title起点/终点是含引号的整个字符串字面量；找不到 / 没闭合返回 { ok: false, 错误 }。 */
+  function 跳过注释空白(s, i) {
+    for (;;) {
+      while (i < s.length && /\s/.test(s[i])) i += 1;
+      if (s[i] === "/" && s[i + 1] === "/") { const e = s.indexOf("\n", i); i = e === -1 ? s.length : e; continue; }
+      if (s[i] === "/" && s[i + 1] === "*") { const e = s.indexOf("*/", i + 2); i = e === -1 ? s.length : e + 2; continue; }
+      return i;
+    }
+  }
+  /* i 在引号上：返回闭引号之后的位置（转义的引号不算闭）；没有闭合就停在换行 / 结尾，让上层当错误处理 */
+  function 跳字符串(s, i) {
+    const q = s[i];
+    i += 1;
+    while (i < s.length) {
+      if (s[i] === "\\") { i += 2; continue; }
+      if (s[i] === q) return i + 1;
+      if (s[i] === "\n" && q !== "`") return i;
+      i += 1;
+    }
+    return i;
+  }
+  /* i 在 { [ ( 上：返回配对的闭符号之后的位置；字符串、注释照跳；找不到闭合返回 -1 */
+  function 跳配对(s, i) {
+    const 开 = s[i], 闭 = 开 === "{" ? "}" : 开 === "[" ? "]" : ")";
+    let 深 = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '"' || c === "'" || c === "`") { i = 跳字符串(s, i); continue; }
+      if (c === "/" && (s[i + 1] === "/" || s[i + 1] === "*")) {
+        const e = s[i + 1] === "/" ? s.indexOf("\n", i) : s.indexOf("*/", i + 2);
+        i = e === -1 ? s.length : (s[i + 1] === "/" ? e : e + 2);
+        continue;
+      }
+      if (c === 开) { 深 += 1; i += 1; continue; }
+      if (c === 闭) { 深 -= 1; i += 1; if (深 === 0) return i; continue; }
+      i += 1;
+    }
+    return -1;
+  }
+  function 定位外壳(text) {
+    const s = String(text), 头 = "window.外壳";
+    let at = s.indexOf(头), eq = -1;
+    while (at !== -1) {
+      let k = at + 头.length;
+      while (k < s.length && /\s/.test(s[k])) k += 1;
+      if (s[k] === "=" && s[k + 1] !== "=") { eq = k + 1; break; }
+      at = s.indexOf(头, at + 1);
+    }
+    if (eq === -1) return { ok: false, 错误: "文件里找不到 window.外壳 = { … }" };
+    let i = 跳过注释空白(s, eq);
+    if (s[i] !== "{") return { ok: false, 错误: "window.外壳 后面不是对象字面量 { … }" };
+    const 对象起点 = i, 行 = s.slice(0, at).split("\n").length;
+    i += 1;
+    let 深度 = 1, menu起点 = -1, menu终点 = -1, title起点 = -1, title终点 = -1;
+    while (i < s.length) {
+      const c = s[i];
+      /* 深度 1 处的键（标识符或带引号），读键名、跳过冒号，记下 menu / title 的字面量区间，再把值整个跳过 */
+      if (深度 === 1 && (/[A-Za-z_$\u4e00-\u9fa5]/.test(c) || c === '"' || c === "'")) {
+        let key = "";
+        if (c === '"' || c === "'") {
+          const e = 跳字符串(s, i);
+          key = s.slice(i + 1, e - 1);
+          const p = 跳过注释空白(s, e);
+          if (s[p] !== ":") { i = e; continue; }          /* 不是键值对：当普通字符串跳过 */
+          i = p;
+        } else {
+          const m = s.slice(i).match(/^[\w$\u4e00-\u9fa5]+/);
+          if (!m) { i += 1; continue; }
+          key = m[0];
+          const p = 跳过注释空白(s, i + key.length);
+          if (s[p] !== ":") { i = p; continue; }
+          i = p;
+        }
+        const v = 跳过注释空白(s, i + 1);
+        if (key === "menu" && s[v] === "[") { menu起点 = v; menu终点 = 跳配对(s, v); }
+        else if (key === "title" && (s[v] === '"' || s[v] === "'" || s[v] === "`")) { title起点 = v; title终点 = 跳字符串(s, v); }
+        if (s[v] === "{" || s[v] === "[") i = 跳配对(s, v);
+        else if (s[v] === '"' || s[v] === "'" || s[v] === "`") i = 跳字符串(s, v);
+        else { i = v; while (i < s.length && s[i] !== "," && s[i] !== "}") i += 1; }
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") { i = 跳字符串(s, i); continue; }
+      if (c === "/" && (s[i + 1] === "/" || s[i + 1] === "*")) { i = 跳过注释空白(s, i); continue; }
+      if (c === "{" || c === "[" || c === "(") { 深度 += 1; i += 1; continue; }
+      if (c === "}" || c === "]" || c === ")") {
+        深度 -= 1;
+        if (深度 === 0) break;
+        i += 1;
+        continue;
+      }
+      i += 1;
+    }
+    if (深度 !== 0) return { ok: false, 错误: "window.外壳 的对象字面量没有闭合" };
+    return { ok: true, 对象起点, menu起点, menu终点, title起点, title终点, 行 };
+  }
+  /* 校验并规整一项菜单：icon / title / go 是空的就不写这个键，其余键原样带着（类型只收 文字 / 数字 / 开关）。
+   键名不合法或值超长就抛错（调用方回 400） */
+  function 外壳菜单整项(m) {
+    if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("菜单的每一项都要是对象 { icon, title, go }");
+    const out = {};
+    for (const k of ["icon", "title", "go"]) {
+      const v = m[k];
+      if (v !== undefined && v !== null && String(v) !== "") out[k] = String(v);
+    }
+    Object.keys(m).forEach((k) => {
+      if (k in out || k === "icon" || k === "title" || k === "go") return;
+      if (!/^[A-Za-z_$\u4e00-\u9fa5][\w$\u4e00-\u9fa5]*$/.test(k)) throw new Error("菜单项的键名「" + k + "」写法不合法");
+      out[k] = m[k];
+    });
+    Object.keys(out).forEach((k) => {
+      const v = out[k];
+      if (typeof v === "string" && (v.length > 120 || /[\u0000-\u001f]/.test(v))) throw new Error("菜单项的 " + k + " 值太长或带控制字符");
+      if (["string", "number", "boolean"].indexOf(typeof v) === -1 && v !== null) throw new Error("菜单项的 " + k + " 只能是文字、数字或开关值");
+    });
+    return out;
+  }
+  /* 一项 → 文件里的写法：{ icon: "home", title: "首页", go: "…", 其余键原样 } */
+  function 外壳菜单项文本(m) {
+    return "{ " + Object.keys(m).map((k) => (/^[A-Za-z_$\u4e00-\u9fa5][\w$\u4e00-\u9fa5]*$/.test(k) ? k : JSON.stringify(k)) + ": " + JSON.stringify(m[k])).join(", ") + " }";
+  }
+  /* 数组 → 文件里的写法（模板风格：一行一项、尾逗号）。缩进 是 menu: 那一行的缩进，项再深两格 */
+  function 外壳菜单数组文本(menu, 缩进) {
+    const 项缩进 = 缩进 + "  ";
+    const 行们 = menu.map((m) => 项缩进 + 外壳菜单项文本(m) + ",");
+    return "[" + (行们.length ? "\n" + 行们.join("\n") + "\n" + 缩进 : "") + "]";
+  }
+  /* menu 或 title 缺失时往 window.外壳 的 { 后插一个键。对象是单行紧凑写法就不插（没法不碰别的字节），让用户先换行 */
+  function 插入键(文本, at, 名, 字面量) {
+    const 后 = 文本.slice(at.对象起点 + 1, at.对象起点 + 2);
+    if (后 !== "" && !/\s/.test(后)) return { ok: false, 错误: "window.外壳 是单行紧凑写法（{ title: …, menu: … }），先在编辑器里给它换成一行一个参数，再在拼页面里改" };
+    return { ok: true, 位置: at.对象起点 + 1, 文本: " " + 名 + ": " + 字面量 + "," };
+  }
+  /* 把 menu 数组 / title 写进 菜单.js 文本：只换这两个字面量，其余字节原样。返回 { ok, 文本, 项 } */
+  function 写外壳菜单(原文, title, menu) {
+    let items;
+    try { items = menu.map(外壳菜单整项); } catch (err) { return { ok: false, 错误: err.message }; }
+    const at = 定位外壳(原文);
+    if (!at.ok) return at;
+    let 文本 = 原文;
+    if (at.menu起点 !== -1) {
+      if (at.menu终点 === -1) return { ok: false, 错误: "menu 的数组字面量没有闭合" };
+      const 行首 = 原文.lastIndexOf("\n", at.menu起点 - 1) + 1;
+      const 缩进 = (原文.slice(行首, at.menu起点).match(/^\s*/) || [""])[0];
+      文本 = 文本.slice(0, at.menu起点) + 外壳菜单数组文本(items, 缩进) + 文本.slice(at.menu终点);
+    } else {
+      const 插 = 插入键(文本, at, "menu", 外壳菜单数组文本(items, "  "));
+      if (!插.ok) return 插;
+      文本 = 文本.slice(0, 插.位置) + 插.文本 + 文本.slice(插.位置);
+    }
+    const at2 = 定位外壳(文本);   /* 插过 menu 后位置变了：重定位一遍再换 title */
+    if (!at2.ok) return at2;
+    const 新标题 = JSON.stringify(String(title));
+    if (at2.title起点 !== -1) 文本 = 文本.slice(0, at2.title起点) + 新标题 + 文本.slice(at2.title终点);
+    else {
+      const 插 = 插入键(文本, at2, "title", 新标题);
+      if (!插.ok) return 插;
+      文本 = 文本.slice(0, 插.位置) + 插.文本 + 文本.slice(插.位置);
+    }
+    return { ok: true, 文本, 项: items };
+  }
+  /* 外壳菜单的改动日志：条目和页面保存是同一种（文件是 菜单.js，标识 window.外壳）。
+     同一字段再改只更新新值、次数加一；改回原值就把这条去掉。返回给拼页面看的一句话 */
+  function 记外壳改动(rel, 行, 条目们) {
+    const 日志文件 = ONLINE ? path.join(DATA_DIR, "页面改动.js") : path.join(ROOT, "页面改动.js");
+    const 底稿 = ONLINE && !fs.existsSync(日志文件) ? path.join(ROOT, "页面改动.js") : 日志文件;
+    const 日志 = (fs.existsSync(底稿) && pagePatch.读日志(fs.readFileSync(底稿, "utf8"))) || { 改动: [] };
+    const 条 = 日志.改动;
+    const now = new Date();
+    const p2 = (x) => String(x).padStart(2, "0");
+    const 时间 = now.getFullYear() + "-" + p2(now.getMonth() + 1) + "-" + p2(now.getDate()) + " " + p2(now.getHours()) + ":" + p2(now.getMinutes());
+    let 下一个编号 = 条.reduce((mx, e) => Math.max(mx, Number(e.编号) || 0), 0) + 1;
+    let 记 = 0;
+    条目们.forEach((d) => {
+      const 旧 = 条.find((e) => e.文件 === rel && e.字段 === d.字段 && e.标识 === "window.外壳");
+      const 新值 = String(d.新值 === undefined || d.新值 === null ? "" : d.新值);
+      /* 改回这条日志里记的原值：条目去掉（和页面保存的 记改动 一个口径）；同一字段再改只更新新值、次数加一 */
+      if (旧 && String(旧.原值 === undefined || 旧.原值 === null ? "" : 旧.原值).trim() === 新值.trim()) { 条.splice(条.indexOf(旧), 1); 记 += 1; return; }
+      if (旧) { 旧.新值 = 新值; 旧.时间 = 时间; 旧.次数 = (Number(旧.次数) || 1) + 1; 旧.状态 = "生效"; 记 += 1; return; }
+      /* 没有旧条目：这次真的变了（原值 ≠ 新值）才记 */
+      if (String(d.原值 === undefined || d.原值 === null ? "" : d.原值).trim() === 新值.trim()) return;
+      条.push({ 编号: 下一个编号, 文件: rel, 标识: "window.外壳", 标签: "x-shell", 行, 字段: d.字段, 原值: d.原值, 新值, 时间, 次数: 1, 状态: "生效" });
+      下一个编号 += 1;
+      记 += 1;
+    });
+    if (记) notesLib.writeAtomic(日志文件, pagePatch.日志文本(日志), "utf8");
+    return 记 ? "记了 " + 记 + " 条改动" : "";
+  }
+  /* 按 JS对象.读取 把 window.外壳 读回来对一遍（title / menu 都要和这次保存的一致），读不回或不一致都不落盘 */
+  function 外壳读回一致(文本, title, items) {
+    if (!jsObject || typeof jsObject.读取 !== "function") return true;   /* 缺 JS对象.js：少一道核对，写入照旧 */
+    const got = jsObject.读取(文本, "外壳");
+    if (!got.ok || !got.值 || typeof got.值 !== "object") return false;
+    const 值 = got.值;
+    const 一致 = (a, b) => JSON.stringify(a === undefined || a === null ? "" : a) === JSON.stringify(b === undefined || b === null ? "" : b);
+    return 一致(值.title, String(title)) && 一致(Array.isArray(值.menu) ? 值.menu : [], items);
+  }
+  async function handleShellMenuSave(req, res) {
+    try {
+      if (!originAllowed(req, port, ONLINE)) { sendJson(res, 403, { ok: false, 错误: "Forbidden：Origin 不符" }); req.resume(); return; }
+      if (!safeEqualBuffers(req.headers["x-canvas-token"] || "", token)) { sendJson(res, 403, { ok: false, 错误: "Forbidden：令牌不对" }); req.resume(); return; }
+      if (req.method !== "POST") { sendJson(res, 405, { ok: false, 错误: "POST Only：/api/canvas/save-shell-menu" }); req.resume(); return; }
+      if (!notesLib || typeof notesLib.writeAtomic !== "function") { sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js（writeAtomic），菜单接口不可用" }); req.resume(); return; }
+      let body;
+      try { body = await readBodyLimited(req, 512 * 1024); }
+      catch (err) {
+        sendJson(res, err && err.超限 ? 413 : 400, { ok: false, 错误: err && err.超限 ? "请求体超过 512 KB" : "请求体读取失败：" + (err && err.message ? err.message : err) });
+        return;
+      }
+      let json;
+      try { json = JSON.parse(body.toString("utf8") || "{}"); }
+      catch (err) { sendJson(res, 400, { ok: false, 错误: "Bad JSON" }); return; }
+      if (!json || typeof json !== "object" || Array.isArray(json)) { sendJson(res, 400, { ok: false, 错误: "请求体必须是 JSON 对象" }); return; }
+      if (typeof json.原文 !== "string" || typeof json.title !== "string" || !Array.isArray(json.菜单)) {
+        sendJson(res, 400, { ok: false, 错误: "要带 原文（打开时的菜单.js 文本，新建时是空串）、title（系统名）和 菜单（数组）" });
+        return;
+      }
+      if (json.菜单.length > 200) { sendJson(res, 400, { ok: false, 错误: "菜单最多 200 项" }); return; }
+      if (json.title.length > 80) { sendJson(res, 400, { ok: false, 错误: "系统名最长 80 个字" }); return; }
+      const relMenu = "原型/组件/公共/菜单.js";
+      const 项目文件 = path.join(ROOT, "原型", "组件", "公共", "菜单.js");
+      const 文件 = ONLINE ? path.join(DATA_DIR, "原型", "组件", "公共", "菜单.js") : 项目文件;
+      /* 线上模式读的底稿：覆盖层里没有就用项目原件；本地读写都是项目里的这一个文件 */
+      const 盘上 = ONLINE && !fs.existsSync(文件) ? 项目文件 : 文件;
+      const 新建 = !fs.existsSync(盘上) || json.新建 === true;
+      if (新建 && fs.existsSync(盘上)) { sendJson(res, 409, { ok: false, 错误: "菜单.js 已经存在；新建不会覆盖它" }); return; }
+      if ([文件, 盘上].some((p) => fs.existsSync(p) && fs.lstatSync(p).isSymbolicLink())) {
+        sendJson(res, 400, { ok: false, 错误: "目标是符号链接，拒绝写入" });
+        return;
+      }
+      let 旧文本 = "", 新文本, items, 旧值 = { title: "", menu: [] }, 行 = 0;
+      if (新建) {
+        try { items = json.菜单.map(外壳菜单整项); } catch (err) { sendJson(res, 400, { ok: false, 错误: err.message }); return; }
+        新文本 = 菜单模板头 + "window.外壳 = {\n  title: " + JSON.stringify(String(json.title)) + ",\n  menu: " + 外壳菜单数组文本(items, "  ") + ",\n};\n";
+      } else {
+        旧文本 = fs.readFileSync(盘上, "utf8");
+        if (旧文本 !== json.原文) {
+          sendJson(res, 409, { ok: false, 错误: "菜单.js 在别处改过了（编辑器、agent 或同步），和拼页面打开时不一样。重新载入菜单再改" });
+          return;
+        }
+        const at旧 = 定位外壳(旧文本);
+        行 = at旧.ok ? at旧.行 : 0;
+        if (jsObject && typeof jsObject.读取 === "function") {
+          const g = jsObject.读取(旧文本, "外壳");
+          if (g.ok && g.值 && typeof g.值 === "object") 旧值 = { title: String(g.值.title === undefined || g.值.title === null ? "" : g.值.title), menu: Array.isArray(g.值.menu) ? g.值.menu : [] };
+        }
+        const out = 写外壳菜单(旧文本, json.title, json.菜单);
+        if (!out.ok) { sendJson(res, 400, { ok: false, 错误: "菜单写不进 菜单.js：" + out.错误 }); return; }
+        新文本 = out.文本;
+        items = out.项;
+      }
+      if (!外壳读回一致(新文本, json.title, items)) {
+        sendJson(res, 400, { ok: false, 错误: "改完的 菜单.js 按数据读不回来（会破坏 window.外壳），没有保存" });
+        return;
+      }
+      try { notesLib.writeAtomic(文件, 新文本, "utf8"); }
+      catch (err) { sendJson(res, 500, { ok: false, 错误: "写入失败：" + err.message }); return; }
+      let 日志状态 = "";
+      try {
+        const 条目们 = [];
+        if (JSON.stringify(旧值.menu) !== JSON.stringify(items)) 条目们.push({ 字段: "菜单", 原值: JSON.stringify(旧值.menu), 新值: JSON.stringify(items) });
+        if (旧值.title.trim() !== String(json.title).trim()) 条目们.push({ 字段: "外壳标题", 原值: 旧值.title, 新值: String(json.title) });
+        日志状态 = 记外壳改动(relMenu, 行, 条目们);
+      } catch (err) { 日志状态 = "改动日志没写上：" + (err && err.message ? err.message : err); }
+      sendJson(res, 200, { ok: true, 文件: relMenu, 新建, 文本: 新文本, 日志: 日志状态 });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, 错误: String(err && err.message || err) });
+    }
   }
 
   async function handleNotesApi(req, res, pathname) {

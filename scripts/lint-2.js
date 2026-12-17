@@ -110,6 +110,8 @@ function 体检(root) {
       (日志.值.改动 || []).forEach((条) => {
         if (!条 || 条.状态 === "已放弃") return;
         const rel = String(条.文件 || "");
+        /* 核对按页面元素做（资源/页面补丁.js 的 核对）：外壳菜单卡记下的 菜单.js 条目（2.4）这类非页面文件只做记录，不核对 */
+        if (!/\.(html|page\.js)$/i.test(rel)) return;
         if (!(rel in 页文本)) {
           const p = path.resolve(root, rel);
           if (p === root || !p.startsWith(root + path.sep)) { push("警告", "用户改动", "页面改动.js", "改动日志里的文件跑出了项目根：" + rel, null, "user.edit-missing"); 页文本[rel] = null; }

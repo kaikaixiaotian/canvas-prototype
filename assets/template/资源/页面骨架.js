@@ -27,6 +27,7 @@
     const 顶栏 = 手机 && !组件 ? '<x-nav title="' + esc(标题) + '" data-note="nav"></x-nav>' : "";
     const 页头 = 手机 ? "" : '<x-page-head title="' + esc(标题) + '" data-note="page-head"' + (opts.附注 ? ' desc="' + esc(opts.附注) + '"' : "") + '></x-page-head>';
     const 说明 = opts.附注 && 手机 ? '<x-banner tone="info">' + esc(opts.附注) + '</x-banner>' : "";
+    /* 提示条（x-banner）是固定顶部的浮层、不占页面布局：写在 body 层（外壳之后，和状态浮层同一层），不塞进外壳内容区 */
     return [
       "<!DOCTYPE html>",
       '<html lang="zh-CN" data-zcode-design data-page-name="' + esc(名称) + '" data-page-size="' + esc(尺寸) + '">',
@@ -42,12 +43,12 @@
       "<body>",
       open,
       顶栏,
-      说明,
       页头,
       '<x-card title="页面内容" data-note="content">',
       正文,
       "</x-card>",
       close,
+      说明,
       '<script src="组件/公共/图标.js"></script>',
       '<script src="组件/公共/跳转.js"></script>',
       '<script src="组件/公共/基础.js"></script>',

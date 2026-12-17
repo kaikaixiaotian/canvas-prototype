@@ -112,6 +112,23 @@ x-dialog:not([hidden]){position:fixed;inset:0;z-index:var(--z-mask);display:flex
 .x-dialog__title{min-width:0}
 .x-dialog__close{flex:0 0 auto}
 
+/* —— 提示条：标签自己是浮层（和 x-dialog 同一个做法），固定浮在窗口顶部居中，不占页面布局；
+   宽度随内容走、上限 640px（窄屏留出两侧 16px），最窄 280px，长文字在条内换行。
+   层级在底页之上、弹窗遮罩之下（--z-banner，老项目的 令牌.css 里没有这个令牌时用 40）；placement="bottom" 贴着窗口底部居中；
+   出现时轻微下滑（底部上滑），系统开了「减弱动态效果」就不动。写了 hidden、
+   或 data-state 没被地址的 scene 点名时，整块不显示 —— */
+x-banner:not([hidden]){position:fixed;top:var(--space-4);left:50%;transform:translate(-50%,0);z-index:var(--z-banner,40);
+  width:max-content;max-width:min(640px,calc(100vw - 32px));min-width:280px;
+  animation:x-banner-in .2s ease-out}
+x-banner[placement="bottom"]:not([hidden]){top:auto;bottom:var(--space-4);animation-name:x-banner-in-bottom}
+.x-banner{align-items:center;box-shadow:var(--shadow-1)}
+.x-banner__close{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:20px;height:20px;padding:0;
+  border:0;border-radius:var(--radius-sm);background:none;color:inherit;cursor:pointer;opacity:.65}
+.x-banner__close:hover{opacity:1}
+@keyframes x-banner-in{from{opacity:0;transform:translate(-50%,calc(-100% - var(--space-4)))}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes x-banner-in-bottom{from{opacity:0;transform:translate(-50%,calc(100% + var(--space-4)))}to{opacity:1;transform:translate(-50%,0)}}
+@media (prefers-reduced-motion:reduce){x-banner:not([hidden]){animation:none}}
+
 /* —— 外壳：左侧导航 + 顶栏 + 内容区，flex 撑满页面；档位见 data-size —— */
 x-shell{height:100%}
 .x-shell__root{display:flex;width:100%;height:100%;min-height:0;background:var(--bg)}

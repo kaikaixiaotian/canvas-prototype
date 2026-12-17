@@ -17,6 +17,8 @@
      子级按源码顺序；slot 子元素也在子级里（属性里带 slot），不另做插槽树。
      拼页面新加的节点没有 源；加内容 / 删除 / 挪动这些结构改动，差异 记成 删除 / 拼装 两种改动，应用 时老块原文本整段搬、新块按 生成 写。
      数据块里的改动（2.4）记成 { 类型: "数据块", 块, 值, 细目, 对应 }，应用 时只换 <script> 和 </script> 之间的内容（见 数据差异 / 数据块一处）。
+     拼页面新建的数据块（2.4 补）记成 { 类型: "数据块新增", 块, 值 }，应用 时整段 <script type="application/json"> 插进文件（见 数据块新增一处），
+     体检规则不变——src 指向的块必须真的存在。
      def 是纯数据（JSON 来回不变），撤销 / 重做直接存它。 */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./页面分词.js"));
@@ -309,6 +311,8 @@
     const 老 = (原def && 原def.数据块) || {}, 新 = (def && def.数据块) || {}, ops = [];
     new Set(Object.keys(老).concat(Object.keys(新))).forEach((id) => {
       const a = 老[id], b = 新[id];
+      /* 拼页面新建的数据块（2.4 补）：打开时没有、现在有了 → 整块写进文件（一条 数据块新增，见 数据块新增一处） */
+      if (!a && b && b.错误 === undefined && b.值 !== undefined) { ops.push({ 类型: "数据块新增", 块: id, 值: b.值 }); return; }
       if (!a || !b || a.错误 !== undefined || b.错误 !== undefined || a.值 === undefined) return;   /* 读不出来的块不比 */
       if (JSON.stringify(a.值) === JSON.stringify(b.值)) return;
       const 细目 = [], 对应 = {};
@@ -816,6 +820,49 @@
     const el = rec.元素;
     return [{ 起点: el.头终点, 终点: el.尾起点, 文本: 前导 + 文本 + 尾随 }];
   }
+  /* 拼页面新建的数据块（2.4 补）：整段 <script type="application/json" id="…"> 插进文件——只增，别处一个字节不动。
+     落点：有现有数据块就紧挨着最后一个（同一层、同一缩进）；没有就放在 body 最后一个可见元素后面
+     （脚本之前，和套件用法示例「组件后面跟着它的数据块」的习惯一致）；body 里没有可放的位置就从 body 内容开头放。
+     内容的写法用 写JSON（短的一行、长的展开）：缩进单位跟现有块学，看不出来就 2 个空格（Tab 缩进的页面按 1 个 Tab）；
+     基准缩进 = 落点那一行的行首缩进，换行符跟原文 */
+  function 数据块缩进单位(rec) {
+    const 行 = String((rec && rec.内容) || "").split(/\r?\n/);
+    if (行.length < 2) return null;
+    const 尾缩 = (行[行.length - 1].match(/^[ \t]*/) || [""])[0], 首缩 = (行[1].match(/^[ \t]*/) || [""])[0];
+    return 首缩.length > 尾缩.length && 首缩.slice(0, 尾缩.length) === 尾缩 ? 首缩.slice(尾缩.length) : null;
+  }
+  function 数据块新增一处(ctx, op) {
+    const id = String(op.块);
+    if (ctx.doc.数据块.has(id)) throw new Error("页面里已经有 id 为「" + id + "」的数据块");
+    const 源码 = ctx.源码, 换 = 换行符(源码), body = ctx.doc.元素.find((e) => e.标签 === "body");
+    if (!body) throw new Error("页面里没有 <body>，放不下数据块");
+    let 单位 = null, 基缩 = "", 落 = null;
+    const 块们 = Array.from(ctx.doc.数据块.values());
+    for (const rec of 块们) { 单位 = 数据块缩进单位(rec); if (单位) break; }
+    /* 接在锚的终点后面另起一行（锚自己的行尾换行不动，锚后面没有换行也照接）：
+       基准缩进 = 锚那一行的行首缩进；锚是行内的就照下一行的缩进 */
+    const 接在后面 = (el) => {
+      const ind = 行缩进(源码, el.起点);
+      if (ind !== null) 基缩 = ind;
+      else { const m = 源码.slice(el.终点).match(/^[ \t]*(?:\r?\n)([ \t]*)/); 基缩 = m ? m[1] : ""; }
+      return { 起点: el.终点, 文本: 换 + 基缩 };
+    };
+    if (块们.length) {
+      落 = 接在后面(块们[块们.length - 1].元素);           /* 数据块 Map 按解析顺序 = 文档顺序，最后一个就是文件里最后那块 */
+    } else {
+      const 可见 = ctx.doc.元素.filter((e) => e.父 === body && e.标签 !== "script");
+      if (可见.length) 落 = 接在后面(可见[可见.length - 1]);
+      else {
+        const ind = 行缩进(源码, body.起点);
+        基缩 = (ind !== null ? ind : "") + "  ";
+        落 = { 起点: body.头终点, 文本: 换 + 基缩 };
+      }
+    }
+    if (!单位) 单位 = 基缩.charAt(0) === "\t" ? "\t" : "  ";
+    const 块文本 = '<script type="application/json" id="' + 编码属性值(id, '"') + '">' + 换 + 基缩 +
+      写JSON(op.值, 单位, 基缩).split("\n").join(换) + 换 + 基缩 + "</script>";
+    return [{ 起点: 落.起点, 终点: 落.起点, 文本: 落.文本 + 块文本 }];
+  }
   function 应用(源码, ops) {
     源码 = String(源码 || "");
     let doc;
@@ -823,11 +870,12 @@
     const ctx = { 源码, doc };
     const 改 = [], 回退 = [], 错误 = [];
     /* 按元素归组：同一个元素的改动一起定位（样式合并成一次），回退重写子树时也是按元素 */
-    const 组 = {}, 顺序 = [], 页面组 = [], 数据块组 = [], 拼装 = [], 删元素 = [], 删文字 = [];
+    const 组 = {}, 顺序 = [], 页面组 = [], 数据块组 = [], 数据块新增组 = [], 拼装 = [], 删元素 = [], 删文字 = [];
     (ops || []).forEach((op) => {
       if (!op || typeof op !== "object") return;
       if (op.类型 === "页面") { 页面组.push(op); return; }
       if (op.类型 === "数据块") { 数据块组.push(op); return; }
+      if (op.类型 === "数据块新增") { 数据块新增组.push(op); return; }
       if (op.类型 === "拼装") { 拼装.push(op); return; }
       if (op.类型 === "删除") { (op.段 === undefined ? 删元素 : 删文字).push(op); return; }
       const k = String(op.元素);
@@ -839,6 +887,9 @@
     }
     数据块组.forEach((op) => {
       try { 改.push.apply(改, 数据块一处(ctx, op)); } catch (err) { 错误.push("数据块：" + String(err && err.message || err)); }
+    });
+    数据块新增组.forEach((op) => {
+      try { 改.push.apply(改, 数据块新增一处(ctx, op)); } catch (err) { 错误.push("数据块新增：" + String(err && err.message || err)); }
     });
     for (const k of 顺序) {
       const el = ctx.doc.元素[Number(k)], list = 组[k];
@@ -1076,6 +1127,10 @@
   function 值文本(v) { return v === null || v === undefined ? "" : (typeof v === "string" ? v.trim() : JSON.stringify(v)); }
   function 核对数据(doc, 条目) {
     const id = String(条目.标识).slice(4), rec = doc.数据块.get(id);
+    /* 拼页面新建的数据块（字段「新增」，2.4 补）：块还在、还是合法 JSON 就算生效——和加进来的元素的口径一致 */
+    if (String(条目.字段 || "") === "新增") {
+      return rec && rec.ok ? { 状态: "生效", 现值: "数据块" } : { 状态: "找不到", 现值: "", 说明: rec ? "数据块 " + id + " 现在不是合法 JSON" : "页面里没有 id 为 " + id + " 的数据块" };
+    }
     if (!rec || !rec.ok) return { 状态: "找不到", 现值: "", 说明: rec ? "数据块 " + id + " 现在不是合法 JSON" : "页面里没有 id 为 " + id + " 的数据块" };
     const 段 = String(条目.字段).slice(3).split(".");
     const 要 = 值文本(条目.新值);
