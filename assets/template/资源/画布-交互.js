@@ -172,7 +172,9 @@
     if (d.type === 'canvas-dblclick') {
       /* 页面判定的双击（鼠标双击 / 触屏双击轻点）：聚焦这张卡。和原生双击同一条
          规则——刚平移过、刚捏合过的短时间内不响应（核心写的屏蔽窗口）。
-         笔记区开着且正是这张卡时给右侧面板留位（aside = 面板宽 400，紧贴原型无间距），
+         笔记区开着且正是这张卡时给右侧面板留位（aside = 面板占位宽，屏幕 px =
+         面板 380 + 间距 8 + 右缘边距 24 = 412；面板是屏幕尺寸，画布按屏幕像素
+         扣减取景，见 画布.js focusPage / 画布-笔记.js asideFor），
          卡和面板一起取景；笔记区没开（老页面只发 dblclick）行为和以前完全一样 */
       if (performance.now() < E.view.suppressPageDblClickUntil) return;
       const notes = window.画布笔记;

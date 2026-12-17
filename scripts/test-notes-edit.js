@@ -417,7 +417,7 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
       await page.locator("#notePanel .note-panel-key").textContent());
 
     /* ===== 用例 4：点正文任意位置，光标落在那里，正文 DOM 没有重建 =====
-       （locator.click 会把元素滚进视野——面板随画布变换，段落常在视口外） */
+       （locator.click 会把元素滚进视野——面板体是滚动容器，段落可能滚到可视区外） */
     {
       const 段4 = page.locator("#notePanel .note-prose > p").first();
       await 段4.evaluate((p) => { window.__p4 = p; });

@@ -280,6 +280,7 @@
     border-radius: var(--radius-md);
     overflow: hidden;
     box-shadow: var(--shadow-md);
+    transition: right var(--transition-fast);
   }
   .zoom-btn {
     width: 36px; height: 36px;
@@ -346,6 +347,7 @@
     gap: 12px;
     max-width: calc(100vw - 168px);
     pointer-events: none;
+    transition: right var(--transition-fast);
   }
 
   /* 2.0 拼装台入口：与导出按钮同高，排在快捷键提示右侧、导出按钮左侧；窄屏只留导出按钮 */
@@ -417,6 +419,7 @@
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
     display: none;
+    transition: right var(--transition-fast);
   }
   .export-menu.is-open { display: block; }
   .export-menu button {
@@ -507,6 +510,7 @@
     line-height: 18px;
     user-select: text;
     -webkit-user-select: text;
+    transition: right var(--transition-fast);
   }
   .export-toast.is-show { display: flex; }
   .export-toast.is-error { border-color: rgba(200,155,108,0.55); color: var(--text); }
@@ -935,33 +939,37 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 
-  /* ===== 笔记区（画布-笔记.js）：紧贴在被选中卡片右侧的 Markdown 笔记面板 =====
-     放在 #world 里跟画布一起缩放平移。不带 canvas-el class：取景（fitView /
-     fitAllView）、导出（collectScene）和测试都以 .canvas-el 找卡，面板不能混进去。
-     z-index 30 高于卡片（悬停时 10）；user-select: text 盖过画布页的全局禁选；
-     touch-action: pan-y 让面板上的手指交给浏览器原生滚内容（画布核心为它留了例外）。
-     ② 紧贴原型：左边不留间距，和原型之间只用一条深灰竖线区分（border-left 2px，
-     深灰 #4b4b4b / 底色偏暗时浅灰 #8c8c8c，由 画布-笔记.js 按底色明暗写入
-     --np-divider——两种底色上都和面板 / 原型区分得开）；靠原型那一侧不留圆角，
-     阴影只往右侧投，且用 clip-path 把左边缘之外的溢出裁掉（inset 左分量 0 =
-     左边线之外不画，原型右缘上不会压出暗渐变）。① 底色跟页面右缘（画布-笔记.js
-     写入 --np-bg / --np-fg，取不到时默认白底深字），文字 / 线条 / 代码块底 / 链接
-     全部从这对颜色派生（color-mix），浅底深字、深底浅字都成立 */
+  /* ===== 笔记区（画布-笔记.js）：贴在被选中卡片右侧的 Markdown 笔记面板 =====
+     重构方案 5.8（N2）：面板挪出画布层，是屏幕尺寸的「界面自己的一块」——和导出
+     菜单、目录抽屉同一套做法：直接挂在 body 下、position: fixed、层级 1200 同层
+     （目录抽屉的遮罩 1300 / 抽屉 1400 在它之上）。它不在 #viewport 里，画布的指针
+     按下 / 滚轮 / 触摸监听（都挂在 viewport 上）天然收不到：点面板不触发平移缩放、
+     普通滚轮原生滚面板内容。位置和宽高由 画布-笔记.js 按屏幕坐标写行内样式：
+     left = 页卡右缘的屏幕坐标 + 8px、top 0、高度 = 视口高、宽 380（窄视口按比例
+     收，见 panelWidthFor）。不带 canvas-el class：取景（fitView / fitAllView）、
+     导出（collectScene）和测试都以 .canvas-el 找卡，面板不能混进去。
+     user-select: text 盖过画布页的全局禁选；touch-action: pan-y 让面板上的手指交给
+     浏览器原生滚内容。和原型之间留 8px（画布里看得见蓝框伸出卡外的 3px）；
+     靠页卡那一侧仍是 2px 深灰竖线（border-left，深灰 #4b4b4b / 底色偏暗时浅灰
+     #8c8c8c，由 画布-笔记.js 按底色对比度写入 --np-divider），那一侧不留圆角；
+     阴影只往右投，不往页卡那侧压。① 底色跟页面右缘（画布-笔记.js 写入
+     --np-bg / --np-fg，取不到时默认白底深字），文字 / 线条 / 代码块底 / 链接全部
+     从这对颜色派生（color-mix），浅底深字、深底浅字都成立 */
   .note-panel {
     --np-bg: #ffffff;
     --np-fg: #1f1f1f;
     --np-divider: #4b4b4b;
     --np-line: color-mix(in srgb, var(--np-fg) 14%, transparent);
-    position: absolute;
-    z-index: 30;
+    position: fixed;
+    top: 0;
+    z-index: 1200;
     display: flex;
     flex-direction: column;
     background: var(--np-bg);
     border: 1px solid var(--border-hover);
     border-left: 2px solid var(--np-divider);
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
-    box-shadow: 10px 0 26px rgba(0,0,0,0.35), 3px 0 10px rgba(0,0,0,0.28);
-    clip-path: inset(-60px -60px -60px 0);
+    box-shadow: 10px 0 26px rgba(0,0,0,0.35);
     overflow: hidden;
     user-select: text;
     -webkit-user-select: text;
@@ -969,6 +977,27 @@
     cursor: auto;
   }
   .note-panel[hidden] { display: none; }
+  /* ===== 面板开着时的固定界面避让（body.notes-open + 根元素的 --notes-left）=====
+     面板是屏幕层的全高列（重构方案 5.8），左缘 = 页卡右缘 + 8、随卡走不贴死右边：
+     画布-笔记.js 摆位时写 --notes-left（面板左缘屏幕坐标）和 notes-open 类，隐藏时
+     清掉。右上角操作行（含拼清单 / 拼页面 / 导出）、缩放控件、导出菜单和提示条
+     （都是锚在视口右缘的一块）的 right 改成「面板左缘 + 12px」（right = 100vw −
+     var(--notes-left) + 12px），面板开着时整组挪到面板左边、关掉回原位（四块
+     基础规则里的 transition: right 是那条短过渡）。操作行的 max-width 压着它
+     不往左越过目录按钮（168px 和基础规则同一口径）；快捷键提示先收起、还放不下
+     就折行——窄视口下面板更靠左、右边空间更小，这套收紧就是给那一档准备的 */
+  body.notes-open .top-right-cluster {
+    right: calc(100vw - var(--notes-left) + 12px);
+    max-width: calc(var(--notes-left) - 180px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  body.notes-open .top-right-cluster .kbd-hint { display: none; }
+  body.notes-open .zoom-controls,
+  body.notes-open .export-menu,
+  body.notes-open .export-toast {
+    right: calc(100vw - var(--notes-left) + 12px);
+  }
   .note-panel-head {
     flex: 0 0 auto;
     padding: 14px 16px 12px;
@@ -1110,8 +1139,10 @@
 
   /* ===== 蓝框 + 角标（画布-笔记.js 的装饰层）：由画布渲染，可以超出原型范围 =====
      页面只上报几何（canvas-notes-geometry），这里画成 #world 里的 DOM：跟缩放平移、
-     不带 canvas-el class、z-index 40 高于卡片也高于面板——贴着页面边缘的角标要
-     完整露出来。装饰层自身 pointer-events:none，只有角标的命中区收指针 */
+     不带 canvas-el class、z-index 40 高于卡片——贴着页面边缘的角标要完整露出来
+     （面板在屏幕层，不再和装饰层比高低；面板盖住的范围由 画布-笔记.js 的
+     UI_COVER 判定，角标不越界抢事件）。装饰层自身 pointer-events:none，只有角标
+     的命中区收指针 */
   .note-decor {
     position: absolute;
     left: 0;
@@ -1244,10 +1275,11 @@
   .note-panel-body .note-md iframe.note-frag { pointer-events: none; }
 
   /* ===== 编辑器的排版（画布-笔记编辑.js 挂载，Milkdown 根 .note-prose）=====
-   * 数值沿用上面 .note-md 那一套按正文 15px 折算（只读那套是 16px：面板还在
-   * 画布层、按 50%–90% 缩放阅读的字号；两套改成屏幕尺寸时一起改——别写成
-   * 两份会漂移的数。h1 26→24、h2 22→21、h3 19→18、h4 17→16、h5/h6 16→15、
-   * 块边距 10→9、标题边距 16/10→15/9、行内码 13.5→12.5、表格 15→14、
+   * 面板挪出画布层后（重构方案 5.8）这就是屏幕尺寸的那套排版：正文 15px、行高
+   * 1.7，任何缩放比例下不变（缩放补偿变量 --np-zoom 已随之撤掉）。数值沿用
+   * .note-md 那一套按正文 15px 折算（只读那套暂保持 16px 不动，导出 / file:// 的
+   * 只读面板还是画布层的旧口径。h1 26→24、h2 22→21、h3 19→18、h4 17→16、
+   * h5/h6 16→15、块边距 10→9、标题边距 16/10→15/9、行内码 13.5→12.5、表格 15→14、
    * 引用 / 列表内边距同比例收 1px）。颜色全部从面板上的 --np-fg / --np-bg
    * 派生（由 画布-笔记.js 写在 .note-panel 上），浅底深字、深底浅字都成立。
    * 这里不给 --np-bg / --np-fg 定默认值——会盖掉面板传入的配色。
