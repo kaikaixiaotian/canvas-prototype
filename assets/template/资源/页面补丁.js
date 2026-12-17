@@ -833,6 +833,8 @@
   }
   function 数据块新增一处(ctx, op) {
     const id = String(op.块);
+    /* id 同时是组件 src 的写法（#id），只能用中文、字母、数字、下划线、短横线和点；不合法的写出去整页体检都过不了，直接拒 */
+    if (!/^[\w\-.\u4e00-\u9fa5]+$/.test(id)) throw new Error("数据块的 id 只能用中文、字母、数字、下划线、短横线和点，现在要写的是「" + id + "」");
     if (ctx.doc.数据块.has(id)) throw new Error("页面里已经有 id 为「" + id + "」的数据块");
     const 源码 = ctx.源码, 换 = 换行符(源码), body = ctx.doc.元素.find((e) => e.标签 === "body");
     if (!body) throw new Error("页面里没有 <body>，放不下数据块");

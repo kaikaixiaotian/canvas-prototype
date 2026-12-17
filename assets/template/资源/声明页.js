@@ -137,13 +137,16 @@
     });
   }
 
-  /* —— 预览点选协议：父窗口（页面拼装台）⇄ 本页 —— */
+  /* —— 预览点选协议：父窗口（页面拼装台）⇄ 本页 ——
+     高亮画法和 资源/预览桥.js 同一套：滚动容器（overflow ≠ visible 的祖先，比如 x-table 的
+     .x-table-wrap）里的元素 outline 会被容器裁掉缺边，类照加、outline 关掉，改在页面顶层画覆盖框 */
   function 装预览桥() {
     var style = document.createElement("style");
     style.textContent =
       '[data-画布节点]{cursor:pointer}' +
       '[data-画布节点].画布预览悬停{outline:2px dashed #315efb !important;outline-offset:2px}' +
-      '[data-画布节点].画布预览选中{outline:2px solid #315efb !important;outline-offset:2px}';
+      '[data-画布节点].画布预览选中{outline:2px solid #315efb !important;outline-offset:2px}' +
+      '[data-画布节点].画布预览悬停.画布预览覆盖,[data-画布节点].画布预览选中.画布预览覆盖{outline:none !important}';
     (document.head || document.documentElement).appendChild(style);
     var 当前选中 = null, 当前悬停 = null;
     function 清除(el, cls) { if (el && el.classList) el.classList.remove(cls); }
@@ -157,22 +160,121 @@
     function 发(类型, hit) {
       try { parent.postMessage({ type: 类型, 路径: hit ? hit.path : null }, "*"); } catch (err) { /* 不在父窗口里 */ }
     }
+    /* —— 覆盖框（几何和 资源/预览桥.js 一致，那边有整段说明）：格子四边外扩 offset 2 + 线宽 2，
+       按「格子看得见的部分」外扩开窗裁剪；悬停 / 选中各一个槽，有槽在画就开着 rAF 跟滚动 —— */
+    var 覆盖层 = null, 覆盖帧 = 0;
+    var 覆盖槽 = { 悬停: { 目标: null, 虚线: true, 窗: null, 线: null }, 选中: { 目标: null, 虚线: false, 窗: null, 线: null } };
+    function 覆盖窗() {
+      if (!覆盖层) {
+        覆盖层 = document.createElement("div");
+        覆盖层.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;z-index:2147483647;pointer-events:none";
+        (document.body || document.documentElement).appendChild(覆盖层);
+      }
+      return 覆盖层;
+    }
+    function 在滚动容器里(el) {
+      var p = el && el.parentNode;
+      while (p && p !== document.body) {
+        if (p.nodeType === 1) {
+          var s = window.getComputedStyle(p);
+          if ((s.overflowX && s.overflowX !== "visible") || (s.overflowY && s.overflowY !== "visible")) return true;
+        }
+        p = p.parentNode;
+      }
+      return false;
+    }
+    function 求交(a, b) {
+      return { 左: Math.max(a.左, b.左), 上: Math.max(a.上, b.上), 右: Math.min(a.右, b.右), 下: Math.min(a.下, b.下) };
+    }
+    function 可视区(el) {
+      var 区 = { 左: 0, 上: 0, 右: window.innerWidth, 下: window.innerHeight };
+      var p = el && el.parentNode;
+      while (p && p !== document.body) {
+        if (p.nodeType === 1) {
+          var s = window.getComputedStyle(p);
+          if ((s.overflowX && s.overflowX !== "visible") || (s.overflowY && s.overflowY !== "visible")) {
+            var b = p.getBoundingClientRect();
+            区 = 求交(区, {
+              左: b.left + (parseFloat(s.borderLeftWidth) || 0), 上: b.top + (parseFloat(s.borderTopWidth) || 0),
+              右: b.right - (parseFloat(s.borderRightWidth) || 0), 下: b.bottom - (parseFloat(s.borderBottomWidth) || 0)
+            });
+          }
+        }
+        p = p.parentNode;
+      }
+      return 区;
+    }
+    function 画覆盖(槽) {
+      var el = 槽.目标;
+      if (!el || !el.isConnected) { 藏覆盖(槽); return; }
+      var g = el.getBoundingClientRect();
+      var 见 = 求交(可视区(el), { 左: g.left, 上: g.top, 右: g.right, 下: g.bottom });
+      if (!槽.窗) {
+        槽.窗 = document.createElement("div");
+        槽.线 = document.createElement("div");
+        槽.窗.style.cssText = "position:absolute;overflow:hidden;pointer-events:none";
+        槽.线.style.cssText = "position:absolute;box-sizing:border-box;pointer-events:none";
+        槽.窗.appendChild(槽.线);
+        覆盖窗().appendChild(槽.窗);
+      }
+      if (见.左 >= 见.右 || 见.上 >= 见.下) { 槽.窗.style.display = "none"; return; }
+      var 外 = 4;   /* outline-offset 2px + 线宽 2px：框比格子四边多出来的量 */
+      槽.窗.style.display = "";
+      槽.窗.style.left = (见.左 - 外) + "px";
+      槽.窗.style.top = (见.上 - 外) + "px";
+      槽.窗.style.width = (见.右 - 见.左 + 外 * 2) + "px";
+      槽.窗.style.height = (见.下 - 见.上 + 外 * 2) + "px";
+      槽.线.style.left = (g.left - (见.左 - 外)) + "px";
+      槽.线.style.top = (g.top - (见.上 - 外)) + "px";
+      槽.线.style.width = (g.width + 外 * 2) + "px";
+      槽.线.style.height = (g.height + 外 * 2) + "px";
+      槽.线.style.border = "2px " + (槽.虚线 ? "dashed" : "solid") + " #315efb";
+    }
+    function 藏覆盖(槽) { 槽.目标 = null; if (槽.窗) 槽.窗.style.display = "none"; }
+    /* 重画：事件来了先同步画一遍（滚轮 / 拖滚动条的时候 rAF 可能不来），有框在画就每帧接着画——
+       字体迟到、过渡 / 动画挪位置这类布局变化不发事件，只靠事件框会停在老位置上 */
+    function 帧刷新() { 覆盖帧 = 0; 刷新覆盖(); }   /* rAF 回调先清掉自己这一帧的编号，刷新覆盖 才会接着挂下一帧 */
+    function 刷新覆盖() {
+      画覆盖(覆盖槽.悬停);
+      画覆盖(覆盖槽.选中);
+      if (覆盖槽.悬停.目标 || 覆盖槽.选中.目标) { if (!覆盖帧) 覆盖帧 = requestAnimationFrame(帧刷新); }
+      else if (覆盖帧) { cancelAnimationFrame(覆盖帧); 覆盖帧 = 0; }
+    }
+    window.addEventListener("scroll", 刷新覆盖, true);   /* 捕获：页面滚、wrap 滚都能收到 */
+    window.addEventListener("resize", 刷新覆盖);
+    function 呈现(槽, el, cls, 虚线) {
+      if (!el) { 藏覆盖(槽); return; }
+      标记(el, cls);
+      if (在滚动容器里(el)) {
+        标记(el, "画布预览覆盖");
+        槽.目标 = el; 槽.虚线 = 虚线;
+        画覆盖(槽);
+        刷新覆盖();
+      } else {
+        清除(el, "画布预览覆盖");
+        藏覆盖(槽);
+      }
+    }
+    function 不呈现(el, cls) {
+      清除(el, cls);
+      清除(el, "画布预览覆盖");
+    }
     window.addEventListener("click", function (e) {
       var hit = 找节点(e.target);
       e.preventDefault();
       e.stopPropagation();
-      if (!hit) { 清除(当前选中, "画布预览选中"); 当前选中 = null; 发("画布预览选中", null); return; }
-      清除(当前选中, "画布预览选中");
+      if (!hit) { 不呈现(当前选中, "画布预览选中"); 藏覆盖(覆盖槽.选中); 当前选中 = null; 发("画布预览选中", null); return; }
+      不呈现(当前选中, "画布预览选中"); 藏覆盖(覆盖槽.选中);
       当前选中 = hit.el;
-      标记(当前选中, "画布预览选中");
+      呈现(覆盖槽.选中, 当前选中, "画布预览选中", false);
       发("画布预览选中", hit);
     }, true);
     window.addEventListener("mouseover", function (e) {
       var hit = 找节点(e.target);
       if (!hit || (当前悬停 && 当前悬停 === hit.el)) return;
-      清除(当前悬停, "画布预览悬停");
+      不呈现(当前悬停, "画布预览悬停"); 藏覆盖(覆盖槽.悬停);
       当前悬停 = hit.el;
-      标记(当前悬停, "画布预览悬停");
+      呈现(覆盖槽.悬停, 当前悬停, "画布预览悬停", true);
       发("画布预览悬停", hit);
     }, true);
     window.addEventListener("message", function (e) {
@@ -182,13 +284,14 @@
       if (d.type === "画布预览高亮") {
         var el = null;
         try { el = document.querySelector('[data-画布节点="' + CSS.escape(JSON.stringify(d.路径 || [])) + '"]'); } catch (err) { el = null; }
-        清除(当前选中, "画布预览选中");
+        不呈现(当前选中, "画布预览选中"); 藏覆盖(覆盖槽.选中);
         当前选中 = el;
-        标记(el, "画布预览选中");
+        呈现(覆盖槽.选中, 当前选中, "画布预览选中", false);
         if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" });
       } else if (d.type === "画布预览清除") {
-        清除(当前选中, "画布预览选中");
-        清除(当前悬停, "画布预览悬停");
+        不呈现(当前选中, "画布预览选中");
+        不呈现(当前悬停, "画布预览悬停");
+        藏覆盖(覆盖槽.选中); 藏覆盖(覆盖槽.悬停);
         当前选中 = null; 当前悬停 = null;
       }
     });

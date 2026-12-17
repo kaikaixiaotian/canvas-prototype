@@ -56,6 +56,7 @@ function main() {
   run("套件目录与元数据同步（build-kit-docs --check，2.3）", path.join(HERE, "build-kit-docs.js"), ["--check"]);
   run("骨架方案文档同步（build-plan-docs --check，2.4）", path.join(HERE, "build-plan-docs.js"), ["--check"]);
   run("套件浏览器验收（19 个组件，2.3）", path.join(HERE, "test-kit.js"), []);
+  run("表格选框验收（预览里的悬停 / 选中框不被滚动容器裁掉，2.4 补）", path.join(HERE, "test-table-frame.js"), []);
   run("声明页转 HTML 与 2 号迁移验收（截图逐字节相同，2.3）", path.join(HERE, "test-migrate.js"), []);
   run("2.0 模板验收", path.join(HERE, "test-template.js"), []);
   run("文档与脚本里的路径引用检查（2.2）", path.join(HERE, "check-refs.js"), []);

@@ -30,6 +30,36 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
    force 跳过「可见」检查，change 照常触发；美化下拉自己的界面另有专门的用例（见 下拉 一节） */
 const 选 = (locator, value) => locator.selectOption(value, { force: true });
 
+/* ———— 块名生成（纯 Node 单元用例；页面拼装台.js 是浏览器脚本，把「数据块起名」这一段函数切出来跑）————
+   x-steps 的描述是「步骤条 / 审批进度。」——带斜杠和空格。以前自动配的块名把这段整当 id 写出去
+   （「步骤条 / 审批进度数据」），运行时 src 匹配不上（套件.js S.data）、体检报 kit.data-src，用户看到的就是「src 不存在」。
+   现在按标点取第一段、剔掉非法字符；自动起名和手动「＋ 新建数据块」共用 规范块名 / 块名合法 一把尺子 */
+{
+  const 台源码 = fs.readFileSync(path.resolve(__dirname, "../assets/template/资源/页面拼装台.js"), "utf8");
+  const a = 台源码.indexOf("function 规范块名"), b = 台源码.indexOf("/* 按套件「数据」规格生成一份起步内容");
+  if (a === -1 || b === -1 || b < a) throw new Error("页面拼装台.js 里找不到 数据块起名 的函数段");
+  const def = { 数据块: {} };
+  const { 规范, 合法, 生成 } = new Function("trim", "def", 台源码.slice(a, b) + "\nreturn { 规范: 规范块名, 合法: 块名合法, 生成: 生成数据块名 };")(
+    (v) => String(v === undefined || v === null ? "" : v).trim(), def);
+  const 是合法 = (n) => typeof n === "string" && /^[\w\-.\u4e00-\u9fa5]+$/.test(n) && /^#([\w\-.\u4e00-\u9fa5]+)$/.test("#" + n);
+  check("块名生成：x-steps 描述带「/」（步骤条 / 审批进度。）自动配出合法块名「步骤条数据」，运行时 src 正则能匹配", (() => {
+    def.数据块 = {}; const n = 生成({}, { 描述: "步骤条 / 审批进度。" }); return n === "步骤条数据" && 是合法(n);
+  })(), "");
+  check("块名生成：描述里的「：」「（）」「/」都出合法块名，x-table / x-tabs / x-desc 不回归（x-table 仍叫「数据表格」）", (() => {
+    return ["步骤条 / 审批进度。", "表格：列和行（两列）。", "进度 / 时间线。", "数据表格：列和行都放在数据块里。", "选项卡：点一项跳到对应页面。", "描述列表：左边标签、右边值，常用在详情页。"]
+      .every((d) => { def.数据块 = {}; return 是合法(生成({}, { 描述: d })); }) && (def.数据块 = {}, 生成({}, { 描述: "数据表格：列和行都放在数据块里。" })) === "数据表格";
+  })(), "");
+  check("块名生成：重名仍在基名后拼 2、3；备注（data-note）带符号也出合法块名", (() => {
+    def.数据块 = { 步骤条数据: { 值: [] } };
+    const n2 = 生成({}, { 描述: "步骤条 / 审批进度。" });
+    def.数据块[n2] = { 值: [] };
+    const n3 = 生成({}, { 描述: "步骤条 / 审批进度。" });
+    def.数据块 = {};
+    return n2 === "步骤条数据2" && n3 === "步骤条数据3" && 是合法(生成({ 备注: "步骤条 / 审批" }, { 描述: "" }));
+  })(), "");
+  check("块名生成：规范块名 / 块名合法 和手动「＋ 新建数据块」对话框的校验同一把尺子", 合法("步骤条数据") && !合法("步骤条 / 审批") && !合法("") && 规范(" 销售数据 ") === "销售数据", "");
+}
+
 function copyTree(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
@@ -1047,6 +1077,41 @@ async function main() {
         行数: document.querySelectorAll("#dataEditor .data-grid tbody tr").length,
       }));
       check("刷新重进：组件还指着新建的数据块，编辑器还在、改过的两行也在", 重进.raw === "组件 x-table" && 重进.有编辑器 && 重进.首格 === "首单客户" && 重进.行数 === 2, JSON.stringify(重进));
+      /* ⑧ 步骤条（x-steps）：描述是「步骤条 / 审批进度。」——带斜杠和空格。以前自动配的块名把这一段整当 id
+         写出去（「步骤条 / 审批进度数据」），运行时 src 匹配不上、体检报 kit.data-src，用户看到的就是「src 不存在」。
+         现在块名按标点取第一段、剔掉非法字符（「步骤条数据」）：拖进来就自动配、组件正常渲染、保存后体检不报 */
+      const 步前 = await 计数("x-steps");
+      await 拖卡片到新页(".comp-card[data-tag='x-steps']", '[data-note="content"]');
+      await 等预览(page, (n) => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelectorAll("x-steps").length === n + 1; }, 步前);
+      const 步后 = await page.evaluate(() => {
+        const fr = document.getElementById("preview"), 步 = fr && fr.contentDocument ? fr.contentDocument.querySelector("x-steps") : null;
+        return {
+          raw: document.getElementById("nodeRaw").textContent,
+          src: 步 ? 步.getAttribute("src") : "",
+          渲染了: !!(步 && 步.querySelector("ol.x-steps li.x-steps__item")),
+          红带: !!(步 && 步.querySelector(".x-error")),
+          有编辑器: !!document.querySelector('#dataEditor [data-数据路径="0.title"]'),
+          报错: Array.prototype.map.call(document.querySelectorAll("#lint .err"), (e) => e.textContent).join("；"),
+        };
+      });
+      check("拖进步骤条（描述带「/」和空格）：自动配的块名是合法 id「#步骤条数据」，组件渲染出一步而不是 S.fail 红带，体检没有报错",
+        步后.raw === "组件 x-steps" && 步后.src === "#步骤条数据" && /^#([\w\-.\u4e00-\u9fa5]+)$/.test(步后.src) && 步后.渲染了 && !步后.红带 && 步后.有编辑器 && 步后.报错 === "", JSON.stringify(步后));
+      const [resp5] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }),
+        page.click("#btnSave"),
+      ]);
+      const saved5 = await resp5.json();
+      const 盘5 = fs.readFileSync(新页文件, "utf8");
+      let 步体检OK = false, 步体检细节 = "";
+      try {
+        const ctx5 = htmlRules.上下文(WORK, kitLib.loadKit(WORK));
+        const kit错5 = htmlRules.检查页面(盘5, ctx5, "原型/验收新页.html").filter((p) => p.级别 === "错误" && p.规则.indexOf("kit.data") === 0);
+        步体检OK = kit错5.length === 0;
+        步体检细节 = JSON.stringify(kit错5.slice(0, 3));
+      } catch (err) { 步体检细节 = "体检跑不了：" + String(err && err.message || err); }
+      check("保存：步骤条的块「步骤条数据」整段写进文件（组件和块都在，默认参数跟着写），体检 kit 规则不报「src 指向的数据块不存在」",
+        saved5.ok === true && /<x-steps [^>]*src="#步骤条数据"><\/x-steps>/.test(盘5) && 盘5.includes('<script type="application/json" id="步骤条数据">') && 步体检OK,
+        saved5.错误 || 步体检细节 || "组件或块没写出来");
       /* 收尾：切回示例-首页，把页面还给后面的段落 */
       await 选(page.locator("#pageSelect"), 页);
       await 过确认();
