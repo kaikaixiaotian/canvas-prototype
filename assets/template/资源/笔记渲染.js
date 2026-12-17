@@ -7,12 +7,16 @@
      选项.片段  可选：function (标识) → 替代 x-html 片段块的 HTML（导出换成
                 srcdoc 内嵌时用）。不传时默认：
                 <iframe sandbox="allow-same-origin" src="笔记/_附件/<标识>.html">
+     选项.页面信息 可选：function (路径) → { 宽, 高, 地址 }；x-page 页面嵌入块的
+                尺寸（和备用地址）来自它。没给或返回空时嵌入块输出占位说明。
+     选项.页面地址 可选：function (路径, 状态) → 嵌入 iframe 的地址；给了就以它
+                为准，没给时默认「相对项目根的路径 + 原样的查询串」。
    window.笔记渲染.切单元(源码) → [{ start, end, type }]（字符串偏移，左闭右开）：
    段级编辑的单元切分（约定第 12 节）。单元 = 内容行 + 跟在后面的空行，首尾相接
    铺满整篇（每个字符恰好属于一个单元）。块级单元（段落 / 标题 / 引用 / 表格 /
-   代码 / x-html 片段 / 分隔线）各是一个单元；列表块按项切，每个列表项行（任意
+   代码 / x-html 片段 / x-page 页面嵌入 / 分隔线）各是一个单元；列表块按项切，每个列表项行（任意
    缩进的 `- `、`* `、`+ `、`数字. `）开始一个新单元。type：p / h / quote /
-   table / code / frag / hr / list。
+   table / code / frag / page / hr / list。
 
    阅读态的渲染结果带单元标记（段级编辑用）：块级单元外层是
    <div class="note-block" data-u="序号" data-type="类型">，列表项是
@@ -24,11 +28,19 @@
 
    支持（块级）：标题（#～######，块上带 data-level，样式按层级缩进）、段落（段里
                 的换行照排；只有空格的行算内容行，用来在段里保留一个空行）、引用、
-   有序 / 无序列表（支持嵌套）、任务列表（- [ ] / - [x]）、围栏代码块、分隔线、
-   GFM 管道表格、x-html 片段块（信息串正好 x-html、内容正好一行
-   _附件/<标识>.html；形状不对按普通代码块退化）。
-   支持（行内）：粗体、斜体、删除线、==高亮==、行内代码、链接、图片、白名单
-   行内 HTML：<mark>、<u>、<sub>、<sup>、<br>、<span style="color: …">（style
+   有序 / 无序列表（支持嵌套）、任务列表（- [ ] / - [x]）、围栏代码块、分隔线
+   （--- / *** / ___）、GFM 管道表格、x-html 片段块（信息串正好 x-html、内容正好一行
+   _附件/<标识>.html；形状不对按普通代码块退化）、x-page 页面嵌入块（信息串正好
+   x-page、内容一行是项目里的页面地址，可带状态参数（查询串里的 scene=xxx）；
+   渲染成 div.note-page：标题条「页面名 · 状态」（没有状态只显示页面名）+ 按页面
+   尺寸等比缩到笔记宽度的 iframe（缩放由 load 后的监听算，见 onPageLoad）；
+   宽高从 选项.页面信息 取，拿不到或形状不对输出占位说明，不抛错）。
+   支持（行内）：粗体、斜体、删除线、==高亮==、行内代码（单反引号；也认 CommonMark
+   的写法——开、闭是等长的反引号串，内容里的反引号串长度不能和定界符相同，内容
+   两头的单个空格在两侧都有且不是全是空格时去掉，如 `` `x` ``）、反斜杠转义
+   （\ + ASCII 标点显示成字面的标点；只在行内文本里处理，围栏代码块、行内代码
+   里面不处理；\ 后面不是 ASCII 标点时反斜杠保留）、链接、图片、白名单
+   行内 HTML：<mark>、<u>、<sub>、<sup>、<br>（<br/>、<br /> 一样）、<span style="color: …">（style
    里只允许 color，值 #rgb / #rrggbb / rgb(r,g,b)；解析宽容：单双引号、值后多一
    个分号都认；style 里出现别的一律当不认识的 HTML 转义成文字）。
 
@@ -93,6 +105,61 @@
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('load', onFragLoad, true);
+    document.addEventListener('load', onPageLoad, true);
+  }
+
+  /* ===== x-page 页面嵌入块（信息串正好 x-page）：内容一行是项目里的页面地址，
+     可带状态参数（查询串里的 scene=xxx）。渲染器自己不拼地址：宽高从
+     选项.页面信息(路径) 取（{ 宽, 高, 地址 }），iframe 地址优先 选项.页面地址(路径, 状态)
+     （给了就以回调为准），两个来源都没有时用「相对项目根的路径 + 原样的查询串」。
+     等比缩到笔记宽度由 load 后的监听按容器宽度算（onPageLoad）；拿不到宽高、
+     路径为空等形状不对时输出占位说明（「页面：xxx」），不抛错。
+     是否可点（pointer-events）由使用方的 CSS 决定，渲染结果不带（和片段一致） */
+  function onPageLoad(e) {
+    const t = e.target;
+    if (!(t instanceof Element) || !t.classList || !t.classList.contains('note-page-frame')) return;
+    const w = Number(t.getAttribute('data-w'));
+    const h = Number(t.getAttribute('data-h'));
+    const box = t.parentElement;
+    if (!(w > 0) || !(h > 0) || !box) return;
+    const avail = box.clientWidth || 0;
+    const scale = avail > 0 ? avail / w : 1;
+    t.style.transform = 'scale(' + scale + ')';
+    box.style.height = Math.round(h * scale) + 'px';
+  }
+  function 渲染页面块(buf) {
+    const raw = buf.join('\n').trim()
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+    const q = raw.indexOf('?');
+    const 路径 = (q === -1 ? raw : raw.slice(0, q)).trim();
+    const 查询 = q === -1 ? '' : raw.slice(q + 1).trim();
+    const sm = 查询.match(/(?:^|&)scene=([^&]*)/);
+    const 状态 = sm ? sm[1] : '';
+    const 名称 = 路径.split('/').pop().replace(/\.html?$/i, '');
+    const 标题 = '<div class="note-page-head">' + esc(名称) + (状态 ? ' · ' + esc(状态) : '') + '</div>';
+    const 占位 = '<div class="note-page">' + 标题 + '<div class="note-page-missing">页面：' + esc(raw) + '</div></div>\n';
+    if (!路径) return 占位;
+    let info = null;
+    if (ctx && typeof ctx.页面信息 === 'function') {
+      try { info = ctx.页面信息(路径); } catch (err) { info = null; }
+    }
+    const w = info && isFinite(Number(info.宽)) ? Number(info.宽) : 0;
+    const h = info && isFinite(Number(info.高)) ? Number(info.高) : 0;
+    if (!(w > 0) || !(h > 0)) return 占位;
+    let 地址 = '';
+    if (ctx && typeof ctx.页面地址 === 'function') {
+      let a = null;
+      try { a = ctx.页面地址(路径, 状态); } catch (err) { a = null; }
+      if (typeof a === 'string' && a) 地址 = a;
+    }
+    if (!地址 && info && typeof info.地址 === 'string' && info.地址) 地址 = info.地址;
+    if (!地址) 地址 = 路径 + (查询 ? '?' + 查询 : '');
+    return '<div class="note-page">' + 标题 +
+      '<div class="note-page-body" style="position:relative;overflow:hidden">' +
+      '<iframe class="note-page-frame" src="' + esc(地址) + '" data-w="' + w + '" data-h="' + h + '"' +
+      ' style="position:absolute;top:0;left:0;transform-origin:0 0" scrolling="no"></iframe>' +
+      '</div></div>\n';
   }
 
   /* ===== 链接 / 图片：手工扫描，地址带一层配对括号也认得 ===== */
@@ -156,11 +223,89 @@
     return out;
   }
 
-  /* ===== 行内解析（输入是已转义的文本）===== */
+  /* ===== 行内代码：等长反引号串做定界符（CommonMark 写法——Milkdown 存盘会把
+     内容含反引号的行内代码写成 `` `x` `` 这种）。开、闭是等长的反引号串；内容里
+     的反引号串长度不能和定界符相同；内容两头各有一个空格、且内容不是全是空格时
+     各去掉一个。找不到等长的闭串就按字面输出反引号。内容原样进 codes（反斜杠
+     转义不进去——见 unescapePunct），换成 \u0000 占位符往下走。
+     被反斜杠转义的反引号不当开定界符（CommonMark：\` 不开代码段，显示字面反引号；
+     闭定界符不看转义），连同那个反斜杠原样留给 unescapePunct。和 Milkdown 实测一致：
+     \`a\` → 字面 `a`；`a\` → 代码段 a\ */
+  function codeSpans(s, codes) {
+    let out = '';
+    let i = 0;
+    while (i < s.length) {
+      if (s.charAt(i) === '\\' && i + 1 < s.length) { out += s.slice(i, i + 2); i += 2; continue; }
+      if (s.charAt(i) !== '`') { out += s.charAt(i); i += 1; continue; }
+      let j = i;
+      while (j < s.length && s.charAt(j) === '`') j += 1;
+      const n = j - i;
+      let k = j;
+      let close = -1;
+      while (k < s.length) {
+        if (s.charAt(k) === '`') {
+          let m = k;
+          while (m < s.length && s.charAt(m) === '`') m += 1;
+          if (m - k === n) { close = k; break; }
+          k = m;
+        } else {
+          k += 1;
+        }
+      }
+      if (close === -1) { out += s.slice(i, j); i = j; continue; }
+      let content = s.slice(j, close);
+      if (content.length >= 2 && content.charAt(0) === ' ' && content.charAt(content.length - 1) === ' ' && content.trim() !== '') {
+        content = content.slice(1, -1);
+      }
+      codes.push(content);
+      out += '\u0000' + (codes.length - 1) + '\u0000';
+      i = close + n;
+    }
+    return out;
+  }
+
+  /* ===== 反斜杠转义（Milkdown 存盘时给正文里打出的标点前面加 \）：\ + ASCII 标点
+     显示成字面的标点。只在行内文本里处理——围栏代码块不走 inline；行内代码的内容
+     已被 codeSpans 摘走、原样保留。\ 后面不是 ASCII 标点时反斜杠保留。
+     输入是已转义的文本，所以「\ + 实体」也要认：源码里的 \< 到这里已经是 \&lt;
+     （一个真的 & 在转义文本里写作 &amp;，不会混淆）。占位符 \u0002 n \u0002，
+     在行内解析的末尾还原成转义后的字面文本，不参与强调 / 白名单 HTML / 链接 */
+  const ESC_PUNCT = '!#$%&()*+,-./:;<=>?@[]^_`{|}~"\'\\';
+  function unescapePunct(s, escs) {
+    let out = '';
+    let i = 0;
+    while (i < s.length) {
+      if (s.charAt(i) === '\\') {
+        const ent = s.slice(i + 1).match(/^&(?:amp|lt|gt|quot|#39);/);
+        if (ent) {
+          escs.push({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" }[ent[0]]);
+          out += '\u0002' + (escs.length - 1) + '\u0002';
+          i += 1 + ent[0].length;
+          continue;
+        }
+        const c = s.charAt(i + 1);
+        if (c && ESC_PUNCT.indexOf(c) !== -1) {
+          escs.push(c);
+          out += '\u0002' + (escs.length - 1) + '\u0002';
+          i += 2;
+          continue;
+        }
+      }
+      out += s.charAt(i);
+      i += 1;
+    }
+    return out;
+  }
+
+  /* ===== 行内解析（输入是已转义的文本）：代码 span → 反斜杠转义 → 白名单 HTML →
+     链接 / 图片 → 强调 → 删除线 → 高亮 → 还原。转义放在代码 span 之后、其余步骤
+     之前：不会被强调吃掉，也不会把行内代码里的反斜杠处理掉 ===== */
   function inline(text) {
     let s = text;
     const codes = [];
-    s = s.replace(/`([^`]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+    s = codeSpans(s, codes);
+    const escs = [];
+    s = unescapePunct(s, escs);
     s = allowedHtml(s);
     s = inlineLinks(s);
     const tags = [];
@@ -176,7 +321,8 @@
     s = s.replace(/==([^=]+)==/g, '<mark>$1</mark>');
     s = s.replace(/\u0001(\d+)\u0001/g, (m, n) => (tags[+n] !== undefined ? tags[+n] : ''));
     s = s.replace(/\u0000(\d+)\u0000/g, (m, n) => '<code>' + (codes[+n] !== undefined ? codes[+n] : '') + '</code>');
-    return s.replace(/[\u0000\u0001]\d*[\u0000\u0001]/g, '');
+    s = s.replace(/\u0002(\d+)\u0002/g, (m, n) => (escs[+n] !== undefined ? esc(escs[+n]) : ''));
+    return s.replace(/[\u0000\u0001\u0002]\d*[\u0000\u0001\u0002]/g, '');
   }
 
   /* ===== 列表条目行：缩进、记号（- + * / 数字. 数字)）和剩余内容 ===== */
@@ -225,7 +371,7 @@
         let j = i + 1;
         while (j < lines.length && !closeRe.test(lines[j])) j += 1;
         if (j < lines.length) j += 1;
-        blocks.push({ type: info === 'x-html' ? 'frag' : 'code', start: start, end: j });
+        blocks.push({ type: info === 'x-html' ? 'frag' : info === 'x-page' ? 'page' : 'code', start: start, end: j });
         i = j;
         continue;
       }
@@ -505,7 +651,7 @@
       const stripped = seg.map((l) => l.replace(/^ {0,3}&gt; ?/, ''));
       return '<blockquote>' + 内层块(stripped) + '</blockquote>\n';
     }
-    if (type === 'code' || type === 'frag') {
+    if (type === 'code' || type === 'frag' || type === 'page') {
       const fm = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(seg[0]);
       const mark = fm ? fm[1].charAt(0) : '`';
       const closeRe = new RegExp('^ {0,3}\\' + mark + '{' + (fm ? fm[1].length : 3) + ',}\\s*$');
@@ -516,6 +662,7 @@
         if (m) return fragmentHtml(m[1]);
         return '<pre><code>' + buf.join('\n') + '</code></pre>\n';
       }
+      if (type === 'page') return 渲染页面块(buf);
       return '<pre><code>' + buf.join('\n') + '</code></pre>\n';
     }
     if (type === 'table') return 渲染表格(seg);

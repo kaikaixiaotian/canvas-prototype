@@ -1,0 +1,18 @@
+{
+  "assets/template/笔记/示例-详情/页面.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>自定义组件示例：demo-shell 是项目自己的组件，页面另有自己的 &lt;style&gt;（只用令牌）；和套件搭的页面一样有画布、快照、导出和笔记。新页面的外壳用套件的 x-shell。</p>\n</div>\n",
+  "assets/template/笔记/示例-首页/btn-detail.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>主按钮评审意见：</p>\n</div>\n<div class=\"note-block\" data-type=\"list\"><div class=\"note-block-scroll\"><ul><li data-u=\"1\"><div class=\"note-li-body\">文案保留「查看详情」，点击后去详情页（data-go=&quot;示例-详情&quot;），对应图上那条「查看详情」的连线。</div></li><li data-u=\"2\"><div class=\"note-li-body\">主按钮只用于页面主操作，列表行内操作继续使用 ghost 小按钮。</div></li></ul>\n</div></div>\n",
+  "assets/template/笔记/示例-首页/member-list.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>成员列表（x-card + x-table）评审意见：</p>\n</div>\n<div class=\"note-block\" data-type=\"list\"><div class=\"note-block-scroll\"><ul><li data-u=\"1\"><div class=\"note-li-body\">行数据放在数据块 #成员数据 里，组件只负责表头、对齐、边框和空状态。</div></li><li data-u=\"2\"><div class=\"note-li-body\">单元格里可以放头像、标签和行内按钮（值里写 HTML），不新增一次性样式。</div></li></ul>\n</div></div>\n",
+  "assets/template/笔记/示例-首页/shell.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>外壳（x-shell）评审意见：</p>\n</div>\n<div class=\"note-block\" data-type=\"list\"><div class=\"note-block-scroll\"><ul><li data-u=\"1\"><div class=\"note-li-body\">菜单收敛为「首页 / 成员管理」，放在 组件/公共/菜单.js，所有页面共用；换菜单不用改组件代码。</div></li><li data-u=\"2\"><div class=\"note-li-body\">菜单项的跳转写目标页名（go: &quot;示例-首页&quot;），由 组件/公共/跳转.js 按页面清单解析；顶栏右侧只保留页面级状态标签。</div></li></ul>\n</div></div>\n",
+  "assets/template/笔记/示例-首页/页面.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>模板首页用套件组件搭（资源/套件/）：外壳、页头、统计卡、表格，和自定义组件页共用卡片、笔记、快照、导出与体检管线。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/N-声明页/btn-new.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>声明式页面的按钮笔记：双轨能力对等验证。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/N-状态页/done-dialog.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>完成态弹窗：文案与主流程一致。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/N-首页/btn-new.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>按钮评审：</p>\n</div>\n<div class=\"note-block\" data-type=\"list\"><div class=\"note-block-scroll\"><ul><li data-u=\"1\"><div class=\"note-li-body\">保留「图标 + 新建成员」。</div></li><li data-u=\"2\"><div class=\"note-li-body\">参考示意图：</div></li></ul>\n</div></div>\n<div class=\"note-block\" data-u=\"3\" data-type=\"p\"><p><img src=\"笔记/_附件/c414cd0e204de974.png\" alt=\"示意图\"></p>\n</div>\n<div class=\"note-block\" data-u=\"4\" data-type=\"frag\"><iframe class=\"note-frag\" sandbox=\"allow-same-origin\" src=\"笔记/_附件/2a9d103557298d52.html\"></iframe></div>\n",
+  "corpus/notes-demo/笔记/N-首页/member-list.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>列表增加批量操作。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/N-首页/shell.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>外壳导航与主流程对齐。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/N-首页/页面.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>整页评审：信息架构通过。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/示例页A/btn-new.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>新建成员按钮评审笔记（语料夹具）。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/示例页A/member-list.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>成员列表评审笔记（语料夹具）。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/示例页A/shell.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>外壳评审笔记（语料夹具）。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/示例页A/页面.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>整页评审笔记（语料夹具）。</p>\n</div>\n",
+  "corpus/notes-demo/笔记/示例页B/done-dialog.md": "<div class=\"note-block\" data-u=\"0\" data-type=\"p\"><p>完成弹窗评审笔记（语料夹具）。</p>\n</div>\n"
+}
