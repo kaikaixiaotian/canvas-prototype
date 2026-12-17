@@ -1,8 +1,9 @@
 /* 画布原型体检：交付前自动查问题。死链死路由、内容超卡、颜色、重复片段、未定义组件、
    组件布局（应放 组件/<分类>/<标签名>/<标签名>.js）、组件稳定标记（data-note / id）、
-   页面写法、清单核对、笔记（笔记/ 的解析校验，规则见 scripts/lib/notes.js；启动器项目名核对）、
+   页面写法、清单核对、笔记（笔记/ 的解析校验，规则见 scripts/legacy/lib/notes.js；启动器项目名核对）、
    文件体积，一次查完。
-   用法：node scripts/lint-prototype.js <项目根目录> [--json] [--max N]
+   用法：node scripts/legacy/lint-prototype.js <项目根目录> [--json] [--max N]
+   （日常用 2.0 的入口：node scripts/prototype-cli.js lint <项目根>，它在本文件之上再加声明页 schema 等规则）
      <项目根目录>  含 index.html 的画布项目文件夹
      --json        改为输出 JSON（含全部问题，不受 --max 影响）
      --max N       每类问题最多列几条，默认 20（只影响屏幕输出，汇总数总是全的）
@@ -367,6 +368,19 @@ function checkComponents(root, pages) {
   } else {
     notes.push("没有 原型/组件/ 目录，自定义组件按「全部未定义」处理。");
   }
+  /* 套件组件（2.3，资源/套件/）：标签以元数据为准（套件.js 用 define("x-row", …) 的小写法注册，上面的正则扫不到） */
+  const 免标识 = new Set(); /* 套件里不当内容载体、不要求带稳定标记的组件（布局容器） */
+  let 有套件 = false;
+  try {
+    const kit = require("../lib/kit.js").loadKit(root);
+    Object.keys(kit.组件).forEach((tag) => {
+      defined.add(tag);
+      有套件 = true;
+      if (kit.组件[tag].免标识) 免标识.add(tag);
+    });
+  } catch (err) {
+    notes.push("套件元数据读不了，套件组件按「全部未定义」处理：" + (err && err.message ? err.message : err));
+  }
   for (const page of pages) {
     const raw = core.readText(page.绝对路径) || "";
     const src = core.blankHtmlComments(raw);
@@ -379,7 +393,7 @@ function checkComponents(root, pages) {
     let m;
     while ((m = RE_CUSTOM_TAG.exec(noEmbed))) {
       if (!defined.has(m[1])) {
-        err("组件", page.文件, core.lineAt(noEmbed, m.index), "未定义的组件 <" + m[1] + ">（原型/组件/ 里找不到 customElements.define）");
+        err("组件", page.文件, core.lineAt(noEmbed, m.index), "未定义的组件 <" + m[1] + ">（原型/组件/ 里找不到 customElements.define" + (有套件 ? "，也不在套件 资源/套件/ 里" : "") + "）");
       }
     }
     /* 稳定标记：自定义组件的实例既没有 data-note 也没有 id 时，笔记挂不到它上面（方案 3.4：
@@ -390,7 +404,7 @@ function checkComponents(root, pages) {
     RE_CUSTOM_TAG_FULL.lastIndex = 0;
     while ((m = RE_CUSTOM_TAG_FULL.exec(noEmbed))) {
       const tag = m[1];
-      if (!defined.has(tag)) continue;
+      if (!defined.has(tag) || 免标识.has(tag)) continue;
       const attrs = m[2] || "";
       if (/(?<![\w-])data-note\s*=/i.test(attrs) || /(?<![\w-])id\s*=/i.test(attrs)) continue;
       const rec = 无标记.get(tag) || { 数: 0, 行: core.lineAt(noEmbed, m.index) };
@@ -484,7 +498,7 @@ function checkManifest(root, scan) {
   }
 }
 
-/* ---------- 7b. 笔记（解析校验和 sync 共用 scripts/lib/notes.js，级别在 notes.js 里定） ----------
+/* ---------- 7b. 笔记（解析校验和 sync 共用 scripts/legacy/lib/notes.js，级别在 notes.js 里定） ----------
    错误：头部缺失 / 必填项缺失 / 指向不存在的页面 / 同页同组件标识重复 / 重复的文件名（只差大小写）。
    警告：文件名和组件标识生成的文件名不一致；启动器文件名和当前项目文件夹名不一致、
          或是换主形式（.bat/.vbs）之后留下的旧扩展名启动器；没有 资源/本地服务.js 却有启动器。
@@ -515,7 +529,7 @@ function checkNotes(root, scan) {
   if (!fs.existsSync(path.join(root, "资源", "本地服务.js"))) {
     for (const name of launcher.listOurLaunchers(root)) {
       warn("笔记", name, null,
-        "项目里没有 资源/本地服务.js（还没升级到新引擎），启动器 " + name + " 双击起不来；先跑 scripts/upgrade-engine.js 升级引擎，再跑一次 scripts/sync-index.js");
+        "项目里没有 资源/本地服务.js（还没升级到新引擎），启动器 " + name + " 双击起不来；在技能目录里跑 node scripts/prototype-cli.js upgrade <项目根> 升级引擎，再跑一次 verify");
     }
   }
 }

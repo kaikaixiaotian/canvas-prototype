@@ -1,6 +1,6 @@
-/* 图标回归验收（2.0）：声明式页面与 HTML 页的图标都要填成 svg。
+/* 图标回归验收（2.0）：套件搭的页面与自定义组件页的图标都要填成 svg。
    覆盖四种容易漏的时序：
-   ① 正常渲染 —— 含组件脚本内部生成的图标（外壳菜单、列表空状态）；
+   ① 正常渲染 —— 含组件脚本内部生成的图标（套件外壳的菜单图标）；
    ② 图标登记表晚到 —— 组件早已构建完，登记表后到仍要填上（旧实现先记账后查表，会永久空白）；
    ③ Shadow DOM / 嵌套 Shadow DOM 里的图标；
    ④ 组件延后插入的图标（不用组件自己记得调 fillIcons），以及登记表缺名时能重试。
@@ -30,7 +30,7 @@ function 扫描() {
       const r = el.getBoundingClientRect();
       return r.width === 0 || r.height === 0;
     }).map((el) => el.getAttribute("data-icon")),
-    组件内: Array.from(document.querySelectorAll("demo-shell .demo-shell__item i[data-icon], demo-list .demo-list__empty i[data-icon]"))
+    组件内: Array.from(document.querySelectorAll("x-shell .x-shell__item i[data-icon], demo-shell .demo-shell__item i[data-icon], demo-list .demo-list__empty i[data-icon]"))
       .map((el) => (el.querySelector("svg") ? "ok" : "EMPTY:" + el.getAttribute("data-icon"))),
   };
 }
@@ -46,8 +46,8 @@ async function main() {
   try {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 
-    /* ① 声明页：底页 + 状态页 */
-    for (const pg of ["资源/声明页.html?页=../原型/示例-首页.page.js", "资源/声明页.html?页=../原型/示例-首页.page.js&scene=done"]) {
+    /* ① 套件搭的示例首页：底页 + 状态页 */
+    for (const pg of ["原型/示例-首页.html", "原型/示例-首页.html?scene=done"]) {
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(String(e).slice(0, 150)));
       page.on("console", (m) => { if (m.type() === "error") errors.push(m.text().slice(0, 150)); });
@@ -61,14 +61,14 @@ async function main() {
       await page.close();
     }
 
-    /* ①b HTML 逃生页：同一套基础脚本，不能因为加固而退化 */
+    /* ①b 自定义组件页：同一套基础脚本，不能因为加固而退化 */
     {
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(String(e).slice(0, 150)));
       await page.goto(origin + "/原型/示例-详情.html", { waitUntil: "load" });
       await sleep(800);
       const r = await page.evaluate(扫描);
-      check("①b HTML 逃生页：图标全部填成 svg", r.total > 0 && r.empty.length === 0, "总数 " + r.total + " 空 " + JSON.stringify(r.empty));
+      check("①b 自定义组件页：图标全部填成 svg", r.total > 0 && r.empty.length === 0, "总数 " + r.total + " 空 " + JSON.stringify(r.empty));
       await page.close();
     }
 
@@ -77,7 +77,7 @@ async function main() {
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(String(e).slice(0, 150)));
       await page.route("**/公共/图标.js", async (route) => { await sleep(1200); await route.continue(); });
-      await page.goto(origin + "/资源/声明页.html?页=../原型/示例-首页.page.js", { waitUntil: "load" });
+      await page.goto(origin + "/原型/示例-首页.html", { waitUntil: "load" });
       await sleep(2600);
       const r = await page.evaluate(扫描);
       check("② 图标登记表晚到仍能填上", r.total > 0 && r.empty.length === 0, "总数 " + r.total + " 空 " + JSON.stringify(r.empty));
@@ -88,7 +88,7 @@ async function main() {
     {
       const page = await ctx.newPage();
       page.on("console", (m) => { if (m.type() === "warning") warnings.push(m.text().slice(0, 150)); });
-      await page.goto(origin + "/资源/声明页.html?页=../原型/示例-首页.page.js", { waitUntil: "load" });
+      await page.goto(origin + "/原型/示例-首页.html", { waitUntil: "load" });
       await sleep(1000);
       const r = await page.evaluate(async () => {
         const host = document.createElement("div");

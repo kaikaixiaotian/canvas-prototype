@@ -1,0 +1,16 @@
+{
+  "标签": "x-form",
+  "分类": "模式",
+  "描述": "表单栅格：里面放 x-field，底部放按钮。",
+  "属性规则": {
+    "cols": { "类型": "number", "说明": "一行几列（1～4）", "默认": 2, "最小值": 1, "最大值": 4 },
+    "gap": { "类型": "enum", "说明": "行列间距（档位，4px 一档）", "选项": ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12"], "默认": "4" }
+  },
+  "插槽": [
+    { "名称": "", "说明": "表单字段（x-field）" },
+    { "名称": "foot", "说明": "底部的按钮；不写就没有底部" }
+  ],
+  "免标识": true,
+  "可调项": ["cols", "gap"],
+  "用法": "<x-form cols=\"2\" data-note=\"申请表单\">\n  <x-field label=\"申请事由\" hint=\"写明用途\" required><input class=\"input\" placeholder=\"如：市场活动物料\" /></x-field>\n  <x-field label=\"金额（元）\" required><input class=\"input\" value=\"3200\" /></x-field>\n  <x-field label=\"备注\" span=\"2\"><textarea class=\"textarea\"></textarea></x-field>\n  <div slot=\"foot\">\n    <button class=\"btn btn--primary\" data-go=\"采购申请列表\">提交</button>\n    <button class=\"btn btn--ghost\" data-go=\"采购申请列表\">取消</button>\n  </div>\n</x-form>"
+}

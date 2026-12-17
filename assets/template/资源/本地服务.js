@@ -69,6 +69,14 @@
      下一次成功的保存会把清单补齐），不会假装成功。解析、文件名、清单生成都在
      资源/笔记库.js（笔记格式的唯一实现），本文件只做 HTTP 壳。
    - 不主动访问任何外部地址（打开浏览器只是调用系统命令，不发网络请求）。
+   - 拼装台的写接口（/api/canvas/*，约定同笔记接口：令牌 / Origin / JSON）：
+       POST /api/canvas/save         { 清单: 文本 }                 → 写 页面清单.js
+       POST /api/canvas/save-page    { 文件, 原文, 改动 } 或 { 文件, 内容, 新建: true }
+                                                                   → 写 原型/<名>.html（只打补丁，原文对不上 409），
+                                                                     顺手更新 页面索引.js 的这一页（记录行 + 「改动」段）、记 页面改动.js
+       POST /api/canvas/preview      { 文件, 内容 }                 → 暂存没保存的页面文本，
+                                                                     /原型/<名>.html?__预览=<编号> 返回它（不落盘）
+       细节见各处理函数前的注释。
 
    线上运行模式（环境变量 CANVAS_DATA_DIR 非空时启用；部署到 ZCode Sites 用）：
    - 监听 process.env.PORT || 3000，地址 process.env.CANVAS_HOST || "0.0.0.0"
@@ -82,6 +90,8 @@
      X-Forwarded-Host 都在（Host 是逗号多值时取第一个）才比对「proto://第一个Host」
      要等于 Origin，缺任何一个头就不检查 Origin（真实代理可能只传其中一个）。
    - 日志写标准输出。本地模式（启动器、node 资源\本地服务.js --open）行为不变。
+   - 拼页面保存的落点是数据目录覆盖层（<CANVAS_DATA_DIR>/原型/<名>.html、页面改动.js、页面索引.js）：
+     读的底稿是覆盖层里的、没有就用站点原件；静态读取覆盖层优先，所以 pull 拉得到。
 
    本文件是项目自带的（复制模板时一起进项目），必须自包含：只用 Node 内置模块，
    不 require 项目外的任何文件（同目录的 资源/笔记库.js 是笔记格式的唯一实现，
@@ -101,6 +111,14 @@ let notesLib = null;
 try { notesLib = require("./笔记库.js"); } catch (err) { notesLib = null; }
 let pageValidator = null;
 try { pageValidator = require("./页面校验.js"); } catch (err) { pageValidator = null; }
+/* 页面补丁 / 分词：拼页面写 HTML 页时打补丁、记改动日志用（和拼页面、体检共用同一份判断）。
+   同样不拦启动：缺了只是页面写接口回 500。 */
+let pagePatch = null;
+let 分词 = null;
+try {
+  pagePatch = require("./页面补丁.js");
+  分词 = require("./页面分词.js");
+} catch (err) { pagePatch = null; 分词 = null; }
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -170,11 +188,12 @@ function listenSafePort(server, attempts) {
   });
 }
 
-/* 线上覆盖层里的路径：页面清单.js、页面索引.js、原型/<名>.page.js（线上写接口的落点）。
-   这些路径在静态读取时优先查覆盖根（数据目录），覆盖层没有该文件再回项目根。 */
+/* 线上覆盖层里的路径：页面清单.js、页面索引.js、页面改动.js、原型/<名>.page.js、原型/<名>.html
+   （线上写接口的落点：拼清单、拼页面保存）。这些路径在静态读取时优先查覆盖根（数据目录），
+   覆盖层没有该文件再回项目根。 */
 function 是覆盖路径(rel) {
-  return rel === "/页面清单.js" || rel === "/页面索引.js" ||
-    /^\/原型\/[^\/]+\.page\.js$/.test(rel);
+  return rel === "/页面清单.js" || rel === "/页面索引.js" || rel === "/页面改动.js" ||
+    /^\/原型\/[^\/]+\.page\.js$/.test(rel) || /^\/原型\/[^\/]+\.html$/.test(rel);
 }
 
 /* 建只读静态服务。root = 项目根（绝对路径）；只允许读到项目目录里面的文件。
@@ -186,8 +205,8 @@ function 是覆盖路径(rel) {
      报活配置（见文件头），其它文件原样返回。
    - notesRoot：线上模式的笔记根（数据目录里的 笔记/）。给了它，URL 里的 /笔记/… 从
      这里读（清单、附件在数据目录里，不在项目目录）；不给（本地模式）行为和原来一字不差。
-   - 覆盖根：线上拼清单 / 拼页面保存的数据目录。给了它，页面清单.js / 页面索引.js /
-     原型/*.page.js 这三类路径先查覆盖根里的文件（存在才优先，没有回项目根）。 */
+   - 覆盖根：线上拼清单 / 拼页面保存的数据目录。给了它，页面清单.js / 页面索引.js / 页面改动.js /
+     原型/*.page.js / 原型/*.html 这几类路径先查覆盖根里的文件（存在才优先，没有回项目根）。 */
 function createStaticServer(root, opts) {
   root = path.resolve(root);
   const insideDir = (dir, file) => file === dir || file.startsWith(dir + path.sep);
@@ -236,7 +255,7 @@ function createStaticServer(root, opts) {
       return;
     }
     if (rel.endsWith("/")) rel += "index.html";   /* 目录请求补 index.html；不提供目录列表 */
-    /* 线上模式：/笔记/… 从笔记根读（opts.notesRoot）；页面清单 / 索引 / 声明页先查覆盖根
+    /* 线上模式：/笔记/… 从笔记根读（opts.notesRoot）；页面清单 / 索引 / 改动日志 / 原型页先查覆盖根
        （opts.覆盖根 = 数据目录，线上写接口的落点，存在才优先）；其它路径照旧从项目根读 */
     let serveDir = root;
     let serveRel = rel;
@@ -405,9 +424,12 @@ if (require.main === module) {
     const i = args.indexOf(name);
     return i !== -1 ? args[i + 1] : undefined;
   };
-  /* 线上运行模式：CANVAS_DATA_DIR 非空时启用（见文件头「线上运行模式」） */
-  const DATA_DIR = (process.env.CANVAS_DATA_DIR || "").trim();
-  const ONLINE = DATA_DIR !== "";
+  /* 线上运行模式：CANVAS_DATA_DIR 非空时启用（见文件头「线上运行模式」）。
+     数据目录 resolve 成绝对路径：Windows 上环境变量里写成正斜杠时，和 path.resolve 出来的文件路径
+     一个正一个反，覆盖层里的文件会被静态服务的越界检查当成跑出目录（回 403） */
+  const DATA_DIR_ENV = (process.env.CANVAS_DATA_DIR || "").trim();
+  const ONLINE = DATA_DIR_ENV !== "";
+  const DATA_DIR = ONLINE ? path.resolve(DATA_DIR_ENV) : "";
   const noBrowser = hasFlag("--no-browser") || process.env.CANVAS_NO_BROWSER === "1" || ONLINE;
   const wantOpen = hasFlag("--open") && !noBrowser;
   const ROOT = path.resolve(__dirname, "..");   /* 本文件在 资源/ 里，站点根是上级目录 */
@@ -503,9 +525,14 @@ if (require.main === module) {
        卡片里的 iframe 不注入（sec-fetch-dest 是 iframe）：它们被卸载时来不及告别，
        会把「关最后一个标签」的退出拖住。注入只发生在命令行入口这个实例上。 */
     inject: (req, file, body) => {
+      const relLower = path.relative(ROOT, file).replace(/\\/g, "/").toLowerCase();
+      /* 拼页面的即时预览：地址带 ?__预览=<编号> 的 HTML 页返回暂存的文本（不落盘），其它照旧 */
+      if (relLower.endsWith(".html")) {
+        const 预览文本 = 取预览(req.url, relLower);
+        if (预览文本 !== null) return Buffer.from(预览文本, "utf8");
+      }
       const dest = String(req.headers["sec-fetch-dest"] || "document").toLowerCase();
       if (dest !== "document") return body;
-      const relLower = path.relative(ROOT, file).replace(/\\/g, "/").toLowerCase();
       if (!relLower.endsWith(".html")) return body;
       const snippet = "<script>window.画布本地服务 = { 令牌: " + JSON.stringify(token) + ", 心跳毫秒: " + pingMs + (ONLINE ? ", 线上: true" : "") + " };</script>";
       const text = body.toString("utf8");
@@ -535,7 +562,11 @@ if (require.main === module) {
         return true;
       }
       if (pathname === "/api/canvas/save-page") {
-        handlePageSave(req, res);             /* 2.0 P3：声明页写接口（只允许 原型/<名称>.page.js） */
+        handlePageSave(req, res);             /* 2.3：页面拼装台写 HTML 页（只允许 原型/<名称>.html，打补丁） */
+        return true;
+      }
+      if (pathname === "/api/canvas/preview") {
+        handlePagePreview(req, res);          /* 2.3：拼页面暂存没保存的页面文本，给即时预览用 */
         return true;
       }
       if (pathname === "/api/notes" || pathname.startsWith("/api/notes/")) {
@@ -767,9 +798,16 @@ if (require.main === module) {
     }
   }
 
-  /* 2.0 P3：POST /api/canvas/save-page —— 页面拼装台写声明式页面定义。
-     安全边界比清单更窄：Origin → 令牌 → POST → ≤2 MB → 文件只允许 原型/<名称>.page.js
-     → vm 读出定义做 schema + 组件登记校验 → 拒绝符号链接 / 目录逃逸 → 原子写。 */
+  /* 2.3：POST /api/canvas/save-page —— 页面拼装台写 HTML 页（轻改：文字 / 外观 / 参数 / 属性 / 标识；
+     2.4 起加上拼装：加内容 / 删除 / 挪动 / 状态浮层，改动列表里多出 删除、拼装 两种，老块原文本整段搬）。
+     安全边界：Origin → 令牌 → POST → ≤ 2 MB → 文件只允许 原型/<名称>.html → 拒绝符号链接 / 目录逃逸 → 原子写。
+     两种请求：
+       新建  { 文件, 内容, 新建: true }   同名页面（.html / .page.js）已存在就 409，不覆盖
+       修改  { 文件, 原文, 改动 }           原文 必须和磁盘上的一字不差（别处改过就 409，重新打开再改）；
+                                     改动 是 资源/页面补丁.js 的改动列表，由服务端打补丁——没动过的部分
+                                     一个字节都不变；打不上补丁 400，不写文件
+     写完顺手做两件事：页面索引.js 里这一页的记录（名称 / 宽高 / 指纹）；项目根 页面改动.js 记下这次改动
+     （verify 据此核对用户改动有没有被 agent 覆盖；加进来的块记「新增」、删掉的块记「删除」）。线上模式两样都写数据目录覆盖层。 */
   async function handlePageSave(req, res) {
     try {
       if (!originAllowed(req, port, ONLINE)) {
@@ -787,146 +825,333 @@ if (require.main === module) {
         req.resume();
         return;
       }
-      if (!notesLib || typeof notesLib.writeAtomic !== "function" || !pageValidator) {
-        sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js 或 资源/页面校验.js，声明页接口不可用" });
+      if (!notesLib || typeof notesLib.writeAtomic !== "function" || !pagePatch) {
+        sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js 或 资源/页面补丁.js，页面接口不可用" });
         req.resume();
         return;
       }
-      let size = 0, aborted = false;
-      const chunks = [];
-      req.on("data", (c) => {
-        if (aborted) return;
-        size += c.length;
-        if (size > 2 * 1024 * 1024) {
-          aborted = true;
-          sendJson(res, 413, { ok: false, 错误: "声明页超过 2 MB" });
-          req.resume();
-        } else chunks.push(c);
-      });
-      req.on("error", () => { aborted = true; });
-      req.on("end", () => {
-        if (aborted) return;
-        let json;
-        try { json = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); }
-        catch (err) { sendJson(res, 400, { ok: false, 错误: "Bad JSON" }); return; }
-        if (!json || typeof json.文件 !== "string" || !json.文件 || typeof json.内容 !== "string" || !json.内容.trim()) {
-          sendJson(res, 400, { ok: false, 错误: "字段 文件 与 内容 必须是非空字符串" });
-          return;
-        }
-        const rel = json.文件;
-        const m = /^原型\/([^\/\\:*?"<>|\u0000-\u001f]+)\.page\.js$/.exec(rel);
-        if (!m || rel.includes("\\") || rel.includes("..") || /[. ]$/.test(m[1]) ||
-            /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(m[1]) || m[1].length > 80) {
-          sendJson(res, 400, { ok: false, 错误: "文件 只允许 原型/<页面名>.page.js（文件名不含路径、控制字符或 Windows 保留名）" });
-          return;
-        }
+      let body;
+      try {
+        body = await readBodyLimited(req, 2 * 1024 * 1024);
+      } catch (err) {
+        sendJson(res, err && err.超限 ? 413 : 400, { ok: false, 错误: err && err.超限 ? "页面超过 2 MB" : "请求体读取失败：" + (err && err.message ? err.message : err) });
+        return;
+      }
+      let json;
+      try { json = JSON.parse(body.toString("utf8") || "{}"); }
+      catch (err) { sendJson(res, 400, { ok: false, 错误: "Bad JSON" }); return; }
+      if (!json || typeof json !== "object" || Array.isArray(json)) {
+        sendJson(res, 400, { ok: false, 错误: "请求体必须是 JSON 对象" });
+        return;
+      }
+      const rel = typeof json.文件 === "string" ? json.文件 : "";
+      const m = rel.match(/^原型\/([^\/\\:*?"<>|\u0000-\u001f]+)\.html$/);
+      if (!m || rel.includes("\\") || rel.includes("..") || /[. ]$/.test(m[1]) ||
+          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(m[1]) || m[1].length > 80) {
+        sendJson(res, 400, { ok: false, 错误: "文件 只允许 原型/<页面名>.html（文件名不含路径、控制字符或 Windows 保留名）" });
+        return;
+      }
+      const 新建 = json.新建 === true;
+      if (新建 ? (typeof json.内容 !== "string" || !json.内容.trim())
+               : (typeof json.原文 !== "string" || !Array.isArray(json.改动))) {
+        sendJson(res, 400, { ok: false, 错误: 新建 ? "新建要带 内容（整份页面）" : "修改要带 原文（打开这一页时的文本）和 改动（列表，可以空）" });
+        return;
+      }
+      let protoDir, rootReal;
+      try {
+        rootReal = fs.realpathSync(ROOT);
+        protoDir = fs.realpathSync(path.join(ROOT, "原型"));
+        if (protoDir !== rootReal && !protoDir.startsWith(rootReal + path.sep)) throw new Error("原型目录跑出项目根");
+      } catch (err) {
+        sendJson(res, 400, { ok: false, 错误: "原型目录不可写：" + err.message });
+        return;
+      }
+      /* 落点：线上模式写数据目录覆盖层（原型/<名>.html；名字合法性已由正则 + 保留名把关，
+         覆盖层目录在受控数据目录里，dirname 再核一遍双保险），读的底稿是覆盖层里的、没有就用项目原件；
+         本地读写都是项目 原型/。新建查重两边都查：覆盖层已有、或项目自带同名页面都不允许新建覆盖。 */
+      const protoDirEff = ONLINE ? path.join(DATA_DIR, "原型") : protoDir;
+      const file = ONLINE ? path.join(DATA_DIR, "原型", m[1] + ".html") : path.resolve(protoDir, m[1] + ".html");
+      if (path.dirname(file) !== protoDirEff) {
+        sendJson(res, 400, { ok: false, 错误: "文件路径不允许离开 原型 目录" });
+        return;
+      }
+      const 盘上 = ONLINE && !fs.existsSync(file) ? path.join(protoDir, m[1] + ".html") : file;
+      const 同名 = ["html", "page.js"].some((ext) =>
+        fs.existsSync(path.join(protoDirEff, m[1] + "." + ext)) ||
+        (ONLINE && fs.existsSync(path.join(protoDir, m[1] + "." + ext))));
+      if (新建 && 同名) {
+        sendJson(res, 409, { ok: false, 错误: "同名页面已存在（.html 或 .page.js）；新建不会覆盖已有页面" });
+        return;
+      }
+      if (!新建 && !fs.existsSync(盘上)) {
+        sendJson(res, 404, { ok: false, 错误: "页面文件不存在：" + rel });
+        return;
+      }
+      if ([file, 盘上].some((p) => fs.existsSync(p) && fs.lstatSync(p).isSymbolicLink())) {
+        sendJson(res, 400, { ok: false, 错误: "目标是符号链接，拒绝写入" });
+        return;
+      }
+      let 原文 = "", 新文本, 回退 = [], 对应 = null;
+      if (新建) {
         if (json.内容.charCodeAt(0) === 0xFEFF) {
-          sendJson(res, 400, { ok: false, 错误: "声明页文本应为无 BOM 的 UTF-8" });
+          sendJson(res, 400, { ok: false, 错误: "页面文本应为无 BOM 的 UTF-8" });
           return;
         }
-        let def;
+        新文本 = json.内容;
+      } else {
+        原文 = fs.readFileSync(盘上, "utf8");
+        if (原文 !== json.原文) {
+          sendJson(res, 409, { ok: false, 错误: "文件在别处改过了（编辑器、agent 或同步），和拼页面打开时不一样。重新打开这一页再改" });
+          return;
+        }
+        const out = pagePatch.应用(原文, json.改动);
+        if (!out.ok) {
+          sendJson(res, 400, { ok: false, 错误: "改动打不上补丁，页面没有保存：" + out.错误 });
+          return;
+        }
+        新文本 = out.文本;
+        回退 = out.回退;
+        对应 = out.对应;
+      }
+      const 结构问题 = pagePatch.结构问题(新文本);
+      if (结构问题.length) {
+        sendJson(res, 400, { ok: false, 错误: "改完的页面标签结构有问题（第 " + 结构问题[0].行 + " 行：" + 结构问题[0].信息 + "），没有保存" });
+        return;
+      }
+      try {
+        notesLib.writeAtomic(file, 新文本, "utf8");
+      } catch (err) {
+        sendJson(res, 500, { ok: false, 错误: "写入失败：" + err.message });
+        return;
+      }
+      const 模型 = pagePatch.建模(新文本, {});
+      const def = 模型.def || { 名称: m[1], 尺寸: "" };
+      const sz = pageValidator ? pageValidator.解析尺寸(def) : { w: 1440, h: 900 };
+      /* 指纹只是「内容变没变」的记号：取 SHA-256 的前 40 位，和 页面索引.js 里 HTML 页的写法一样长；
+         下一次同步脚本会换成它自己的算法（页面 + 组件 + 图标文件的复合指纹） */
+      const 指纹 = crypto.createHash("sha256").update(新文本, "utf8").digest("hex").slice(0, 40);
+      /* 改动日志：新建的页面不记（整页都是新写的）；修改按改动列表逐条记。
+         先记日志再改索引：索引的「改动」段要写这一页还在生效的条数（画布按它给卡打标记） */
+      let 日志状态 = "", 改动数;
+      if (!新建) {
         try {
-          const sandbox = { window: {} };
-          vm.createContext(sandbox);
-          vm.runInContext(json.内容, sandbox, { timeout: 1000 });
-          def = sandbox.window.画布页面;
-        } catch (err) {
-          sendJson(res, 400, { ok: false, 错误: "声明页不是合法的 JS：" + err.message });
-          return;
+          const r = 记改动(rel, 原文, 新文本, json.改动 || [], 对应);
+          日志状态 = r.文本;
+          改动数 = r.生效;
+        } catch (err) { 日志状态 = "改动日志没写上：" + (err && err.message ? err.message : err); }
+      }
+      /* 页面写成功后同步更新 页面索引.js 里这一页的记录（名称 / 宽高 / 指纹）和改动数，只改那一行；
+         新建页无需手工跑同步脚本就能在画布按声明尺寸显示。 */
+      let 索引状态 = "已更新";
+      try {
+        /* 线上：覆盖层已有索引用它做底稿，没有用项目自带索引做底稿；写入永远进覆盖层 */
+        const idxFile = ONLINE && fs.existsSync(path.join(DATA_DIR, "页面索引.js")) ? path.join(DATA_DIR, "页面索引.js") : path.join(rootReal, "页面索引.js");
+        const idxOut = ONLINE ? path.join(DATA_DIR, "页面索引.js") : idxFile;
+        if (!fs.existsSync(idxFile)) {
+          索引状态 = "未找到 页面索引.js，请运行同步脚本";
+        } else {
+          const patched = 索引补丁(fs.readFileSync(idxFile, "utf8"), rel, {
+            名称: def.名称, 宽: sz.w, 高: sz.h, 指纹: 指纹, 有联动脚本: /page-size/i.test(新文本),
+          }, 改动数);
+          if (patched === null) 索引状态 = "页面索引.js 的格式认不出，请运行同步脚本";
+          else notesLib.writeAtomic(idxOut, patched, "utf8");
         }
-        if (!def) { sendJson(res, 400, { ok: false, 错误: "声明页里必须有 window.画布页面" }); return; }
-        let registry = {};
-        try {
-          const regFile = path.join(ROOT, "原型/组件/公共/登记表.js");
-          if (fs.existsSync(regFile)) {
-            const sb = { window: {} };
-            vm.createContext(sb);
-            vm.runInContext(fs.readFileSync(regFile, "utf8"), sb, { timeout: 1000 });
-            registry = sb.window.组件登记 || {};
-          }
-        } catch (err) { registry = {}; }
-        const checked = pageValidator.校验页面(def, { 组件登记: registry });
-        if (checked.错误.length) {
-          sendJson(res, 400, { ok: false, 错误: "schema 校验未过：" + checked.错误.join("；"), 校验: checked });
-          return;
-        }
-        let protoDir, rootReal;
-        try {
-          rootReal = fs.realpathSync(ROOT);
-          protoDir = fs.realpathSync(path.join(ROOT, "原型"));
-          if (protoDir !== rootReal && !protoDir.startsWith(rootReal + path.sep)) throw new Error("原型目录跑出项目根");
-        } catch (err) {
-          sendJson(res, 400, { ok: false, 错误: "原型目录不可写：" + err.message });
-          return;
-        }
-        /* 线上模式落点在数据目录覆盖层（原型/<名>.page.js；名字合法性已由正则 + 保留名把关，
-           覆盖层目录在受控数据目录里，dirname 再核一遍双保险）；本地照旧写项目 原型/。
-           新建查重两边都查：覆盖层已有、或项目自带同名页面都不允许新建覆盖。 */
-        const protoDirEff = ONLINE ? path.join(DATA_DIR, "原型") : protoDir;
-        const file = ONLINE ? path.join(DATA_DIR, "原型", m[1] + ".page.js") : path.resolve(protoDir, m[1] + ".page.js");
-        if (path.dirname(file) !== protoDirEff) {
-          sendJson(res, 400, { ok: false, 错误: "文件路径不允许离开 原型 目录" });
-          return;
-        }
-        if (json.新建 === true && (fs.existsSync(path.join(protoDirEff, m[1] + ".page.js")) ||
-            fs.existsSync(path.join(protoDirEff, m[1] + ".html")) ||
-            (ONLINE && (fs.existsSync(path.join(protoDir, m[1] + ".page.js")) || fs.existsSync(path.join(protoDir, m[1] + ".html")))))) {
-          sendJson(res, 409, { ok: false, 错误: "同名页面已存在（.page.js 或 .html）；新建不会覆盖已有页面" });
-          return;
-        }
-        try {
-          if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink()) {
-            sendJson(res, 400, { ok: false, 错误: "目标是符号链接，拒绝写入" });
-            return;
-          }
-          notesLib.writeAtomic(file, json.内容, "utf8");
-        } catch (err) {
-          sendJson(res, 500, { ok: false, 错误: "写入失败：" + err.message });
-          return;
-        }
-        /* 页面写成功后同步更新 页面索引.js（.page.js 尺寸 / 指纹 / 名称），
-           新建页无需手工跑同步脚本就能在画布按声明尺寸显示。 */
-        let 索引状态 = "已更新";
-        try {
-          /* 线上：覆盖层已有索引用它做底稿，没有用项目自带索引做底稿；写入永远进覆盖层 */
-          const idxBase = ONLINE && fs.existsSync(path.join(DATA_DIR, "页面索引.js"))
-            ? path.join(DATA_DIR, "页面索引.js") : path.join(rootReal, "页面索引.js");
-          const idxFile = idxBase;
-          const idxOut = ONLINE ? path.join(DATA_DIR, "页面索引.js") : idxFile;
-          if (fs.existsSync(idxFile)) {
-            const sb = { window: {} };
-            vm.createContext(sb);
-            vm.runInContext(fs.readFileSync(idxFile, "utf8"), sb, { timeout: 1000 });
-            const idx = sb.window.页面索引;
-            if (!idx || !idx.页面 || typeof idx.页面 !== "object") throw new Error("页面索引.js 缺 页面 对象");
-            const sz = pageValidator.解析尺寸(def);
-            const rel = "原型/" + m[1] + ".page.js";
-            idx.页面[rel] = {
-              名称: def.名称, 宽: sz.w, 高: sz.h,
-              指纹: crypto.createHash("sha256").update(json.内容, "utf8").digest("hex"),
-              有联动脚本: true,
-            };
-            const body = Object.entries(idx.页面).map(([k, v]) =>
-              '    "' + k + '": { 名称: ' + JSON.stringify(v.名称) + ", 宽: " + v.宽 + ", 高: " + v.高 +
-              ', 指纹: "' + v.指纹 + '", 有联动脚本: ' + v.有联动脚本 + " },").join("\n");
-            const annotBody = idx.标注 ? Object.entries(idx.标注).map(([k, v]) =>
-              '    "' + k + '": ' + JSON.stringify(v) + ",").join("\n") : "";
-            const idxText = "/* 页面索引：自动生成，请勿手改。由「sync-index.js」（2.0 补充 .page.js）生成于 " +
-              idx.生成时间 + "。 */\nwindow.页面索引 = {\n  生成时间: " + JSON.stringify(idx.生成时间) +
-              ",\n  页面: {\n" + body + "\n  },\n" + (idx.标注 ? "  标注: {\n" + annotBody + "\n  },\n" : "") + "};\n";
-            notesLib.writeAtomic(idxOut, idxText, "utf8");
-          } else {
-            索引状态 = "未找到 页面索引.js，请运行同步脚本";
-          }
-        } catch (err) {
-          sendJson(res, 500, { ok: false, 错误: "声明页已写入，但页面索引更新失败：" + err.message });
-          return;
-        }
-        sendJson(res, 200, { ok: true, 文件: "原型/" + m[1] + ".page.js", 修改: new Date().toISOString(), 索引: 索引状态 });
-      });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, 错误: "页面已写入，但页面索引更新失败：" + err.message });
+        return;
+      }
+      sendJson(res, 200, { ok: true, 文件: rel, 修改: new Date().toISOString(), 索引: 索引状态, 回退, 日志: 日志状态 });
     } catch (err) {
       sendJson(res, 500, { ok: false, 错误: String(err && err.message || err) });
     }
+  }
+
+  /* 页面索引.js 里某一页的记录行换成新的，别的记录和字段原样不动（只动这一行，不走整份重写）。
+     记录行是 1.x 同步脚本的写法：`    "原型/x.html": { 名称: "…", 宽: 1440, 高: 900, … },`。
+     这一页已有记录就只改 名称 / 宽 / 高 / 指纹（状态、组件这些字段留着）；没有就插进 页面 段末尾。
+     改动数（可选）：这一页还在生效的用户改动条数——写进「改动」段（`    "原型/x.html": 2,`，同步脚本的同一种写法），
+     0 就去掉这一行、段空了连段去掉；undefined 不动这一段（新建的页面不记改动）。
+     认不出格式（没有 页面 段、段没有收尾）返回 null。 */
+  function 索引补丁(idxText, rel, 记录, 改动数) {
+    const 行 = idxText.split("\n");
+    const 头 = "    " + JSON.stringify(rel) + ": {";
+    const i = 行.findIndex((l) => l.startsWith(头));
+    if (i !== -1) {
+      let l = 行[i];
+      l = l.replace(/名称: "(?:[^"\\]|\\.)*"/, "名称: " + JSON.stringify(记录.名称));
+      l = l.replace(/宽: \d+/, "宽: " + 记录.宽);
+      l = l.replace(/高: \d+/, "高: " + 记录.高);
+      l = l.replace(/指纹: "[0-9a-f]+"/, "指纹: " + JSON.stringify(记录.指纹));
+      行[i] = l;
+      if (!改改动段(行, rel, 改动数)) return null;
+      return 行.join("\n");
+    }
+    const s = 行.findIndex((l) => l === "  页面: {");
+    if (s === -1) return null;
+    let e = s + 1;
+    while (e < 行.length && 行[e] !== "  },") e += 1;
+    if (e >= 行.length) return null;
+    行.splice(e, 0, "    " + JSON.stringify(rel) + ": { 名称: " + JSON.stringify(记录.名称) + ", 宽: " + 记录.宽 + ", 高: " + 记录.高 +
+      ", 指纹: " + JSON.stringify(记录.指纹) + ", 有联动脚本: " + (记录.有联动脚本 ? "true" : "false") + " },");
+    if (!改改动段(行, rel, 改动数)) return null;
+    return 行.join("\n");
+  }
+  /* 「改动」段里这一页的那一行（就地在行数组上改）：有段就改 / 插 / 删这一行，段空了连段去掉；
+     没段而条数大于 0 就在文件末尾的 `};` 前起一段。改动数是 undefined 就什么都不动。
+     段没有收尾、文件末尾没有 `};` 时返回 false（认不出格式）。 */
+  function 改改动段(行, rel, 改动数) {
+    if (改动数 === undefined || 改动数 === null) return true;
+    const 头 = "    " + JSON.stringify(rel) + ":";
+    const s = 行.findIndex((l) => l === "  改动: {");
+    if (s === -1) {
+      if (!(改动数 > 0)) return true;
+      const 末 = 行.lastIndexOf("};");
+      if (末 === -1) return false;
+      行.splice(末, 0, "  改动: {", 头 + " " + 改动数 + ",", "  },");
+      return true;
+    }
+    let e = s + 1;
+    while (e < 行.length && 行[e] !== "  },") e += 1;
+    if (e >= 行.length) return false;
+    const k = 行.findIndex((l, n) => n > s && n < e && l.startsWith(头));
+    if (改动数 > 0) {
+      if (k !== -1) 行[k] = 头 + " " + 改动数 + ",";
+      else 行.splice(e, 0, 头 + " " + 改动数 + ",");
+    } else if (k !== -1) {
+      行.splice(k, 1);
+      if (e - s === 2) 行.splice(s, 2);     /* 这一段只有这一行：连段头、段尾一起去掉（和同步脚本的输出一致） */
+    }
+    return true;
+  }
+
+  /* 改动日志 项目根 页面改动.js（线上写覆盖层），格式见 资源/页面补丁.js 的 日志文本：
+     一条 = 某个页面的某个元素的某个字段 { 编号, 文件, 标识, 标签, 行, 字段, 段?, 原值, 新值, 时间, 次数, 状态 }。
+     同一处再改只更新新值、次数加一；改回原值就把这条删掉。标识按 资源/页面补丁.js 的规则
+     （笔记标识 → id → 位置）；元素后来有了笔记标识 / id 的，按位置记的旧条目跟着换成新标识。
+     结构改动（2.4 拼页面补齐）：加进来的块记一条「新增」，删掉的块记一条「删除」，被删的块原来记的条目一起去掉，
+     挪动不记。有结构改动时元素序号会变，按 应用 给的 对应（改前的序号 → 改后的序号）换算；
+     按位置记的旧条目按改后的位置重写标识。
+     返回 { 文本: 给拼页面看的一句话（没记什么就是空串）, 生效: 这一页还在生效的条数（写进页面索引的「改动」段） }。 */
+  function 改动字段(op) {
+    if (op.类型 === "文本") return { 字段: "文本", 段: op.段 || 0 };
+    if (op.类型 === "样式") return { 字段: "样式:" + op.名 };
+    if (op.类型 === "属性") return { 字段: op.名 === "class" ? "样式类" : op.名 === "data-note" ? "笔记标识" : "属性:" + op.名 };
+    if (op.类型 === "页面") return { 字段: op.名 === "尺寸" ? "页面尺寸" : op.名 === "状态表" ? "页面状态表" : "页面名称" };
+    return null;
+  }
+  function 记改动(rel, 原文, 新文本, ops, 对应) {
+    const 日志文件 = ONLINE ? path.join(DATA_DIR, "页面改动.js") : path.join(ROOT, "页面改动.js");
+    const 底稿 = ONLINE && !fs.existsSync(日志文件) ? path.join(ROOT, "页面改动.js") : 日志文件;
+    const 日志 = (fs.existsSync(底稿) && pagePatch.读日志(fs.readFileSync(底稿, "utf8"))) || { 改动: [] };
+    const 条 = 日志.改动;
+    const 原doc = 分词.解析(原文), doc = 分词.解析(新文本);
+    const 挪 = 对应 && typeof 对应 === "object" ? 对应 : null;          /* 有结构改动时才有：改前的元素序号 → 改后的序号 */
+    const 改后的 = (旧序号) => (挪 ? (旧序号 in 挪 ? doc.元素[挪[旧序号]] || null : null) : doc.元素[旧序号] || null);
+    const now = new Date();
+    const p2 = (x) => String(x).padStart(2, "0");
+    const 时间 = now.getFullYear() + "-" + p2(now.getMonth() + 1) + "-" + p2(now.getDate()) + " " + p2(now.getHours()) + ":" + p2(now.getMinutes());
+    const 值文本 = (v) => (v === undefined || v === null ? "" : String(v));
+    const 同值 = (a, b) => 值文本(a).trim() === 值文本(b).trim();
+    let 记 = 0;
+    /* 旧条目先跟着结构改动走（日志里的标识是上一次保存时的样子，按改前的文本找）：
+       这一遍被删的块，它的条目不要了（下面另记一条「删除」）；删掉的块又回来了，「删除」那条不要了 */
+    const 用户加的 = new Set(条.filter((e) => e.文件 === rel && e.字段 === "新增").map((e) => pagePatch.找元素(原doc, e.标识)).filter(Boolean));
+    if (挪) {
+      for (let i = 条.length - 1; i >= 0; i -= 1) {
+        const e = 条[i];
+        if (e.文件 !== rel) continue;
+        const 旧el = pagePatch.找元素(原doc, e.标识), 还在 = !!旧el && 原doc.元素.indexOf(旧el) in 挪;
+        if (e.字段 === "删除") { if (还在) { 条.splice(i, 1); 记 += 1; } continue; }
+        if (旧el && !还在) { 条.splice(i, 1); 记 += 1; }
+      }
+    }
+    /* 按位置记的旧条目：元素换到改后的位置上重新取标识（有了笔记标识 / id 就用它——位置在增删元素后会变，标识不会） */
+    条.forEach((e) => {
+      if (e.文件 !== rel || e.标识.indexOf("路径:") !== 0) return;
+      const 旧el = pagePatch.找元素(挪 ? 原doc : doc, e.标识);
+      const id = 旧el ? pagePatch.标识(doc, 挪 ? 改后的(原doc.元素.indexOf(旧el)) : 旧el) : null;
+      if (id && id.标识 !== e.标识) e.标识 = id.标识;
+    });
+    let 下一个编号 = 条.reduce((mx, e) => Math.max(mx, Number(e.编号) || 0), 0) + 1;
+    const 记一条 = (标识, 标签, 行, 字段, 原值, 新值) => {
+      const 旧 = 条.find((e) => e.文件 === rel && e.标识 === 标识 && e.字段 === 字段.字段 && (字段.段 === undefined || e.段 === 字段.段));
+      if (旧 && 同值(旧.原值, 新值)) { 条.splice(条.indexOf(旧), 1); 记 += 1; return; }   /* 改回原值：这条不要了 */
+      if (旧) {
+        旧.新值 = 新值; 旧.时间 = 时间; 旧.次数 = (Number(旧.次数) || 1) + 1; 旧.状态 = "生效";
+        旧.标签 = 标签; 旧.行 = 行;
+      } else {
+        const e = { 编号: 下一个编号, 文件: rel, 标识, 标签, 行, 字段: 字段.字段, 原值, 新值, 时间, 次数: 1, 状态: "生效" };
+        if (字段.段 !== undefined) e.段 = 字段.段;
+        条.push(e);
+        下一个编号 += 1;
+      }
+      记 += 1;
+    };
+    for (const op of ops) {
+      if (!op || typeof op !== "object") continue;
+      if (op.类型 === "删除") {
+        if (op.段 !== undefined) continue;                               /* 删掉的文字段不记（文本一条就够） */
+        const el = 原doc.元素[op.元素], id = el ? pagePatch.标识(原doc, el) : null;   /* 按改前的样子记：核对时看这个块还在不在 */
+        if (id && !用户加的.has(el)) 记一条(id.标识, id.标签, id.行, { 字段: "删除" }, id.标签, "");   /* 用户自己加的块删了就两清 */
+      } else if (op.类型 === "拼装") {
+        if (!op.节点) continue;                                          /* 挪动不记 */
+        const 序号 = pagePatch.路径取序号(新文本, op.路径), id = 序号 === null ? null : pagePatch.标识(doc, 序号);
+        if (!id) continue;
+        const 曾删 = 条.find((e) => e.文件 === rel && e.字段 === "删除" && e.标识 === id.标识);
+        if (曾删) { 条.splice(条.indexOf(曾删), 1); 记 += 1; continue; }   /* 删掉的块又加回来（撤销删除）：两清 */
+        记一条(id.标识, id.标签, id.行, { 字段: "新增" }, "", id.标签);
+      } else {
+        const 字段 = 改动字段(op);
+        if (!字段) continue;
+        let 标识 = "页面", 标签 = "", 行 = 0;
+        if (op.类型 !== "页面") {
+          const id = 改后的(op.元素) ? pagePatch.标识(doc, 改后的(op.元素)) : null;
+          if (!id) continue;                                             /* 这一块在同一遍里删掉了：不用记 */
+          标识 = id.标识; 标签 = id.标签; 行 = id.行;
+        }
+        记一条(标识, 标签, 行, 字段, 值文本(op.原值), 值文本(op.值));
+      }
+    }
+    if (记) notesLib.writeAtomic(日志文件, pagePatch.日志文本(日志), "utf8");
+    return { 文本: 记 ? "记了 " + 记 + " 条改动" : "", 生效: 条.filter((e) => e.文件 === rel && e.状态 !== "已放弃").length };
+  }
+
+  /* 2.3：拼页面的即时预览不落盘——保存前的页面文本暂存在服务内存里，预览 iframe 按页面自己的地址取：
+     ../原型/x.html?__预览=<编号>。相对路径、?scene= 这些都和真页面一样。只留最近 12 份，服务停了就没了。 */
+  const 预览暂存 = new Map();
+  let 预览序号 = 0;
+  function 存预览(文件, 内容) {
+    预览序号 += 1;
+    预览暂存.set(String(预览序号), { 文件: String(文件).toLowerCase(), 内容 });
+    while (预览暂存.size > 12) 预览暂存.delete(预览暂存.keys().next().value);
+    return String(预览序号);
+  }
+  function 取预览(url, relLower) {
+    let u = String(url || "");
+    try { u = decodeURIComponent(u); } catch (err) { /* 编码坏的地址当没带参数 */ }
+    const m = u.match(/[?&]__预览=([0-9]+)/);
+    if (!m) return null;
+    const hit = 预览暂存.get(m[1]);
+    return hit && hit.文件 === relLower ? hit.内容 : null;
+  }
+  /* 2.3：POST /api/canvas/preview —— 拼页面把没保存的页面文本暂存起来（见 预览暂存）。
+     { 文件: "原型/<名>.html", 内容 } → { ok, 编号 }。约定同其它写接口：Origin → 令牌 → POST → ≤ 2 MB。 */
+  function handlePagePreview(req, res) {
+    if (!originAllowed(req, port, ONLINE)) { sendJson(res, 403, { ok: false, 错误: "Forbidden：Origin 不符" }); req.resume(); return; }
+    if (!safeEqualBuffers(req.headers["x-canvas-token"] || "", token)) { sendJson(res, 403, { ok: false, 错误: "Forbidden：令牌不对" }); req.resume(); return; }
+    if (req.method !== "POST") { sendJson(res, 405, { ok: false, 错误: "POST Only：/api/canvas/preview" }); req.resume(); return; }
+    readBodyLimited(req, 2 * 1024 * 1024).then((body) => {
+      let json;
+      try { json = JSON.parse(body.toString("utf8") || "{}"); }
+      catch (err) { sendJson(res, 400, { ok: false, 错误: "Bad JSON" }); return; }
+      if (!json || typeof json.文件 !== "string" || !/^原型\/[^\/\\]+\.html$/.test(json.文件) || typeof json.内容 !== "string") {
+        sendJson(res, 400, { ok: false, 错误: "字段 文件（原型/<名>.html）与 内容 必须是字符串" });
+        return;
+      }
+      sendJson(res, 200, { ok: true, 编号: 存预览(json.文件, json.内容) });
+    }).catch((err) => {
+      sendJson(res, err && err.超限 ? 413 : 400, { ok: false, 错误: err && err.超限 ? "页面超过 2 MB" : "请求体读取失败：" + (err && err.message ? err.message : err) });
+    });
   }
 
   async function handleNotesApi(req, res, pathname) {
@@ -957,7 +1182,7 @@ if (require.main === module) {
         return;
       }
       if (!notesLib) {
-        sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js（引擎升级不完整），笔记接口不可用；请重新跑 scripts/upgrade-engine.js" });
+        sendJson(res, 500, { ok: false, 错误: "服务缺少 资源/笔记库.js（引擎升级不完整），笔记接口不可用；请在技能目录里跑 node scripts/prototype-cli.js upgrade <项目根>" });
         req.resume();
         return;
       }

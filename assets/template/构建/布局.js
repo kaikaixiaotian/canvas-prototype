@@ -1,18 +1,18 @@
 /* 构建期产物（build-layout.js 生成，勿手改）：清单 + 索引 → 布局 / 连线，画布只读渲染。
-   指纹 3966666113389045（清单 + 页面索引 + 实测尺寸）；改页面或清单后重新构建。 */
+   指纹 7292651462156436（清单 + 页面索引 + 实测尺寸）；输入 58aa09a0d0954dd3；引擎 1bed4544dc2d466c；改页面或清单后重新构建。 */
 window.画布构建 = {
   "版本": 1,
-  "生成时间": "2026-12-16T01:58:23.496Z",
-  "指纹": "3966666113389045",
+  "生成时间": "2026-12-17T03:07:56.520Z",
+  "指纹": "7292651462156436",
   "cards": [
     {
       "x": 100,
       "y": 610,
       "w": 1440,
       "h": 900,
-      "label": "示例 · 首页（声明式）",
+      "label": "示例 · 首页",
       "labelColor": "rgb(245, 34, 45)",
-      "src": "原型/示例-首页.page.js?canvas=1",
+      "src": "原型/示例-首页.html?canvas=1",
       "num": "1-1",
       "annot": false
     },
@@ -20,7 +20,7 @@ window.画布构建 = {
       "x": 100,
       "y": 1710,
       "w": 1440,
-      "h": 208,
+      "h": 230,
       "label": "示例 · 交互标注",
       "labelColor": "rgb(245, 34, 45)",
       "src": "标注/示例-首页-标注.html?canvas=1",
@@ -32,7 +32,7 @@ window.画布构建 = {
       "y": 40,
       "w": 1440,
       "h": 900,
-      "label": "示例 · 详情（HTML 逃生页）",
+      "label": "示例 · 详情（自定义组件）",
       "labelColor": "",
       "src": "原型/示例-详情.html?canvas=1",
       "num": "1-2.1",
@@ -45,14 +45,14 @@ window.画布构建 = {
       "h": 900,
       "label": "示例 · 完成态",
       "labelColor": "",
-      "src": "原型/示例-首页.page.js?scene=done&canvas=1",
+      "src": "原型/示例-首页.html?scene=done&canvas=1",
       "num": "1-2.2",
       "annot": false
     }
   ],
   "frames": [
     {
-      "html": "<div class=\"canvas-el group-frame\" id=\"group-6\" style=\"left: -20px; top: -380px; width: 3480px; height: 2700px; --group-label-space: 210px;\"><div class=\"group-frame-border\" style=\"top:210px\"></div>\n      <div class=\"group-frame-title\" style=\"color:orange\">示例流程</div></div>",
+      "html": "<div class=\"canvas-el group-frame\" id=\"group-6\" style=\"left: -20px; top: -380px; width: 3480px; height: 2700px; --group-label-space: 210px;\"><div class=\"group-frame-border\" style=\"top: 210px;\"></div><div class=\"group-frame-title\" style=\"color: orange;\">示例流程</div></div>",
       "cardIds": [
         "page-1",
         "page-2",
@@ -155,13 +155,13 @@ window.画布构建 = {
       "num": "1-1",
       "x": 100,
       "y": 1567,
-      "w": 1096,
+      "w": 648,
       "h": 120
     },
     {
       "num": "1-1-b",
       "x": 100,
-      "y": 1975,
+      "y": 1997,
       "w": 920,
       "h": 120
     },
@@ -169,7 +169,7 @@ window.画布构建 = {
       "num": "1-2.1",
       "x": 1900,
       "y": 997,
-      "w": 1440,
+      "w": 1368,
       "h": 120
     },
     {
@@ -185,7 +185,7 @@ window.画布构建 = {
       "x": 100,
       "y": 610,
       "w": 1440,
-      "h": 1348
+      "h": 1370
     },
     {
       "x": 1900,
@@ -207,7 +207,7 @@ window.画布构建 = {
     }
   ],
   "laidOut": {
-    "示例-首页.page.js": {
+    "示例-首页.html": {
       "w": 1440,
       "h": 900
     },
@@ -217,6 +217,6 @@ window.画布构建 = {
     }
   },
   "annotH": {
-    "示例-首页-标注.html": 208
+    "示例-首页-标注.html": 230
   }
 };

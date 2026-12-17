@@ -1,20 +1,21 @@
 /* 同步页面索引：扫描项目里的原型页和标注页，把名称、尺寸、状态、组件依赖、内容指纹等
    能自动得到的信息汇总成「页面索引.js」，给画布引擎和截图脚本用；顺带核对 页面清单.js，
    并在项目有 原型\图标\、原型\组件\ 时维护 图标登记表（图标.js）和 组件清单.md。
-   还会同步两样笔记区的东西（解析、校验规则在 scripts/lib/notes.js）：
+   还会同步两样笔记区的东西（解析、校验规则在 scripts/legacy/lib/notes.js）：
      1. 笔记/笔记清单.js：扫描 笔记\<页面名>\*.md 生成；笔记/ 目录不存在也生成一份空的，
         老项目升级后画布读它不会 404。笔记的错误算【问题】但不改退出码（体检脚本里才算错误）。
      2. 项目根的启动器：主形式是 <文件夹名>.vbs（双击后台运行本地服务并打开浏览器，
         关闭浏览器标签服务自动退出），机器上没有 WScript 或被禁用时回退 <文件夹名>.bat
         （带命令窗，关窗即停）；只在文件不存在或内容是本脚本生成时才写，规则见
-        scripts/lib/launcher.js。非 Windows 不生成。模板目录也生成（文件名按文件夹名）。
-   用法：node scripts/sync-index.js <项目根目录> [--quiet]
+        scripts/legacy/lib/launcher.js。非 Windows 不生成。模板目录也生成（文件名按文件夹名）。
+   用法：node scripts/sync-index.js <项目根目录> [--quiet]（2.0 入口 scripts/sync-index.js 会先调本文件再补声明页和组件登记表）
      <项目根目录>  含 index.html 的画布项目文件夹
      --quiet       只打印问题和汇总的最后一行
    指纹算法（截图脚本按它判断页面内容变没变）：
      1. 逐个取内容：页面文件本身；「组件」列表里实际存在的每个文件；
         存在 原型\组件\公共\图标.js 且页面用了 data-icon 时，图标.js 也算一个；
-        标注页则是标注文件本身 + 同目录的 标注引擎.js、标注样式.css（存在才算）。
+        标注页则是标注文件本身 + 共享的 资源\标注渲染.js、资源\标注样式.css（存在才算；
+        更早项目里同目录的 标注引擎.js、标注样式.css 也认）。
      2. 按路径排序（页面文件排第一，路径相对项目根、正斜杠分隔），
         把每个「路径\0文件sha1\n」依次拼接成一段文本，对这段文本再算一次 sha1，
         取 40 位十六进制，就是这一页的指纹。 */
@@ -24,6 +25,7 @@ const path = require("path");
 const core = require("./lib/core.js");
 const notesLib = require("./lib/notes.js");
 const launcher = require("./lib/launcher.js");
+const jsObject = require("../lib/js-object.js");
 
 /* ---------- 参数 ---------- */
 const args = process.argv.slice(2);
@@ -77,10 +79,12 @@ function main() {
     文件: a.文件,
     指纹: core.parseAnnotation(ROOT, a.文件, 实测),
   }));
+  /* 用户改动数（2.3）：项目根 页面改动.js 是拼页面保存时记的，按文件数还在生效的条数，画布据此给改过的卡打标记 */
+  const 改动记录 = 改动表(ROOT, generated);
 
   /* ---------- 4. 写 页面索引.js ---------- */
   const indexPath = path.join(ROOT, "页面索引.js");
-  const build = (ts) => buildIndexContent(ts, 页面记录, 标注记录);
+  const build = (ts) => buildIndexContent(ts, 页面记录, 标注记录, 改动记录);
   const old = core.readText(indexPath);
   let 写了 = true;
   if (old !== null) {
@@ -190,6 +194,20 @@ function timestamp() {
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
 }
 
+/* 页面改动.js（没有就返回空表）：只取 JSON，不执行；读不出来当作没有，并提一句（不让同步失败） */
+function 改动表(root, generated) {
+  const text = core.readText(path.join(root, "页面改动.js"));
+  if (text === null) return {};
+  const got = jsObject.读取(text, "页面改动");
+  if (!got.ok) { notes.push("页面改动.js 读不出来，页面索引里先不带用户改动数：" + got.错误); return {}; }
+  const out = {};
+  ((got.值 && got.值.改动) || []).forEach((e) => {
+    if (!e || e.状态 === "已放弃" || !e.文件) return;
+    out[e.文件] = (out[e.文件] || 0) + 1;
+  });
+  return out;
+}
+
 /* ---------- 页面索引.js 内容 ---------- */
 
 function serializeMap(obj) {
@@ -219,7 +237,7 @@ function annotationRecordLine(rec) {
   return "    " + JSON.stringify(rec.文件) + ": { " + f.join(", ") + " },";
 }
 
-function buildIndexContent(ts, 页面记录, 标注记录) {
+function buildIndexContent(ts, 页面记录, 标注记录, 改动记录) {
   const lines = [];
   lines.push("/* 页面索引：自动生成，请勿手改。由「scripts/sync-index.js」生成于 " + ts + "。 */");
   lines.push("window.页面索引 = {");
@@ -234,13 +252,21 @@ function buildIndexContent(ts, 页面记录, 标注记录) {
   } else {
     lines.push("  标注: {},");
   }
+  /* 用户改动数（2.3）：{ "原型/x.html": 还在生效的条数 }，没有改动日志就不写这一段（存量项目的索引一字不变） */
+  const 改动 = 改动记录 || {};
+  const 改动文件 = Object.keys(改动).sort();
+  if (改动文件.length) {
+    lines.push("  改动: {");
+    for (const f of 改动文件) lines.push("    " + JSON.stringify(f) + ": " + 改动[f] + ",");
+    lines.push("  },");
+  }
   lines.push("};");
   return lines.join("\n") + "\n";
 }
 
 /* ---------- 笔记清单 ---------- */
 
-/* 扫描 笔记/ 生成 笔记/笔记清单.js。解析、校验、排序都在 scripts/lib/notes.js：
+/* 扫描 笔记/ 生成 笔记/笔记清单.js。解析、校验、排序都在 scripts/legacy/lib/notes.js：
    这里的职责只有汇报和写文件。返回进清单的条目数（汇总行用）。
    「内容没变，未重写」的比法和 页面索引.js 相同：从磁盘旧文件里取生成时间重建全文再比较。 */
 function syncNotes(root, scan, generated, problems, notes) {

@@ -1,4 +1,4 @@
-/* P4 标准任务集自动复跑（2.0 侧）：用 CLI 走 T1–T5，记录工具往返、墙钟、一次通过率。
+/* P4 标准任务集自动复跑（2.0 侧建立，2.2 起标注用 new-annotation 一步建并挂上）：用 CLI 走 T1–T5，记录工具往返、墙钟、一次通过率。
    用法：node scripts/benchmark-tasks.js [输出目录] [--no-snapshot] [--only T1,T3] [--json] [--label 2.0]
    说明：token 不由脚本伪造，需由运行 agent 的环境另行记录；1.x 对照需在旧技能环境复跑同一组 prompt。
    每次在唯一子目录生成项目，不清理旧结果。 */
@@ -9,7 +9,6 @@ const { spawnSync } = require("child_process");
 
 const WORKSPACE = path.resolve(__dirname, "..");
 const CLI = path.join(__dirname, "prototype-cli.js");
-const ANNOT_SRC = path.join(WORKSPACE, "assets/template/标注/示例-首页-标注.html");
 const rawArgs = process.argv.slice(2);
 const flags = {};
 const pos = [];
@@ -61,14 +60,10 @@ function runT1() {
   begin("T1", "新建 3 页项目",
     "用画布模板新建「费用报销」原型：报销列表（1440×900，带标注）、填写报销单（1440×900）、报销详情-手机（390×844）。列表 → 填写 → 手机详情顺序连线。");
   cli("new 费用报销项目", ["new", PROJECT, "--title", "费用报销", "--name", "费用报销系统", "--export-name", "费用报销-画布"]);
-  call("写入标注文件（复用标准标注骨架）", null, null, () => {
-    const dst = path.join(PROJECT, "标注/费用报销-标注.html");
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(ANNOT_SRC, dst);
-  });
-  cli("new-page 报销列表并挂标注", ["new-page", PROJECT, "--name", "报销列表", "--size", "1440x900", "--annotation", "标注/费用报销-标注.html", "--arrow", "去填写"]);
-  cli("new-page 填写报销单", ["new-page", PROJECT, "--name", "填写报销单", "--size", "1440x900", "--frame", "报销列表流程", "--arrow", "看手机"]);
-  cli("new-page 报销详情-手机", ["new-page", PROJECT, "--name", "报销详情-手机", "--size", "390x844", "--frame", "报销列表流程"]);
+  cli("new-page 报销列表", ["new-page", PROJECT, "--name", "报销列表", "--size", "1440x900", "--frame", "报销流程", "--arrow", "去填写"]);
+  cli("new-annotation 费用报销-标注并挂到报销列表", ["new-annotation", PROJECT, "--name", "费用报销-标注", "--page", "报销列表"]);
+  cli("new-page 填写报销单", ["new-page", PROJECT, "--name", "填写报销单", "--size", "1440x900", "--frame", "报销流程", "--arrow", "看手机"]);
+  cli("new-page 报销详情-手机", ["new-page", PROJECT, "--name", "报销详情-手机", "--size", "390x844", "--frame", "报销流程"]);
   verify();
   return end();
 }
@@ -86,12 +81,7 @@ function runT3() {
 }
 function runT4() {
   begin("T4", "写标注", "给「报销详情-手机」挂一份标注：黄/青两条色带与正文，并挂到对应页卡。");
-  call("写入标注文件", null, null, () => {
-    const dst = path.join(PROJECT, "标注/报销详情-手机-标注.html");
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(ANNOT_SRC, dst);
-  });
-  cli("edit-page 挂标注", ["edit-page", PROJECT, "--page", "报销详情-手机", "--annotation", "标注/报销详情-手机-标注.html"]);
+  cli("new-annotation 报销详情-手机-标注并挂到页面", ["new-annotation", PROJECT, "--name", "报销详情-手机-标注", "--page", "报销详情-手机"]);
   verify();
   return end();
 }

@@ -1,0 +1,17 @@
+{
+  "标签": "x-shell",
+  "分类": "外壳",
+  "描述": "后台外壳：左侧导航、顶栏、内容区。菜单是项目配置，所有页面共用。",
+  "属性规则": {
+    "active": { "类型": "string", "说明": "当前页的菜单名（和菜单里的 title 对上就高亮）", "默认": "" },
+    "title": { "类型": "string", "说明": "系统名；不写取 原型/组件/公共/菜单.js 里的 title", "默认": "" },
+    "size": { "类型": "enum", "说明": "档位：宽屏加宽侧栏，手机档收起侧栏", "选项": ["desktop", "wide", "mobile"], "默认": "desktop" },
+    "menu": { "类型": "json", "说明": "只给这一页用的菜单数组 [{ icon, title, go }]；一般不写，菜单放 菜单.js", "默认": "" }
+  },
+  "插槽": [
+    { "名称": "", "说明": "页面内容，会被挪进内容区" },
+    { "名称": "top", "说明": "顶栏右侧的少量控件（搜索框、头像）" }
+  ],
+  "可调项": ["active", "title", "size"],
+  "用法": "<x-shell active=\"采购申请\" data-note=\"shell\">\n  <span slot=\"top\"><i data-icon=\"user\"></i></span>\n  <x-page-head title=\"采购申请\"></x-page-head>\n</x-shell>\n<!-- 菜单在 原型/组件/公共/菜单.js：window.外壳 = { title: \"采购系统\", menu: [{ icon: \"home\", title: \"首页\", go: \"home\" }] } -->"
+}

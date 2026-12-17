@@ -1,0 +1,21 @@
+{
+  "说明": "套件索引。组件逐个写在同目录的 <标签名>.json 里；这里的「组件」是显示顺序（目录和体检都按它排）。「通用属性」是所有套件标签都能写的属性，各组件的 属性规则 里不重复列。",
+  "组件": ["x-row", "x-col", "x-grid", "x-page-head", "x-toolbar", "x-card", "x-form", "x-field", "x-desc", "x-stat", "x-steps", "x-table", "x-empty", "x-pager", "x-nav", "x-dialog", "x-banner", "x-tabs", "x-shell"],
+  "通用属性": {
+    "id": "元素的 id（弹窗用 data-open / data-close 开关时要写）",
+    "class": "样式类：基础.css 的通用件类、页面 <style> 里自己定义的类",
+    "style": "内联样式：套件组件尽量不写，排版用参数（gap、align、justify …）；确有需要时写一个 class 放进页面的 <style>",
+    "data-note": "笔记标识：笔记靠它挂到这个元素上",
+    "data-go": "跳转：写 原型/组件/公共/路由.js 里登记的动作名",
+    "data-params": "跳转时带给目标页的参数（配合 data-go）",
+    "data-open": "点击时打开指定 id 的弹窗 / 抽屉 / 气泡",
+    "data-close": "点击时关闭指定 id 的弹窗 / 抽屉 / 气泡",
+    "data-state": "状态浮层的名字：地址带 ?scene=名字 时显示这一个",
+    "data-scroll": "内容超长时在这个元素里滚动",
+    "slot": "把元素放进具名插槽",
+    "hidden": "隐藏",
+    "title": "鼠标悬停的提示文字"
+  },
+  "无障碍属性": ["role", "aria-current", "aria-label", "aria-hidden", "aria-expanded", "aria-selected", "aria-disabled", "aria-checked", "aria-live"],
+  "间距档位": ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12"]
+}

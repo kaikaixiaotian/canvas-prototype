@@ -1,7 +1,7 @@
 /* 笔记同步命令行：拉取线上笔记并按「以本地为准」合并（pull），以及「先拉取合并 → 搭部署包 →
    部署到 ZCode Sites」（deploy）。合并引擎在 scripts/lib/notes-merge.js，部署包在
-   scripts/lib/site-stage.js，笔记文件的解析和清单生成复用 scripts/lib/notes.js（和
-   sync-index.js 同一份实现）。约定：docs/笔记区方案.md 3.8、p2 约定第 7 节。
+   scripts/lib/site-stage.js，笔记文件的解析和清单生成复用 scripts/legacy/lib/notes.js（和
+   sync-index.js 同一份实现）。合并规则见 scripts/lib/notes-merge.js 文件头；笔记文件格式见模板 资源/笔记库.js 文件头。
 
    用法：
      node scripts/notes-sync.js pull <项目目录> --site <线上地址> [--yes]
@@ -9,8 +9,8 @@
        → 三方合并（基线 = 笔记/_同步/基线/，上一次已知的线上状态）
        → 备份（笔记/_同步/备份/<YYYYMMDD-HHmmss>/本地\线上/，只备份会被盖掉或丢弃的版本）
        → 写回 笔记/ → 重新生成 笔记/笔记清单.js → 基线更新成这次拉到的线上状态。
-       → 站点文件（页面清单 / 声明页）按部署基线比对拉回：本地没改才应用；两边都改了以本地为准、
-         线上版备份到 备份/<戳>/站点/，应用了快进文件后自动重跑同步索引。
+       → 站点文件（页面清单 / 页面 / 页面改动.js）按部署基线比对拉回：本地没改才应用；两边都改了以本地为准、
+         线上版备份到 备份/<戳>/站点/，应用了快进文件后自动重跑同步索引。页面改动.js 按条合并（两边各自记的改动并起来）。
        拉不到、令牌取不到、线上地址不对：明确报错、非零退出，本地一个字节都不动。
      node scripts/notes-sync.js deploy <项目目录> [--name <显示名>] [--prefix <域名前缀>]
                                        [--site <线上地址>] [--yes] [--skip-pull]
@@ -19,7 +19,7 @@
        → 上传前确认（没有 --yes 就在命令行问一句，回答不是明确的 yes 就中止）
        → 调 zcode-site.mjs deploy <stage>（子进程输出和退出码原样转出；第一次部署加
        --new --name --prefix）→ 成功后基线更新成这次部署出去的笔记与站点文件
-       （页面清单.js + 原型/*.page.js → 笔记/_同步/基线-站点/）。
+       （页面清单.js、页面改动.js、原型/*.page.js、原型/*.html → 笔记/_同步/基线-站点/）。
        退出码 2 = ZCode Sites 未登录（凭据由 ZCode 会话注入环境变量，普通终端里没有）。
 
    安全：
@@ -46,6 +46,8 @@ const core = require("./legacy/lib/core.js");
 const notesLib = require("./legacy/lib/notes.js");
 const mergeLib = require("./lib/notes-merge.js");
 const siteStage = require("./lib/site-stage.js");
+const jsObject = require("./lib/js-object.js");
+const 补丁 = require("../assets/template/资源/页面补丁.js");
 
 /* ---------- 线上地址校验 ---------- */
 
@@ -257,7 +259,7 @@ function 原子写(file, content) {
 /* 收集一个笔记根（笔记/ 或 笔记/_同步/基线/）下的笔记：只认 <页面文件夹>/<文件名>.md（两层）。
    返回 Map<正斜杠相对路径, 文本>；文本统一去 BOM、CRLF 归一成 LF。
    散在根下的、层级更深的、非 .md 的文件记进 提示 并忽略；. / _ 开头的名字静默跳过
-   （_同步、_附件 都在这类，和 scripts/lib/notes.js 的扫描规则一致）。 */
+   （_同步、_附件 都在这类，和 scripts/legacy/lib/notes.js 的扫描规则一致）。 */
 function 读笔记集合(笔记目录, 提示) {
   const 集合 = new Map();
   const walk = (dir, rel前缀, depth) => {
@@ -367,16 +369,16 @@ function 更新基线(笔记目录, 笔记Map) {
   }
 }
 
-/* ---------- 站点文件（页面清单 / 声明页）的拉取同步（2.0 新增） ----------
+/* ---------- 站点文件（页面清单 / 页面 / 页面改动.js）的拉取同步（2.0 新增，2.3 页面换成 HTML） ----------
    线上拼清单 / 拼页面保存的内容落在服务端数据目录覆盖层（页面清单.js、页面索引.js、
-   原型/*.page.js；服务端静态读取时覆盖层优先）。pull 按「部署基线 → 本地 / 线上」文件级三方：
+   原型/*.page.js、原型/*.html、页面改动.js；服务端静态读取时覆盖层优先）。pull 按「部署基线 → 本地 / 线上」文件级三方：
      线上 == 基线 → 线上没改，保留本地；
      本地 == 基线（或本地还没有这个文件）→ 快进：写回线上版；
      两边都改且不一样 → 冲突：本地为准，线上版备份到 备份/<戳>/站点/（再用拼清单 / 拼页面手工对齐）；
      两边改得一样 → 不变。
    基线由 deploy 成功后记录（笔记/_同步/基线-站点/）；没部署过整段跳过，不影响笔记合并。 */
 
-/* 纯函数：站点文件三方比对。三方都是 Map<正斜杠相对路径, 文本>（键 = 页面清单.js 或 原型/*.page.js）。
+/* 纯函数：站点文件三方比对。三方都是 Map<正斜杠相对路径, 文本>（键 = 页面清单.js、原型/*.page.js、原型/*.html；页面改动.js 另按条合并）。
    返回 { 应用: Map, 备份线上: [{文件, 文本}], 动作: [{文件, 动作}], 统计 }。 */
 function 站点三方(基线, 本地, 线上) {
   const 应用 = new Map();
@@ -402,7 +404,7 @@ function 站点三方(基线, 本地, 线上) {
   return { 应用, 备份线上, 动作, 统计 };
 }
 
-/* 收集一份站点文件集合：页面清单.js + 原型/*.page.js（目录不存在时集合里只有清单或为空） */
+/* 收集一份站点文件集合：页面清单.js、页面改动.js、原型/*.page.js、原型/*.html（目录不存在时集合里只有根下那几个） */
 function 读站点集合(目录) {
   const 集合 = new Map();
   const add = (rel) => {
@@ -410,6 +412,7 @@ function 读站点集合(目录) {
     if (text !== null) 集合.set(rel, text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"));
   };
   add("页面清单.js");
+  add("页面改动.js");
   let entries;
   try {
     entries = fs.readdirSync(path.join(目录, "原型"), { withFileTypes: true });
@@ -418,13 +421,13 @@ function 读站点集合(目录) {
   }
   for (const e of entries) {
     if (!e.isFile() || e.name.startsWith(".") || e.name.startsWith("_")) continue;
-    if (/\.page\.js$/.test(e.name)) add("原型/" + e.name);
+    if (/\.(page\.js|html)$/.test(e.name)) add("原型/" + e.name);
   }
   return 集合;
 }
 
-/* 解析一份 页面索引.js 文本：不执行任何代码，按行正则取「页面」区里登记的 原型/*.page.js 键
-   （文件是同步脚本生成的受控格式，键形如  "原型/示例-首页.page.js": { 名称: … }）。 */
+/* 解析一份 页面索引.js 文本：不执行任何代码，按行正则取「页面」区里登记的 原型/*.page.js、原型/*.html 键
+   （文件是同步脚本生成的受控格式，键形如  "原型/示例-首页.html": { 名称: … }）。 */
 function 索引页面列表(索引文本) {
   const rels = [];
   const lines = String(索引文本 || "").split(/\r?\n/);
@@ -435,12 +438,47 @@ function 索引页面列表(索引文本) {
     if (inPages && t === "},") { inPages = false; continue; }
     if (!inPages) continue;
     const m = t.match(/^"([^"]+)":/);
-    if (m && /^原型\/[^\/]+\.page\.js$/.test(m[1])) rels.push(m[1]);
+    if (m && /^原型\/[^\/]+\.(page\.js|html)$/.test(m[1])) rels.push(m[1]);
   }
   return rels;
 }
 
-/* 默认的取线上站点文件：校验地址 → GET 页面清单.js / 页面索引.js（枚举声明页）→ 逐个 GET。
+/* 页面改动.js 的三方合并（按条，不按整份文件）：本地和线上的拼页面各往自己的日志里记。条的身份 = 文件 + 标识 + 字段（+ 段），
+   编号只是各自日志里的序号、两边往下编会撞，所以不拿编号当身份。规则：
+     - 只在一边有的并进来；
+     - 两边都有、只有一边相对基线变过的，取变过的那边（值和「已放弃」状态一起）；
+     - 两边都变了以本地为准（和笔记一样）；
+     - 基线里有、一边把它删了（改回原值就是删条）而另一边没动 → 跟着删。
+   合完按顺序重新编号（本地的条在前，线上新增的排后面）。有一边读不出来就返回 null，按整份文件的普通三方走。 */
+function 合并改动日志(本地文本, 线上文本, 基线文本) {
+  const 读 = (t) => {
+    if (t === undefined || t === null) return null;
+    const g = jsObject.读取(t, "页面改动");
+    return g.ok && g.值 && Array.isArray(g.值.改动) ? g.值.改动.filter((e) => e && typeof e === "object") : null;
+  };
+  const L = 读(本地文本), R = 读(线上文本), B = 读(基线文本) || [];
+  if (!L || !R) return null;
+  const 键 = (e) => [e.文件, e.标识, e.字段, e.段 === undefined ? "" : e.段].join("\u0000");
+  const 索引 = (list) => { const m = new Map(); list.forEach((e) => m.set(键(e), e)); return m; };
+  const lm = 索引(L), rm = 索引(R), bm = 索引(B);
+  /* 比一条变没变不看编号（两边各编各的，同一条内容一样只是序号不同不算变） */
+  const 身 = (e) => { if (!e) return null; const c = Object.assign({}, e); delete c.编号; return c; };
+  const 同 = (a, b) => JSON.stringify(身(a)) === JSON.stringify(身(b));
+  const 出 = [];
+  let 取线上 = 0, 本地为准 = 0;
+  lm.forEach((e, k) => {
+    const r = rm.get(k), b = bm.get(k);
+    if (!r && b && 同(e, b)) return;                                             /* 线上把这条撤了，本地没动 */
+    if (r && !同(r, b) && 同(e, b)) { 出.push(r); 取线上 += 1; return; }          /* 只有线上变了 */
+    if (r && !同(r, e) && !同(r, b)) 本地为准 += 1;
+    出.push(e);
+  });
+  rm.forEach((e, k) => { if (!lm.has(k) && !同(e, bm.get(k))) { 出.push(e); 取线上 += 1; } });
+  const 条 = 出.map((e, i) => Object.assign({}, e, { 编号: i + 1 }));
+  return { 文本: 补丁.日志文本({ 改动: 条 }), 统计: { 取线上, 本地为准, 合计: 条.length } };
+}
+
+/* 默认的取线上站点文件：校验地址 → GET 页面清单.js / 页面改动.js / 页面索引.js（枚举页面）→ 逐个 GET。
    404 当作线上没有这个文件。返回 Map<相对路径, 文本>。可被 依赖.取线上站点文件 替换（测试）。 */
 async function 取线上站点文件(站点地址, 依赖 = {}) {
   const base = await 校验线上地址(站点地址, 依赖);
@@ -455,6 +493,8 @@ async function 取线上站点文件(站点地址, 依赖 = {}) {
   const 集合 = new Map();
   const 清单文本 = await 取一个("页面清单.js");
   if (清单文本 !== null) 集合.set("页面清单.js", 清单文本);
+  const 日志文本 = await 取一个("页面改动.js");
+  if (日志文本 !== null) 集合.set("页面改动.js", 日志文本);
   const 索引文本 = await 取一个("页面索引.js");
   if (索引文本 === null) return 集合;
   for (const rel of 索引页面列表(索引文本)) {
@@ -464,7 +504,7 @@ async function 取线上站点文件(站点地址, 依赖 = {}) {
   return 集合;
 }
 
-/* deploy 成功后记录站点基线（页面清单.js + 全部本地 原型/*.page.js → 笔记/_同步/基线-站点/）。
+/* deploy 成功后记录站点基线（页面清单.js、页面改动.js、全部本地 原型/*.page.js 和 原型/*.html → 笔记/_同步/基线-站点/）。
    先写临时目录再整体改名，中途失败旧基线还在。返回记录的文件数。 */
 function 更新站点基线(项目根) {
   const 同步目录 = path.join(项目根, "笔记", "_同步");
@@ -488,12 +528,13 @@ function 更新站点基线(项目根) {
   }
 }
 
-/* 站点文件相对路径白名单：页面清单.js 或 原型/<单段名>.page.js。
+/* 站点文件相对路径白名单：页面清单.js、页面改动.js、原型/<单段名>.page.js 或 原型/<单段名>.html。
    名字不能以 . _ 开头、不能以点或空格结尾、不能带冒号、不能是 Windows 保留名。 */
 function 合法站点路径(rel) {
-  if (rel === "页面清单.js") return true;
-  if (!/^原型\/[^\/\\]+\.page\.js$/.test(rel)) return false;
-  const name = rel.slice(3, -8);
+  if (rel === "页面清单.js" || rel === "页面改动.js") return true;
+  const m = rel.match(/^原型\/[^\/\\]+\.(page\.js|html)$/);
+  if (!m) return false;
+  const name = rel.slice(3, -m[1].length - 1);
   return !name.startsWith(".") && !name.startsWith("_") && !/[. ]$/.test(name)
     && !name.includes(":") && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name);
 }
@@ -596,6 +637,25 @@ async function 执行拉取(项目根, 线上地址, 依赖 = {}) {
       const t3 = 站点三方(基线站点, 本地站点, 线上站点);
       站点统计 = t3.统计;
       站点统计.动作 = t3.动作;
+      /* 页面改动.js 两边都在往里记：不按整份文件比，按条合并（见 合并改动日志）；合得出来就替换整份文件的三方结果 */
+      const 日志键 = "页面改动.js";
+      if (本地站点.has(日志键) && 线上站点.has(日志键)) {
+        const 合 = 合并改动日志(本地站点.get(日志键), 线上站点.get(日志键), 基线站点.get(日志键));
+        if (合) {
+          /* 整份文件的三方结果里这一份不算数：备份去掉、按文件数的统计退回去，动作记成按条合并 */
+          t3.备份线上 = t3.备份线上.filter((x) => x.文件 !== 日志键);
+          const i = t3.动作.findIndex((x) => x.文件 === 日志键);
+          if (i !== -1) {
+            const 按 = t3.动作[i].动作;
+            if (按.indexOf("冲突") === 0) t3.统计.冲突 -= 1;
+            else if (按 === "取线上") { t3.统计.取线上 -= 1; t3.应用.delete(日志键); }
+            else if (按 === "不变") t3.统计.不变 -= 1;
+            t3.动作[i] = { 文件: 日志键, 动作: "按条合并（取线上 " + 合.统计.取线上 + " 条、本地为准 " + 合.统计.本地为准 + " 条，共 " + 合.统计.合计 + " 条）" };
+          }
+          if (合.文本 !== 本地站点.get(日志键)) t3.应用.set(日志键, 合.文本); else t3.应用.delete(日志键);
+          站点统计.改动日志 = 合.统计;
+        }
+      }
       if (t3.备份线上.length) {
         for (const item of t3.备份线上) {
           if (!合法站点路径(item.文件)) { 提示.push("线上返回了不合约定的站点路径，已忽略：" + item.文件); continue; }
@@ -811,12 +871,13 @@ function 拉取汇总(结果, log) {
   log("笔记/笔记清单.js：" + (结果.清单写了 ? "已重新生成（" + 结果.清单条数 + " 条）" : "内容没变，未重写（" + 结果.清单条数 + " 条）") + "。");
   if (结果.站点统计) {
     const t = 结果.站点统计;
-    let line = "清单 / 声明页：取线上 " + t.取线上 + " 个、冲突（本地为准，线上版已备份）" + t.冲突 + " 个、不变 " + t.不变 + " 个";
+    let line = "清单 / 页面：取线上 " + t.取线上 + " 个、冲突（本地为准，线上版已备份）" + t.冲突 + " 个、不变 " + t.不变 + " 个";
     if (t.线上缺失) line += "、线上缺失 " + t.线上缺失 + " 个";
     if (t.同步索引 !== undefined) line += "；同步索引 " + (t.同步索引 ? "已完成" : "失败（见提示）");
     log(line + "。");
+    if (t.改动日志 && t.改动日志.取线上 + t.改动日志.本地为准 > 0) log("页面改动.js 按条合并：取线上 " + t.改动日志.取线上 + " 条、两边都改以本地为准 " + t.改动日志.本地为准 + " 条，共 " + t.改动日志.合计 + " 条。");
     for (const a of t.动作 || []) {
-      if (a.动作 !== "不变" && a.动作 !== "线上缺失") log("  - " + a.动作 + "：" + a.文件);
+      if (a.动作 !== "不变" && a.动作 !== "线上缺失" && a.动作.indexOf("按条合并") !== 0) log("  - " + a.动作 + "：" + a.文件);
     }
   }
   log("基线已更新成这次拉到的线上状态。");
@@ -922,7 +983,7 @@ async function 执行部署(项目根, 选项 = {}, 依赖 = {}) {
   log("基线已更新成这次部署出去的笔记。");
   try {
     const n = 更新站点基线(项目根);
-    log("站点基线已记录（页面清单 + 声明页 " + n + " 个文件）；线上改的清单 / 页面以后 pull 时按它比对拉回。");
+    log("站点基线已记录（页面清单 + 页面 " + n + " 个文件）；线上改的清单 / 页面以后 pull 时按它比对拉回。");
   } catch (err) {
     log("站点基线记录失败（不影响本次部署，下次 pull 会按冲突处理）：" + (err && err.message ? err.message : err));
   }
@@ -934,7 +995,7 @@ async function 执行部署(项目根, 选项 = {}, 依赖 = {}) {
 const 用法 = "用法：\n"
   + "  node scripts/notes-sync.js pull <项目目录> --site <线上地址> [--yes]\n"
   + "  node scripts/notes-sync.js deploy <项目目录> [--name <显示名>] [--prefix <域名前缀>] [--site <线上地址>] [--yes] [--skip-pull]\n"
-  + "说明：pull 把线上笔记按「以本地为准」三方合并回本地（合并前备份），线上改过的页面清单 / 声明页\n"
+  + "说明：pull 把线上笔记按「以本地为准」三方合并回本地（合并前备份），线上改过的页面清单 / 页面（原型/*.html）\n"
   + "也按部署基线比对拉回（本地没改才直接应用，两边都改了以本地为准并把线上版备份）；deploy 先自动拉取\n"
   + "合并，再搭 .zcode-site/stage/ 部署包（含 构建/ 布局产物），上传前要确认（--yes 跳过提问）。";
 
@@ -1005,6 +1066,7 @@ module.exports = {
   取线上站点文件,
   更新站点基线,
   合法站点路径,
+  合并改动日志,
   找部署CLI,
   版本较新,
   派生前缀,

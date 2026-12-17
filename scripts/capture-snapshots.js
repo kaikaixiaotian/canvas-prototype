@@ -14,8 +14,10 @@
    头部记的「位置」比较，不一样就改写那一行（没有就在「路径:」后面补一行）；行尾和编码
    保持原样，解析不到的组件不动。旧页面没有这个钩子就整页跳过、只提示一次。
    任何情况下都不删除文件；旧的 快照/_png 和 快照/快照数据.js 一律不动。
+   不开浏览器先算一遍（2.2）：画布上的卡都能从 页面清单.js 里认出来、每一张的快照记录都还有效，
+   这一轮就没有东西要截，不开浏览器（见 lib/snapshot-plan.js）。--only / --all 不走这条。
 
-   用法：node capture-snapshots.js <项目根目录> [--scale 2] [--quality 0.85] [--only 文件名1,文件名2] [--all] [--png] [--no-sync] [--jobs 2]
+   用法：node capture-snapshots.js <项目根目录> [--scale 2] [--quality 0.85] [--only 文件名1,文件名2] [--all] [--png] [--no-sync] [--jobs 2] [--overview] [--json]
      <项目根目录>        含 index.html 的那个文件夹
      --scale 2           截图密度，默认 2（范围 1–4）：页面里的 1 个像素截成 N×N 个图片像素
      --quality 0.85      WebP 画质，默认 0.85（--png 时不生效）
@@ -24,6 +26,9 @@
      --png               直接存 PNG，不做 WebP 转换
      --no-sync           截图前后都不自动调用 sync-index.js
      --jobs 2            并发截图的页面数（1–6，默认 1）：每页独立标签页，截图/转码互不排队
+     --overview          截完顺带出一张整画布总览图 快照/画布总览.jpg（见 lib/overview.js）；图比布局产物旧时即使没有要截的也会开浏览器重出
+     --json              结尾多打一行机器可读结果（以「快照结果 」开头的 JSON），给 verify 用
+     --plan              只算不截：打一行「快照计划 {…}」（有没有要截的、总览图过没过期）就退出，不同步、不开浏览器
    每轮截图前会先调用 scripts 目录里的 sync-index.js 刷新页面索引（没给 --no-sync 时），
    截完再调一次把实测尺寸并入；它不存在或运行失败都不影响截图结果，只打印提示。
 
@@ -37,6 +42,8 @@ const path = require("path");
 const vm = require("vm");
 const { spawnSync } = require("child_process");
 const { createStaticServer, listenSafePort } = require("./serve.js");
+const snapshotPlan = require("./lib/snapshot-plan.js");
+const { composeOverview, overviewStale } = require("./lib/overview.js");
 
 /* ---------- 参数 ---------- */
 const args = process.argv.slice(2);
@@ -59,6 +66,10 @@ const CAPTURE_ALL = args.indexOf("--all") !== -1;
 const JOBS = Math.max(1, Math.min(6, parseInt(flagValue("--jobs"), 10) || 1));
 const SAVE_PNG = args.indexOf("--png") !== -1;
 const NO_SYNC = args.indexOf("--no-sync") !== -1;
+const OVERVIEW = args.indexOf("--overview") !== -1;
+const AS_JSON = args.indexOf("--json") !== -1;
+/* 只算不截：输出「这一轮有没有要截的、总览图过没过期」就走，不同步、不开浏览器（verify 决定总览图在哪一步出时用） */
+const PLAN_ONLY = args.indexOf("--plan") !== -1;
 
 const OUT_DIR = path.join(ROOT, "快照", "_webp");
 const RECORD_FILE = path.join(ROOT, "快照", "快照记录.json");
@@ -409,6 +420,16 @@ async function main() {
   if (!fs.existsSync(path.join(ROOT, "index.html"))) {
     throw new Error("这个文件夹里没有 index.html，不是画布项目：" + ROOT);
   }
+  /* 只算计划：不同步、不开浏览器。页面索引由调用方保证是新的（verify 第一步就同步过）；索引读不到就按「有要截的」算 */
+  if (PLAN_ONLY) {
+    const idx0 = loadPageIndex();
+    const pre0 = snapshotPlan.plan(ROOT, idx0, { 密度: SCALE, 画质: QUALITY, ext: SAVE_PNG ? ".png" : ".webp" });
+    console.log("快照计划 " + JSON.stringify({
+      可跳过: !!(idx0 && pre0 && pre0.可跳过), 卡片数: pre0 ? pre0.卡片数 : 0,
+      待截: pre0 ? pre0.待截.length : 0, 原因: pre0 ? pre0.原因 : "", 总览过期: overviewStale(ROOT),
+    }));
+    return;
+  }
   let playwright;
   try {
     playwright = require("playwright");
@@ -429,6 +450,19 @@ async function main() {
   }
   const index = loadPageIndex();
   if (!index) console.log("项目根目录里没有可用的 页面索引.js，建议先运行 node scripts/sync-index.js <项目根>");
+
+  /* 不开浏览器先算一遍（2.2）：画布上的卡都能从清单里认出来、每一张的快照记录都还有效，这一轮就没有东西要截。
+     要出总览图（--overview）而图还没有、或图比布局产物旧（挪过页面、改过连线）时例外——那得开浏览器 */
+  const pre = (ONLY || CAPTURE_ALL) ? null : snapshotPlan.plan(ROOT, index, { 密度: SCALE, 画质: QUALITY, ext: SAVE_PNG ? ".png" : ".webp" });
+  if (pre && pre.可跳过 && !(OVERVIEW && overviewStale(ROOT))) {
+    const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    console.log("项目：" + ROOT);
+    console.log("画布上的 " + pre.卡片数 + " 张卡快照记录都没变，这一轮没有要截的，没有开浏览器。");
+    console.log("----");
+    console.log("本次新截 0 张，跳过 " + pre.卡片数 + " 张，失败 0 张，耗时 " + sec + " 秒。");
+    if (AS_JSON) console.log("快照结果 " + JSON.stringify({ 未开浏览器: true, 新截: [], 跳过: pre.卡片数, 失败: 0, 总览: null }));
+    return;
+  }
 
   /* 笔记位置（第二期）：按页面名分组，每页加载完、截图前刷新头部里的「位置」。
      没有 笔记/ 目录（或里面没有挂组件的笔记）时是空表，什么都不做 */
@@ -459,6 +493,7 @@ async function main() {
 
   /* 汇总要用的数字，全部先声明，保证出错退出前 finally 也能收尾 */
   let captured = 0;
+  const capturedFiles = [];     /* 这一轮新截的快照文件（相对项目根），给 --json 用 */
   let skipped = 0;
   let failed = 0;
   let pngFallback = 0;
@@ -590,6 +625,7 @@ async function main() {
         fs.mkdirSync(path.dirname(out), { recursive: true });
         fs.writeFileSync(out, bytes);
         captured += 1;
+        capturedFiles.push(relSaved);
         records[card.src] = { 指纹: fingerprint, 文件: relSaved, 密度: SCALE, 画质: QUALITY, 时间: now };
         if (card.annot) {
           const m = measuredAnnot[filePath] || (measuredAnnot[filePath] = { 高度: {} });
@@ -672,6 +708,16 @@ async function main() {
       .filter((x) => typeof x.m.高 === "number" && typeof x.m.内容高 === "number" && x.m.内容高 > x.m.高)
       .sort((a, b) => (b.m.内容高 - b.m.高) - (a.m.内容高 - a.m.高));
 
+    /* 总览图（--overview）：复用这次已经开着的浏览器，给每张卡盖上快照、框住全图截一张（见 lib/overview.js） */
+    let 总览 = null;
+    if (OVERVIEW) {
+      try {
+        总览 = await composeOverview(browser, origin, ROOT, { 文件表: snapshotPlan.snapshotFiles(ROOT).文件 });
+      } catch (err) {
+        console.log("总览图失败：" + (err && err.message ? err.message : err));
+      }
+    }
+
     console.log("----");
     console.log("本次新截 " + captured + " 张，跳过 " + skipped + " 张，失败 " + failed + " 张，耗时 " +
       ((Date.now() - startedAt) / 1000).toFixed(1) + " 秒。");
@@ -690,6 +736,7 @@ async function main() {
       stale.slice(0, 10).forEach((f) => console.log("  " + f.rel));
       if (stale.length > 10) console.log("  …等共 " + stale.length + " 张");
     }
+    if (AS_JSON) console.log("快照结果 " + JSON.stringify({ 未开浏览器: false, 新截: capturedFiles, 跳过: skipped, 失败: failed, 总览 }));
     if (failed > 0) process.exitCode = 1;
   } finally {
     await browser.close();

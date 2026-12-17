@@ -1,0 +1,15 @@
+{
+  "标签": "x-row",
+  "分类": "布局",
+  "描述": "一行里横排。",
+  "属性规则": {
+    "gap": { "类型": "enum", "说明": "子项间距（档位，4px 一档）", "选项": ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12"], "默认": "3" },
+    "align": { "类型": "enum", "说明": "交叉轴对齐（竖直方向）", "选项": ["start", "center", "end", "stretch", "baseline"], "默认": "center" },
+    "justify": { "类型": "enum", "说明": "主轴分布", "选项": ["start", "center", "end", "between", "around", "evenly"], "默认": "start" },
+    "wrap": { "类型": "boolean", "说明": "排不下时换行", "默认": false }
+  },
+  "插槽": [{ "名称": "", "说明": "横排的子项" }],
+  "免标识": true,
+  "可调项": ["gap", "align", "justify", "wrap"],
+  "用法": "<x-row gap=\"3\" align=\"center\" justify=\"between\">\n  <h2>采购申请</h2>\n  <button class=\"btn btn--primary\" data-go=\"新建采购申请\">新建申请</button>\n</x-row>"
+}

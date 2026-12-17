@@ -1,0 +1,16 @@
+{
+  "标签": "x-dialog",
+  "分类": "模式",
+  "描述": "弹窗：遮罩加窗体。写在页面最后、外壳标签的外面。",
+  "属性规则": {
+    "title": { "类型": "string", "说明": "标题", "默认": "" },
+    "width": { "类型": "number", "说明": "窗体宽度（像素，240～1200）", "默认": 480, "最小值": 240, "最大值": 1200 },
+    "close": { "类型": "boolean", "说明": "显示右上角的关闭按钮", "默认": false }
+  },
+  "插槽": [
+    { "名称": "", "说明": "内容" },
+    { "名称": "foot", "说明": "底部按钮" }
+  ],
+  "可调项": ["title", "width", "close"],
+  "用法": "<x-dialog id=\"驳回弹窗\" title=\"驳回申请\" close data-note=\"驳回弹窗\">\n  <p>驳回后申请退回申请人修改。</p>\n  <div slot=\"foot\">\n    <button class=\"btn btn--ghost\" data-close=\"驳回弹窗\">取消</button>\n    <button class=\"btn btn--danger\" data-go=\"采购申请列表\">确认驳回</button>\n  </div>\n</x-dialog>\n\n<!-- 状态浮层：清单里写 文件: '原型/详情.html?scene=rejected'，地址带 scene 时只显示这一个 -->\n<x-dialog data-state=\"rejected\" title=\"已驳回\"></x-dialog>"
+}

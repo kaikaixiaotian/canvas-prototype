@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>示例-详情 · HTML 逃生页</title>
+<title>示例-详情</title>
 <!-- ============================================================
-     HTML 逃生页示例（2.0 平权轨道）
-     - 声明式 .page.js 是默认轨道；复杂交互或存量页面继续用薄 HTML 页，无需迁移。
-     - 页面只写本页内容和 data-note / data-go 等约定；菜单、跳转、图标、通用样式
-       在 组件/ 与 路由.js 里维护。
-     - 与声明式页面共享卡片 / 笔记 / 快照 / 导出 / 体检管线。
+     自定义组件示例
+     - demo-shell 是项目自己的组件（原型/组件/外壳/demo-shell/）：脚本、样式、元数据放一个文件夹，
+       菜单写死在组件里——只当「怎么写项目组件」的例子看；新页面的外壳用套件的 x-shell（菜单在 菜单.js）。
+     - 页面有自己的 <style>：里面只用 令牌.css 的变量，不写色值、字号、间距字面量。
+     - 跳转写路由动作名（data-go），图标写 <i data-icon="名称">，都在 组件/公共/ 里维护。
      ============================================================ -->
 <link rel="stylesheet" href="组件/公共/令牌.css">
 <link rel="stylesheet" href="组件/公共/基础.css">
@@ -28,13 +28,13 @@
 
 <demo-shell active="成员管理" title="2.0 示例系统" data-note="shell">
   <span slot="top">
-    <span class="tag tag--success">HTML 逃生页</span>
+    <span class="tag tag--success">自定义组件</span>
   </span>
 
   <div class="detail-head">
     <div>
       <h1>成员详情</h1>
-      <p>这是平权的 HTML 逃生页：与声明式首页共存，走同一套画布、笔记、快照和导出管线。</p>
+      <p>这一页示范项目自己的组件（demo-shell）和页面自有样式：和套件搭的页面走同一套画布、笔记、快照和导出管线。</p>
     </div>
     <button class="btn btn--primary" data-go="home" data-note="btn-back"><i data-icon="back"></i>返回首页</button>
   </div>
@@ -43,7 +43,7 @@
     <div class="detail-row"><label>姓名</label><span>林晓</span></div>
     <div class="detail-row"><label>部门</label><span>产品设计部 · 产品经理</span></div>
     <div class="detail-row"><label>工号</label><span>MO-0102</span></div>
-    <div class="detail-row"><label>说明</label><span>需要复杂脚本或从 1.x 迁移的页面，可以保持 HTML 形态，不必改写成声明式页面。</span></div>
+    <div class="detail-row"><label>说明</label><span>套件里没有的东西才做成项目组件；页面里也可以写自己的脚本（复杂交互、演示数据），默认不写。</span></div>
   </div>
 </demo-shell>
 

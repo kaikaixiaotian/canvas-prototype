@@ -17,6 +17,7 @@ const { spawn, spawnSync } = require("child_process");
 
 const mergeLib = require("./lib/notes-merge.js");
 const siteStage = require("./lib/site-stage.js");
+const 补丁 = require("../assets/template/资源/页面补丁.js");
 const syncCli = require("./notes-sync.js");
 const notesLib = require("./legacy/lib/notes.js");
 const core = require("./legacy/lib/core.js");
@@ -548,8 +549,8 @@ function 读集合(dir) {
        done-dialog 本地清空；extra-note 本地改；新增 local-new（本地新增） */
     const 原文 = 读集合(path.join(项目, "笔记"));
     写文件(path.join(项目, "笔记", "示例-首页", "btn-detail.md"), 原文["示例-首页/btn-detail.md"].replace(/\n$/, "") + "\n- 本地新增意见：按钮文案再确认一遍。\n");
-    写文件(path.join(项目, "笔记", "示例-首页", "shell.md"), 原文["示例-首页/shell.md"].replace("外壳（demo-shell）评审意见：", "外壳（demo-shell）评审意见（本地版）："));
-    写文件(path.join(项目, "笔记", "示例-首页", "页面.md"), 原文["示例-首页/页面.md"].replace("统一渲染器渲染", "统一渲染器渲染（本地复核过）"));
+    写文件(path.join(项目, "笔记", "示例-首页", "shell.md"), 原文["示例-首页/shell.md"].replace("外壳（x-shell）评审意见：", "外壳（x-shell）评审意见（本地版）："));
+    写文件(path.join(项目, "笔记", "示例-首页", "页面.md"), 原文["示例-首页/页面.md"].replace("共用卡片、笔记", "共用卡片、笔记（本地复核过）"));
     const done头 = notesLib.parseNote(原文["示例-详情/页面.md"]).头部;
     写文件(path.join(项目, "笔记", "示例-详情", "页面.md"), mergeLib.序列化笔记(done头, ""));
     写文件(path.join(项目, "笔记", "示例-详情", "extra-note.md"), 笔记文本({ 页面: "示例-详情", 组件: "extra-note", 名称: "示例-详情 › 附加", 修订: "2", 修改: "2026-12-12 09:00" }, "附加意见-本地改"));
@@ -571,7 +572,7 @@ function 读集合(dir) {
       return mergeLib.序列化笔记(Object.assign({}, parsed.头部, 改.头 || {}), 改.正文(parsed.正文));
     };
     const member线上 = 线上改文本("示例-首页/member-list.md", { 正文: (t) => t.replace(/\n$/, "") + "\n\n- 线上新增意见：列表空态加一句说明。\n" });
-    const shell线上 = 线上改文本("示例-首页/shell.md", { 正文: (t) => t.replace("外壳（demo-shell）评审意见：", "外壳（demo-shell）评审意见（线上版）：") });
+    const shell线上 = 线上改文本("示例-首页/shell.md", { 正文: (t) => t.replace("外壳（x-shell）评审意见：", "外壳（x-shell）评审意见（线上版）：") });
     const 页面线上 = 线上改文本("示例-首页/页面.md", { 头: { 修订: "3" }, 正文: (t) => t.replace(/\n$/, "") + "\n\n- 线上补充：缩放到 25% 也点得到角标。\n" });
     const done线上 = 线上改文本("示例-详情/页面.md", { 头: { 修订: "3", 修改: "2026-12-13 08:00" }, 正文: () => "线上还在改这篇" });
     const export包 = {
@@ -786,7 +787,11 @@ function 读集合(dir) {
 
   await 跑("合法站点路径：白名单、逃逸、Windows 保留名与危险段", () => {
     assert.strictEqual(syncCli.合法站点路径("页面清单.js"), true);
+    assert.strictEqual(syncCli.合法站点路径("页面改动.js"), true, "改动日志是站点文件");
     assert.strictEqual(syncCli.合法站点路径("原型/示例-首页.page.js"), true);
+    assert.strictEqual(syncCli.合法站点路径("原型/示例-首页.html"), true, "2.3 起页面是 HTML，也进站点文件");
+    assert.strictEqual(syncCli.合法站点路径("原型/../x.html"), false, "HTML 的 .. 也要拒");
+    assert.strictEqual(syncCli.合法站点路径("页面索引.js"), false, "索引是生成物，不进站点文件");
     assert.strictEqual(syncCli.合法站点路径("原型/../x.page.js"), false, ".. 要拒");
     assert.strictEqual(syncCli.合法站点路径("原型/_同步.page.js"), false, "_ 开头要拒");
     assert.strictEqual(syncCli.合法站点路径("原型/.hidden.page.js"), false, ". 开头要拒");
@@ -794,30 +799,91 @@ function 读集合(dir) {
     assert.strictEqual(syncCli.合法站点路径("原型/带:号.page.js"), false, "冒号要拒");
     assert.strictEqual(syncCli.合法站点路径("原型/x.page.js "), false, "尾空格要拒");
     assert.strictEqual(syncCli.合法站点路径("原型/con.page.js"), false, "保留名要拒");
-    assert.strictEqual(syncCli.合法站点路径("标注/x.html"), false, "清单与声明页之外不放行");
+    assert.strictEqual(syncCli.合法站点路径("标注/x.html"), false, "标注页不进站点文件");
+    assert.strictEqual(syncCli.合法站点路径("资源/x.html"), false, "资源里的 HTML 不进站点文件");
   });
 
-  await 跑("索引页面列表：只取登记的声明页键（不执行任何代码）", () => {
+  await 跑("索引页面列表：取「页面」区里登记的 HTML 页和声明页键（不执行任何代码）", () => {
     const 文本 = 'window.页面索引 = {\n  生成时间: "T",\n  页面: {\n    "原型/示例-详情.html": { 名称: "示例-详情", 宽: 1, 高: 1 },\n    "原型/示例-首页.page.js": { 名称: "示例-首页", 宽: 1440, 高: 900 },\n  },\n  标注: {\n    "标注/示例-首页-标注.html": { 指纹: "x" },\n  },\n};';
-    assert.deepStrictEqual(syncCli.索引页面列表(文本), ["原型/示例-首页.page.js"], "HTML 页和标注不进站点同步");
+    assert.deepStrictEqual(syncCli.索引页面列表(文本), ["原型/示例-详情.html", "原型/示例-首页.page.js"], "HTML 页和声明页都进站点同步，标注不进");
     assert.deepStrictEqual(syncCli.索引页面列表("这不是索引"), [], "解析失败返回空");
   });
 
-  await 跑("端到端 pull（站点文件）：冲突以本地为准并备份、线上新建快进落盘、基线记录、跑同步索引", async () => {
+  await 跑("页面改动日志三方合并：按条合（文件 + 标识 + 字段 + 段 是身份，编号不算），完事重新编号", () => {
+    const 条 = (编号, 标识, 字段, 新值, 状态) => ({ 编号, 文件: "原型/首页.html", 标识, 标签: "x-card", 行: 14, 字段, 原值: "", 新值, 时间: "2026-12-17 10:00", 次数: 1, 状态: 状态 || "生效" });
+    const 日志 = (list) => 补丁.日志文本({ 改动: list });
+    const 基线 = 日志([
+      条(1, "data-note:a", "属性:title", "基线"),        /* 本地改了、线上没动 */
+      条(2, "data-note:b", "属性:title", "基线"),        /* 线上放弃了、本地没动 */
+      条(3, "data-note:c", "属性:title", "基线"),        /* 两边都改了 */
+      条(4, "data-note:d", "属性:title", "基线"),        /* 本地改回原值 = 删条、线上没动 */
+      条(5, "data-note:e", "属性:title", "基线"),        /* 线上改回原值 = 删条、本地没动 */
+    ]);
+    const 本地 = 日志([
+      条(1, "data-note:a", "属性:title", "本地改"),
+      条(2, "data-note:b", "属性:title", "基线"),
+      条(3, "data-note:c", "属性:title", "两边都改·本地"),
+      条(7, "data-note:新", "样式类", "本地新加"),
+    ]);
+    const 线上 = 日志([
+      条(1, "data-note:a", "属性:title", "基线"),
+      条(2, "data-note:b", "属性:title", "基线", "已放弃"),
+      条(3, "data-note:c", "属性:title", "两边都改·线上"),
+      条(5, "data-note:e", "属性:title", "基线"),
+      条(6, "data-note:线上", "文本", "线上新加"),
+    ]);
+    const r = syncCli.合并改动日志(本地, 线上, 基线);
+    assert.deepStrictEqual(r.统计, { 取线上: 2, 本地为准: 1, 合计: 5 }, "线上放弃 1 条 + 线上新增 1 条取线上；两边都改 1 条以本地为准；共 5 条");
+    const 合 = 补丁.读日志(r.文本).改动;
+    assert.deepStrictEqual(合.map((e) => [e.标识, e.新值, e.状态]), [
+      ["data-note:a", "本地改", "生效"],
+      ["data-note:b", "基线", "已放弃"],
+      ["data-note:c", "两边都改·本地", "生效"],
+      ["data-note:新", "本地新加", "生效"],
+      ["data-note:线上", "线上新加", "生效"],
+    ], "本地的条在前、线上新增的排后面；删掉的条（本地改回原值 / 线上改回原值）两边都没了");
+    assert.deepStrictEqual(合.map((e) => e.编号), [1, 2, 3, 4, 5], "合完按顺序重新编号");
+    assert.ok(r.文本.indexOf("--drop") !== -1 && r.文本.indexOf("window.页面改动 = {") !== -1, "合出来还是日志文件的格式（带文件头注释）");
+    const 同 = syncCli.合并改动日志(日志([条(1, "data-note:a", "属性:title", "x")]), 日志([条(9, "data-note:a", "属性:title", "x")]), undefined);
+    assert.deepStrictEqual(同.统计, { 取线上: 0, 本地为准: 0, 合计: 1 }, "没有基线、两边内容一样：什么都不算变");
+    assert.strictEqual(syncCli.合并改动日志(本地, "不是日志", 基线), null, "有一边读不出来就返回 null（按整份文件走普通三方）");
+    const 段不同 = syncCli.合并改动日志(日志([条(1, "data-note:a", "文本", "甲")]), 日志([条(1, "data-note:a", "文本", "甲")].map((e) => Object.assign(e, { 段: 1 }))), undefined);
+    assert.strictEqual(段不同.统计.合计, 2, "同一个元素的同名字段、不同文本段是两条");
+  });
+
+  await 跑("端到端 pull（站点文件）：冲突以本地为准并备份、线上新建快进落盘、改动日志按条合、基线记录、跑同步索引", async () => {
     const 项目 = 新临时目录("site-sync-e2e");
     复制模板(项目);
+    /* 2.3 起模板的页面是 HTML（HTML 页和存量的 .page.js 都进站点文件）：补一页存量的 .page.js 并登记，两种都在 */
+    写文件(path.join(项目, "原型", "旧声明页.page.js"), '/* 存量项目的声明页 */\nwindow.画布页面 = { 名称: "旧声明页", 尺寸: "800x600", 根: { 标签: "div", 文本: "存量声明页" } };\n');
+    写文件(path.join(项目, "页面清单.js"), 读文件(path.join(项目, "页面清单.js"))
+      .replace("{ 文件: '原型/示例-详情.html', 名称: '示例 · 详情（自定义组件）' },", "{ 文件: '原型/示例-详情.html', 名称: '示例 · 详情（自定义组件）' },\n        { 文件: '原型/旧声明页.page.js', 名称: '旧声明页' },"));
+    /* 改动日志：部署时的基线里两条；之后本地把 #2 又改了一次，线上把 #1 放弃了、还多了一条线上的 */
+    const 条 = (编号, 标识, 新值, 状态) => ({ 编号, 文件: "原型/示例-首页.html", 标识, 标签: "x-card", 行: 14, 字段: "样式类", 原值: "", 新值, 时间: "2026-12-17 10:00", 次数: 1, 状态: 状态 || "生效" });
+    const 日志基线 = 补丁.日志文本({ 改动: [条(1, "data-note:shell", "a"), 条(2, "data-note:content", "b")] });
+    写文件(path.join(项目, "页面改动.js"), 日志基线);
     const 本地站点集合 = syncCli.读站点集合(项目);
-    assert.ok(本地站点集合.has("页面清单.js") && 本地站点集合.has("原型/示例-首页.page.js"), "读站点集合：清单 + 声明页都收到");
+    assert.ok(本地站点集合.has("页面清单.js") && 本地站点集合.has("原型/旧声明页.page.js"), "读站点集合：清单 + 声明页都收到");
+    assert.ok(本地站点集合.has("原型/示例-首页.html") && 本地站点集合.has("页面改动.js"), "读站点集合：HTML 页和改动日志也收到");
+    assert.ok(!本地站点集合.has("页面索引.js") && !本地站点集合.has("标注/示例-首页-标注.html"), "索引、标注不进站点文件");
     const 基线目录 = path.join(项目, "笔记", "_同步", "基线-站点");
     for (const [rel, text] of 本地站点集合) 写文件(path.join(基线目录, rel.split("/").join(path.sep)), text);
+    const 首页基线 = 本地站点集合.get("原型/示例-首页.html");
     const 清单文本 = 读文件(path.join(项目, "页面清单.js"));
     const 本地清单 = 清单文本.replace("'2.0 原型画布'", "'本地改名'");
     写文件(path.join(项目, "页面清单.js"), 本地清单);
+    const 日志本地 = 补丁.日志文本({ 改动: [条(1, "data-note:shell", "a"), Object.assign(条(2, "data-note:content", "b2"), { 次数: 2 })] });
+    写文件(path.join(项目, "页面改动.js"), 日志本地);
     const 清单线上 = 清单文本.replace("'2.0 原型画布'", "'线上改名'");
     const 线上新页文本 = "/* 线上拼页面新建的页 */\nwindow.画布页面 = { 名称: \"线上新页\", 尺寸: \"800x600\", 根: { 标签: \"div\", 文本: \"线上拼出来的\" } };";
+    const 线上HTML文本 = "<!DOCTYPE html>\n<html data-zcode-design data-page-name=\"线上页\" data-page-size=\"1440x900\">\n<body>\n<p data-note=\"p\">线上拼出来的 HTML 页</p>\n</body>\n</html>\n";
+    const 日志线上 = 补丁.日志文本({ 改动: [条(1, "data-note:shell", "a", "已放弃"), 条(2, "data-note:content", "b"),
+      { 编号: 3, 文件: "原型/线上页.html", 标识: "data-note:p", 标签: "p", 行: 4, 字段: "文本", 段: 0, 原值: "", 新值: "线上改的字", 时间: "2026-12-17 10:05", 次数: 1, 状态: "生效" }] });
     const 线上站点包 = new Map([
       ["页面清单.js", 清单线上],
       ["原型/线上新页.page.js", 线上新页文本],
+      ["原型/线上页.html", 线上HTML文本],
+      ["页面改动.js", 日志线上],
     ]);
     const 现在 = new Date(2026, 11, 13, 12, 0, 0);
     const r1 = await syncCli.执行拉取(项目, "https://canvas-demo.example.com/", {
@@ -826,19 +892,31 @@ function 读集合(dir) {
       现在,
     });
     assert.ok(r1.站点统计, "有站点统计");
-    assert.strictEqual(r1.站点统计.取线上, 1, "线上新建页快进落盘");
+    assert.strictEqual(r1.站点统计.取线上, 2, "线上新建页（声明页 + HTML 页）快进落盘");
     assert.strictEqual(r1.站点统计.冲突, 1, "清单两边都改 → 冲突（本地为准）");
-    assert.ok(fs.existsSync(path.join(项目, "原型", "线上新页.page.js")), "线上新建页写进项目");
+    assert.strictEqual(r1.站点统计.线上缺失, 3, "线上没有的两个 HTML 示例页和旧声明页记缺失，本地的不动");
+    assert.ok(fs.existsSync(path.join(项目, "原型", "线上新页.page.js")), "线上新建的声明页写进项目");
+    assert.strictEqual(读文件(path.join(项目, "原型", "线上页.html")), 线上HTML文本, "线上新建的 HTML 页写进项目");
+    assert.strictEqual(读文件(path.join(项目, "原型", "示例-首页.html")), 首页基线, "线上缺失的 HTML 页保持本地版");
     assert.strictEqual(读文件(path.join(项目, "页面清单.js")), 本地清单, "冲突时本地清单保持本地版");
     const 戳 = mergeLib.formatStamp(现在);
     assert.ok(fs.existsSync(path.join(项目, "笔记", "_同步", "备份", 戳, "站点", "页面清单.js")), "冲突的线上清单备份到 备份/<戳>/站点/");
+    assert.ok(!fs.existsSync(path.join(项目, "笔记", "_同步", "备份", 戳, "站点", "页面改动.js")), "改动日志是按条合的，不算冲突、不备份");
+    const 合 = 补丁.读日志(读文件(path.join(项目, "页面改动.js"))).改动;
+    assert.deepStrictEqual(合.map((e) => [e.编号, e.标识, e.文件, e.新值, e.状态]), [
+      [1, "data-note:shell", "原型/示例-首页.html", "a", "已放弃"],
+      [2, "data-note:content", "原型/示例-首页.html", "b2", "生效"],
+      [3, "data-note:p", "原型/线上页.html", "线上改的字", "生效"],
+    ], "改动日志落盘的是按条合并的结果：线上放弃的那条跟着放弃、本地改的那条保留、线上新增的排在后面，重新编号");
+    assert.deepStrictEqual(r1.站点统计.改动日志, { 取线上: 2, 本地为准: 0, 合计: 3 }, "站点统计里带改动日志的合并统计");
     assert.strictEqual(r1.站点统计.同步索引, true, "快进后自动重跑同步索引");
     assert.ok(fs.existsSync(path.join(项目, "页面索引.js")), "同步索引没把索引弄丢");
     /* 基线记录回环：更新站点基线 → 读站点集合(基线-站点) 与现场一致 */
     const n = syncCli.更新站点基线(项目);
-    assert.ok(n >= 2, "基线记录了清单 + 声明页");
+    assert.ok(n >= 2, "基线记录了清单 + 页面");
     const 基线复读 = syncCli.读站点集合(path.join(项目, "笔记", "_同步", "基线-站点"));
     assert.strictEqual(基线复读.get("页面清单.js"), 本地清单, "基线里的清单 = 现场版本");
+    assert.strictEqual(基线复读.get("页面改动.js"), 读文件(path.join(项目, "页面改动.js")), "基线里的改动日志 = 合并后的版本");
   });
 
   await 跑("部署：成功后把线上地址记进 .zcode-site/站点地址.json，自动拉取优先读它", async () => {
@@ -919,6 +997,55 @@ function 读集合(dir) {
       if (状态 === 200) {
         通过 += 1;
         console.log("通过：" + 名称6 + "（GET / → 200，约 " + Math.round((Date.now() - 起) / 100) / 10 + " 秒起来）");
+        /* 2.3：线上拼页面保存 → 页面、改动日志、页面索引（带改动数）都落在数据目录覆盖层，站点里的原件不动；
+           改回原值 → 日志清空、索引里的「改动」段去掉。取页面要带 sec-fetch-dest: empty（浏览器 fetch 的样子），否则按顶层文档注入脚本 */
+        const 名称6b = "线上模式：拼页面保存落覆盖层（页面 / 改动日志 / 索引改动数），改回原值清掉，站点原件不动";
+        try {
+          const 线上 = "http://127.0.0.1:" + port;
+          const 页 = "原型/示例-首页.html";
+          const 首页 = await (await fetch(线上 + "/index.html")).text();
+          const 令牌 = (首页.match(/令牌: "([0-9a-f]+)"/) || [])[1];
+          const 原文 = await (await fetch(线上 + "/" + encodeURI(页), { headers: { "sec-fetch-dest": "empty" } })).text();
+          const 覆盖 = path.join(dataDir, "canvas");   /* start.sh：CANVAS_DATA_DIR=$DATA_DIR/canvas */
+          const 原件 = path.join(st.stage, "site", 页.split("/").join(path.sep));
+          const 找头 = (n) => { if (!n) return null; if (n.标签 === "x-page-head") return n; for (const c of n.子级 || []) { const r = 找头(c); if (r) return r; } return null; };
+          const 头 = 找头(补丁.建模(原文, {}).def.根);
+          const 存 = async (文, 原值, 值) => {
+            const r = await fetch(线上 + "/api/canvas/save-page", {
+              method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": 令牌 },
+              body: JSON.stringify({ 文件: 页, 原文: 文, 改动: [{ 类型: "属性", 元素: 头.源, 名: "title", 原值, 值 }] }),
+            });
+            return { 状态: r.status, 体: await r.json() };
+          };
+          const s1 = await 存(原文, 头.属性.title, "线上改的标题");
+          const 页1 = fs.readFileSync(path.join(覆盖, "原型", "示例-首页.html"), "utf8");
+          const 日志1文本 = fs.readFileSync(path.join(覆盖, "页面改动.js"), "utf8");
+          const 日志1 = 补丁.读日志(日志1文本);
+          const 索引1 = fs.readFileSync(path.join(覆盖, "页面索引.js"), "utf8");
+          const 线上日志 = await (await fetch(线上 + "/" + encodeURI("页面改动.js"))).text();
+          const s2 = await 存(页1, "线上改的标题", 头.属性.title);
+          const 日志2 = 补丁.读日志(fs.readFileSync(path.join(覆盖, "页面改动.js"), "utf8"));
+          const 索引2 = fs.readFileSync(path.join(覆盖, "页面索引.js"), "utf8");
+          const 分项 = {
+            令牌: !!令牌, 头: !!头, s1: s1.状态, s1ok: !!(s1.体 && s1.体.ok), 页1: 页1.includes('title="线上改的标题"'),
+            日志1: 日志1 && 日志1.改动.length, 字段: 日志1 && 日志1.改动[0] && 日志1.改动[0].字段, 段: 索引1.indexOf("\n  改动: {\n"), 行: 索引1.indexOf('    "' + 页 + '": 1,'),
+            线上日志: 线上日志 === 日志1文本, s2: s2.状态, s2ok: !!(s2.体 && s2.体.ok),
+            日志2: 日志2 && 日志2.改动.length, 段2: 索引2.indexOf("改动: {"), 页还原: fs.readFileSync(path.join(覆盖, "原型", "示例-首页.html"), "utf8") === 原文,
+            原件: fs.existsSync(原件) && fs.readFileSync(原件, "utf8") === 原文,
+          };
+          const 好 = Object.keys(分项).every((k) => 分项[k] === true || 分项[k] === 200 || (k === "字段" && 分项[k] === "属性:title") ||
+            (k === "日志1" && 分项[k] === 1) || (k === "日志2" && 分项[k] === 0) || ((k === "段" || k === "行") && 分项[k] !== -1) || k === "段2" && 分项[k] === -1);
+          if (好) {
+            通过 += 1;
+            console.log("通过：" + 名称6b);
+          } else {
+            失败.push(名称6b);
+            console.log("失败：" + 名称6b + "\n    " + JSON.stringify(分项) + "\n    索引1 末尾：" + JSON.stringify(索引1.slice(-120)) + "\n    线上日志开头：" + JSON.stringify(线上日志.slice(0, 60)));
+          }
+        } catch (err) {
+          失败.push(名称6b);
+          console.log("失败：" + 名称6b + "\n    " + (err && err.stack ? err.stack : err));
+        }
       } else {
         失败.push(名称6);
         console.log("失败：" + 名称6 + "\n    GET / 状态码 " + 状态 + "；服务输出：\n" + 输出.split("\n").map((l) => "    " + l).join("\n"));

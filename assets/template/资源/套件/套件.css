@@ -1,0 +1,136 @@
+/* ============================================================
+   套件样式：资源/套件/套件.js 里各组件的样式（2.3 起）。
+   放在 基础.css 之后引入：<link rel="stylesheet" href="../资源/套件/套件.css">
+   约定：
+   1. 颜色、字号、间距只用 令牌.css 的变量；
+   2. 按钮、输入框、标签、卡片、表格、弹窗、提示条、选项卡这些通用件直接复用 基础.css 的类，
+      这里只写组件自己的部分，不重定义通用件；
+   3. 套件是引擎的一部分（资源/ 随 upgrade 更新），项目里不要改它；项目特有的样式写在自己的 <style> 里。
+   ============================================================ */
+
+/* —— 组件标签本身：一律块级；怎么排由外面的 x-row / x-col / x-grid 决定 —— */
+x-row,x-col,x-grid,x-page-head,x-toolbar,x-card,x-form,x-field,x-desc,x-stat,x-steps,x-table,x-empty,x-pager,x-nav,x-dialog,x-banner,x-tabs,x-shell{display:block;min-width:0}
+x-row{display:flex;align-items:center}
+x-col{display:flex;flex-direction:column}
+x-grid{display:grid}
+
+/* —— 组件的参数或数据写错了：原位显示一条红色提示带（不是白屏） —— */
+.x-error{padding:var(--space-3) var(--space-4);border:1px solid var(--danger);border-radius:var(--radius-md);
+  background:var(--danger-weak);color:var(--danger);font-size:var(--font-sm);line-height:1.6;word-break:break-all}
+
+/* —— 页头 —— */
+.x-page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4)}
+.x-page-head__main{min-width:0}
+.x-page-head__title{font-size:var(--font-2xl);font-weight:600;line-height:1.4}
+.x-page-head__desc{margin-top:var(--space-1);font-size:var(--font-sm);color:var(--ink-600);line-height:1.6}
+.x-page-head__actions{display:flex;align-items:center;gap:var(--space-2);flex:0 0 auto}
+
+/* —— 工具条 —— */
+.x-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-3) var(--space-4);
+  border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-raised)}
+.x-toolbar__main{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);flex:1;min-width:0}
+.x-toolbar__main .input,.x-toolbar__main .select{width:auto;min-width:0}
+.x-toolbar__actions{display:flex;align-items:center;gap:var(--space-2);flex:0 0 auto}
+
+/* —— 卡片：紧凑档内边距小一档 —— */
+.x-card[data-compact] .x-card__body{padding:var(--space-4)}
+.x-card__actions{display:flex;align-items:center;gap:var(--space-2)}
+
+/* —— 表单栅格：列数和间距由组件按参数设 —— */
+.x-form__fields{display:grid;align-items:start}
+.x-form__foot{display:flex;justify-content:flex-end;gap:var(--space-3);margin-top:var(--space-5)}
+
+/* —— 表单字段 —— */
+.x-field{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.x-field__label{font-size:var(--font-sm);color:var(--ink-600)}
+.x-field__req{margin-left:var(--space-1);font-style:normal;color:var(--danger)}
+.x-field__control{min-width:0}
+.x-field__hint{font-size:var(--font-xs);line-height:1.6;color:var(--ink-400)}
+
+/* —— 描述列表：几组横排，每一组里是「标签 | 值」两列 —— */
+.x-desc{display:grid;gap:var(--space-3) var(--space-6)}
+.x-desc__row{display:grid;gap:var(--space-3);min-width:0}
+.x-desc__row dt{font-size:var(--font-sm);line-height:1.6;color:var(--ink-600)}
+.x-desc__row dd{min-width:0;font-size:var(--font-sm);line-height:1.6;color:var(--ink-900)}
+
+/* —— 统计卡 —— */
+.x-stat{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-4) var(--space-5);
+  border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-raised)}
+.x-stat__label{font-size:var(--font-sm);color:var(--ink-600)}
+.x-stat__value{font-size:var(--font-3xl);font-weight:600;line-height:1.3}
+.x-stat__hint{font-size:var(--font-xs);color:var(--ink-400)}
+.x-stat[data-tone="info"] .x-stat__value{color:var(--brand)}
+.x-stat[data-tone="success"] .x-stat__value{color:var(--success)}
+.x-stat[data-tone="warning"] .x-stat__value{color:var(--warning)}
+.x-stat[data-tone="danger"] .x-stat__value{color:var(--danger)}
+
+/* —— 步骤条：竖排（默认）时每个要点下面连一条线到下一个；横排时线在文字右边 —— */
+.x-steps{display:flex;list-style:none}
+.x-steps[data-direction="vertical"]{flex-direction:column;gap:var(--space-4)}
+.x-steps[data-direction="horizontal"]{gap:var(--space-2)}
+.x-steps__item{position:relative;display:flex;align-items:flex-start;gap:var(--space-3);min-width:0;color:var(--ink-400)}
+.x-steps[data-direction="horizontal"] .x-steps__item{flex:1;align-items:center}
+.x-steps[data-direction="vertical"] .x-steps__item:not(:last-child)::before{content:"";position:absolute;
+  left:calc((var(--space-5) - 1px) / 2);top:calc(var(--space-5) + var(--space-1));bottom:calc(-1 * var(--space-4));width:1px;background:var(--border)}
+.x-steps[data-direction="horizontal"] .x-steps__item:not(:last-child)::after{content:"";flex:1;height:1px;min-width:var(--space-6);margin:0 var(--space-2);background:var(--border)}
+.x-steps__item.is-done:not(:last-child)::before,.x-steps__item.is-done:not(:last-child)::after{background:var(--brand)}
+.x-steps__dot{display:inline-flex;align-items:center;justify-content:center;width:var(--space-5);height:var(--space-5);flex:0 0 var(--space-5);
+  border-radius:var(--radius-round);border:1px solid var(--border-strong);background:var(--bg-raised);color:var(--on-brand)}
+.x-steps__item.is-done .x-steps__dot{border-color:var(--brand);background:var(--brand)}
+.x-steps__item.is-current .x-steps__dot{border-color:var(--brand);box-shadow:0 0 0 var(--space-1) var(--brand-weak)}
+.x-steps__item.is-done{color:var(--ink-600)}
+.x-steps__item.is-current{color:var(--ink-900)}
+.x-steps__text{display:flex;flex-direction:column;gap:var(--space-1);min-width:0}
+.x-steps__title{font-size:var(--font-md);font-weight:600;line-height:1.4}
+.x-steps__desc{font-size:var(--font-xs);line-height:1.6}
+
+/* —— 表格：外面包一层边框，列太宽时在里头横向滚动 —— */
+.x-table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-raised)}
+.x-table th:first-child,.x-table td:first-child{padding-left:var(--space-5)}
+.x-table th:last-child,.x-table td:last-child{padding-right:var(--space-5)}
+.x-table__empty{padding:var(--space-8) var(--space-5)}
+
+/* —— 空状态 —— */
+.x-empty{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);padding:var(--space-10) var(--space-5);text-align:center;color:var(--ink-400)}
+.x-empty .x-empty__icon{width:var(--space-8);height:var(--space-8)}
+.x-empty__title{font-size:var(--font-md);color:var(--ink-600)}
+.x-empty__desc{font-size:var(--font-sm);line-height:1.6}
+.x-empty__actions{display:flex;gap:var(--space-2);margin-top:var(--space-2)}
+
+/* —— 分页 —— */
+.x-pager{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-3);font-size:var(--font-sm);color:var(--ink-600)}
+
+/* —— 手机页顶栏：两侧等宽，标题居中 —— */
+.x-nav{display:flex;align-items:center;gap:var(--space-3);height:56px;padding:0 var(--space-4);background:var(--bg-raised);border-bottom:1px solid var(--border)}
+.x-nav__side{display:flex;align-items:center;gap:var(--space-2);flex:1;min-width:0}
+.x-nav__side:last-child{justify-content:flex-end}
+.x-nav__title{flex:0 1 auto;min-width:0;text-align:center;font-size:var(--font-lg);font-weight:600}
+
+/* —— 弹窗：标签自己就是遮罩（窗体宽度由组件按参数设，最宽到视口减去两侧留白）。
+   写了 hidden、或 data-state 没被地址的 scene 点名时，整块不显示 —— */
+x-dialog:not([hidden]){position:fixed;inset:0;z-index:var(--z-mask);display:flex;align-items:center;justify-content:center;background:var(--mask)}
+.x-dialog__title{min-width:0}
+.x-dialog__close{flex:0 0 auto}
+
+/* —— 外壳：左侧导航 + 顶栏 + 内容区，flex 撑满页面；档位见 data-size —— */
+x-shell{height:100%}
+.x-shell__root{display:flex;width:100%;height:100%;min-height:0;background:var(--bg)}
+.x-shell__side{display:flex;flex-direction:column;width:220px;flex:0 0 220px;min-height:0;background:var(--bg-raised);border-right:1px solid var(--border)}
+.x-shell__brand{display:flex;align-items:center;gap:var(--space-3);height:56px;flex:0 0 56px;padding:0 var(--space-4);border-bottom:1px solid var(--border);font-size:var(--font-lg);font-weight:600}
+.x-shell__logo{width:24px;height:24px;flex:0 0 24px;border-radius:var(--radius-sm);background:var(--brand)}
+.x-shell__nav{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-3) var(--space-6);overflow:auto}
+.x-shell__nav:empty{display:none}
+.x-shell__item{display:flex;align-items:center;gap:var(--space-3);height:36px;flex:0 0 36px;padding:0 var(--space-3);border:0;border-radius:var(--radius-md);
+  background:none;color:var(--ink-600);font-size:var(--font-md);cursor:pointer;text-align:left}
+.x-shell__item:hover{background:var(--bg-muted);color:var(--ink-900)}
+.x-shell__item.is-active{background:var(--brand-weak);color:var(--brand);font-weight:600}
+.x-shell__main{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.x-shell__top{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-3);height:56px;flex:0 0 56px;padding:0 var(--space-6);
+  background:var(--bg-raised);border-bottom:1px solid var(--border)}
+.x-shell__topextra{display:flex;align-items:center;gap:var(--space-3);min-width:0}
+.x-shell__body{flex:1;min-height:0;padding:var(--space-6);overflow:auto}
+
+/* —— 外壳档位：宽屏侧栏加宽；手机档收起侧栏 —— */
+.x-shell__root[data-size="wide"] .x-shell__side{width:240px;flex-basis:240px}
+.x-shell__root[data-size="mobile"] .x-shell__side{display:none}
+.x-shell__root[data-size="mobile"] .x-shell__body{padding:var(--space-4)}

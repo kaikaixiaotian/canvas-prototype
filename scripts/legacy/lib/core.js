@@ -262,17 +262,24 @@ function parseStates(htmlTag) {
 }
 
 /* 页面引用的组件（原型\组件\ 下的 script src / link href）。
-   列表统一存相对 原型\ 的路径（如 组件/公共/基础.js）；缺失的单独报出来 */
+   列表统一存相对 原型\ 的路径（如 组件/公共/基础.js）；缺失的单独报出来。
+   2.3 起页面还会直接引用引擎文件（资源/套件/套件.js、套件.css……）：单独列在 引擎引用 里（相对项目根），给指纹用 */
 function pageComponents(root, pageRel, noComments) {
   const fromDir = path.posix.dirname(pageRel.replace(/\\/g, "/"));
   const seen = new Set();
   const list = [];
   const missing = [];
+  const engine = [];
   const re = /<(?:script\b[^>]*?\bsrc|link\b[^>]*?\bhref)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
   let m;
   while ((m = re.exec(noComments))) {
     const ref = cleanRef(m[1] !== undefined ? m[1] : m[2], fromDir);
-    if (!ref || !ref.startsWith("原型/组件/")) continue;
+    if (!ref) continue;
+    if (ref.startsWith("资源/")) {
+      if (!engine.some((e) => e.文件 === ref)) engine.push({ 文件: ref, 存在: fs.existsSync(path.join(root, ref)) });
+      continue;
+    }
+    if (!ref.startsWith("原型/组件/")) continue;
     const relToProto = ref.slice("原型/".length); /* 原型/组件/x.js → 组件/x.js */
     if (seen.has(relToProto)) continue;
     seen.add(relToProto);
@@ -280,7 +287,22 @@ function pageComponents(root, pageRel, noComments) {
     if (!fs.existsSync(path.join(root, ref))) missing.push(relToProto);
   }
   list.sort();
-  return { 组件: list, 缺失组件: missing };
+  engine.sort((a, b) => (a.文件 < b.文件 ? -1 : 1));
+  return { 组件: list, 缺失组件: missing, 引擎引用: engine };
+}
+
+/* 页面里用 data-state="名称" 标出的状态浮层（2.3 套件约定）：和 <html data-page-states> 合在一起进索引。
+   script / style 里的字样不算（挖空再扫） */
+function collectStateMarkers(noComments) {
+  const text = noComments
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (s) => s.replace(/[^\n]/g, " "))
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (s) => s.replace(/[^\n]/g, " "));
+  const out = [];
+  for (const m of text.matchAll(/\bdata-state\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    const name = String(m[1] !== undefined ? m[1] : m[2]).trim();
+    if (name && out.indexOf(name) === -1) out.push(name);
+  }
+  return out;
 }
 
 /* 解析一个原型页，得到索引记录需要的字段（除指纹外） */
@@ -307,6 +329,7 @@ function parsePage(root, pageRel, 实测) {
       状态: [],
       组件: [],
       缺失组件: [],
+      引擎引用: [],
       有联动脚本: true,          /* 声明页壳负责上报尺寸 */
       用图标: false,
       内容: src,
@@ -336,14 +359,18 @@ function parsePage(root, pageRel, 实测) {
   }
 
   const comps = pageComponents(root, pageRel, noComments);
+  /* 状态：<html data-page-states="a=状态A">（带显示名）+ 页面里的 data-state 标记（名字就是显示名） */
+  const 状态 = parseStates(htmlTag) || {};
+  collectStateMarkers(noComments).forEach((name) => { if (!(name in 状态)) 状态[name] = name; });
   return {
     名称,
     尺寸: 尺寸 && (尺寸.宽 || 尺寸.高) ? 尺寸 : null,
     尺寸来源,
     尺寸声明: decl.声明,
-    状态: parseStates(htmlTag),
+    状态: Object.keys(状态).length ? 状态 : null,
     组件: comps.组件,
     缺失组件: comps.缺失组件,
+    引擎引用: comps.引擎引用,
     有联动脚本: /page-size/i.test(noJsComments),
     用图标: /\bdata-icon\b/.test(noComments),
     内容: src,
@@ -356,8 +383,9 @@ function parseAnnotation(root, annotRel, 实测) {
   const src = readText(abs) || "";
   const dir = path.posix.dirname(annotRel);
   const files = [{ 路径: annotRel, 内容: src }];
-  for (const name of ["标注引擎.js", "标注样式.css"]) {
-    const rel = dir + "/" + name;
+  /* 标注依赖的共享样式和渲染程序也进指纹：改了它们，标注的快照要重截。
+     2.2 起在 资源/ 下（标注渲染.js、标注样式.css）；更早的项目可能带着同目录的 标注引擎.js、标注样式.css */
+  for (const rel of [dir + "/标注引擎.js", dir + "/标注样式.css", "资源/标注渲染.js", "资源/标注样式.css"]) {
     const buf = (() => { try { return fs.readFileSync(path.join(root, rel)); } catch (err) { return null; } })();
     if (buf) files.push({ 路径: rel, 内容: buf });
   }
@@ -366,10 +394,15 @@ function parseAnnotation(root, annotRel, 实测) {
   return { 指纹: fingerprint(files), 高度, 内容: src };
 }
 
-/* 原型页的指纹：页面本身 + 组件列表里实际存在的文件 + 用了 data-icon 时的 图标.js。
+/* 原型页的指纹：页面本身 + 组件列表里实际存在的文件 + 用了 data-icon 时的 图标.js
+   + 页面直接引用的引擎文件（资源/套件/……，2.3）。
    组件列表存的是相对 原型\ 的路径，指纹里的路径统一用相对项目根的写法 */
 function pageFingerprint(root, pageRel, parsed) {
   const files = [{ 路径: pageRel, 内容: parsed.内容 }];
+  for (const ref of parsed.引擎引用 || []) {
+    const buf = (() => { try { return fs.readFileSync(path.join(root, ref.文件)); } catch (err) { return null; } })();
+    if (buf) files.push({ 路径: ref.文件, 内容: buf });
+  }
   for (const comp of parsed.组件) {
     const rootRel = "原型/" + comp;
     const buf = (() => { try { return fs.readFileSync(path.join(root, "原型", comp)); } catch (err) { return null; } })();
@@ -511,8 +544,10 @@ function parseRoutes(root) {
     const tm = m[3].match(/到\s*:\s*(['"])([^'"]+)\1/);
     条目.push({ 键: m[2], 到: tm ? tm[2] : null, 行: lineAt(blanked, i + 1 + m.index) });
   }
-  if (!条目.length) return { 存在: true, ok: false, 条目 };
-  return { 存在: true, ok: true, 条目 };
+  /* 表是空的（window.路由 = {}，新项目就是这样）也算解析成功（2.2）：调用方据此把任何 data-go 都判成「没登记」；
+     括号里有内容却一条都认不出，才是解析失败 */
+  if (!条目.length && body.trim() !== "") return { 存在: true, ok: false, 条目 };
+  return { 存在: true, ok: true, 条目, 空表: !条目.length };
 }
 
 /* ---------- 组件布局（新布局：组件/<分类>/<标签名>/<标签名>.js） ---------- */

@@ -11,9 +11,12 @@ const { spawnSync } = require("child_process");
 
 const OLD_SYNC = path.join(require("./lib/legacy-root.js").LEGACY_ROOT, "sync-index.js");
 const { writeAtomic } = require("./lib/atomic-write.js");
+const { readIndexText } = require("./lib/index-file.js");
 
 function main() {
   const root = path.resolve(process.argv[2] || ".");
+  /* 1.x 同步跑之前先把旧文件读出来留着（原因见下面写文件那一段） */
+  const idxBefore = readIndexText(root);
   const r = spawnSync(process.execPath, [OLD_SYNC, root], { stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status || 1);
 
@@ -51,11 +54,27 @@ function main() {
     ).join("\n");
     const annotBody = idx.标注 ? Object.entries(idx.标注).map(([k, v]) =>
       '    "' + k + '": ' + JSON.stringify(v) + ",").join("\n") : "";
-    const idxOut = writeAtomic(idxFile,
+    /* 2.3：1.x 同步写进去的「改动」（各页还在生效的用户改动数）原样带着，画布按它给改过的卡打标记 */
+    const 改动Body = idx.改动 && typeof idx.改动 === "object" ? Object.keys(idx.改动).sort().map((k) =>
+      '    "' + k + '": ' + Number(idx.改动[k]) + ",").join("\n") : "";
+    const fullText = (ts) =>
       "/* 页面索引：自动生成，请勿手改。由「sync-index.js」（2.0 补充 .page.js）生成于 " +
-      idx.生成时间 + "。 */\nwindow.页面索引 = {\n  生成时间: " + JSON.stringify(idx.生成时间) +
-      ",\n  页面: {\n" + body + "\n  },\n" + (idx.标注 ? "  标注: {\n" + annotBody + "\n  },\n" : "") + "};\n");
+      ts + "。 */\nwindow.页面索引 = {\n  生成时间: " + JSON.stringify(ts) +
+      ",\n  页面: {\n" + body + "\n  },\n" + (idx.标注 ? "  标注: {\n" + annotBody + "\n  },\n" : "") +
+      (改动Body ? "  改动: {\n" + 改动Body + "\n  },\n" : "") + "};\n";
+    /* 1.x 同步认不出本文件的格式，每跑一次都带着新时间把它重写一遍（它比的是自己生成的全文）。
+       这里按旧文件的生成时间重建全文，和同步前读到的旧文本比：一样就把旧文本原样写回去——
+       内容没变时 页面索引.js 一个字节都不变，构建布局才判断得出产物还能用（lib/layout-state.js），
+       画布打开时也才走只读渲染而不是回退现算 */
+    let outText = fullText(idx.生成时间);
+    let kept = false;
+    if (idxBefore && idxBefore.生成时间 && fullText(idxBefore.生成时间) === idxBefore.文本) {
+      outText = idxBefore.文本;
+      kept = true;
+    }
+    const idxOut = writeAtomic(idxFile, outText);
     if (!idxOut.ok) throw new Error("写页面索引失败：" + idxOut.error);
+    if (kept) console.log("2.0 补充：页面索引.js 内容没变，保持原文件");
   }
   console.log("2.0 补充：.page.js 页面 " + added + " 个");
 

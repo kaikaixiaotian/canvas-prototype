@@ -1,0 +1,21 @@
+{
+  "标签": "x-tabs",
+  "分类": "模式",
+  "描述": "选项卡：点一项跳到对应页面。",
+  "属性规则": {
+    "src": { "类型": "string", "说明": "数据块（#数据块的 id），内容是 [{ title, value, go }]", "必填": true },
+    "active": { "类型": "string", "说明": "选中的那一项：写它的 value，没有 value 时写从 0 数的序号", "默认": "" }
+  },
+  "插槽": [],
+  "免标识": true,
+  "数据": {
+    "类型": "数组",
+    "字段": {
+      "title": { "类型": "string", "说明": "选项卡名", "必填": true },
+      "value": { "类型": "string", "说明": "标识，给 active 用，可省" },
+      "go": { "类型": "string", "说明": "路由动作名（路由.js 里的键），可省" }
+    }
+  },
+  "可调项": ["active"],
+  "用法": "<x-tabs src=\"#订单选项卡\" active=\"pending\" data-note=\"tabs\"></x-tabs>\n<script type=\"application/json\" id=\"订单选项卡\">\n[\n  { \"title\": \"全部\" },\n  { \"title\": \"待审批\", \"value\": \"pending\", \"go\": \"待审批列表\" },\n  { \"title\": \"已通过\", \"value\": \"passed\", \"go\": \"已通过列表\" }\n]\n</script>"
+}

@@ -4,13 +4,17 @@
    产物与现算逐字段同源——三对照的布局对照因此可逐字段 diff。
    产物内容：卡片 spec、虚线框与箭头 outerHTML、大标题、连线明细（pts/出入口/文字/并线）、
    名称占位、障碍矩形、尺寸表（laidOut / annotHUsed）、内容指纹（清单 + 索引 + 实测尺寸）。
-   渲染器见 资源/构建渲染.js；没有产物时画布回退现算（存量项目兼容）。 */
+   产物头部注释另记两个哈希（2.2）：输入（清单 + 索引的字节）和引擎（画布排版 / 连线 / 渲染文件的字节），
+   verify 据此判断产物还能不能用，能用就不开浏览器（见 lib/layout-state.js）。
+   渲染器见 资源/构建渲染.js；没有产物时画布回退现算（存量项目兼容）。
+   需要 Playwright：没装时给出安装命令并退出码 1。也可以当模块用（verify 和 render.js 直接调 build）。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const { createStaticServer, listenSafePort } = require("./serve.js");
-const { chromium } = require("playwright");
+const layoutState = require("./lib/layout-state.js");
+const { findPlaywright } = require("./lib/playwright-avail.js");
 
 const POLL_MS = 120;
 const STABLE_MS = 1400;
@@ -76,9 +80,22 @@ async function main() {
     console.error('项目目录里没有 index.html：' + root);
     process.exit(1);
   }
+  const r = await buildLayout(root);
+  console.log('已构建：' + r.文件);
+  console.log('卡片 ' + r.卡片 + '，虚线框 ' + r.虚线框 + '，箭头 ' + r.箭头 +
+    '，连线记录 ' + r.连线记录 + '，构建 ' + r.构建ms + 'ms，页面错误 ' + r.页面错误);
+  if (r.页面错误) console.error(r.页面错误列表.join('\n'));
+}
+
+/* 真正的构建（2.2 从 main 里拆出来，verify 和 render.js 直接调它并拿返回值，不往控制台打日志）。
+   opts.总览（可选，{} 即可）：排完版在这个会话里顺手出一张整画布总览图（见 lib/overview.js）。
+   返回 { 文件, 卡片, 虚线框, 箭头, 连线记录, 构建ms, 页面错误, 页面错误列表, 指纹, 输入, 引擎, 总览? } */
+async function buildLayout(root, opts) {
+  const pw = findPlaywright();
+  if (!pw.ok) throw new Error(pw.提示);
   const server = createStaticServer(root);
   const port = await listenSafePort(server);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await pw.mod.chromium.launch({ headless: true });
   try {
     const page = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
     const errors = [];
@@ -116,6 +133,8 @@ async function main() {
       }
       return String(cyrb53(JSON.stringify(window.画布清单 || null) + '|' + JSON.stringify(window.页面索引 || null), 0));
     });
+    /* Node 这边另记两个哈希在头部注释里，给 verify 判断「要不要重新构建」用（见文件头） */
+    const 输入 = layoutState.inputsHash(root), 引擎 = layoutState.engineHash(root);
     const out = Object.assign({
       版本: 1, 生成时间: new Date().toISOString(), 指纹: fingerprint,
     }, data);
@@ -123,15 +142,31 @@ async function main() {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file,
       '/* 构建期产物（build-layout.js 生成，勿手改）：清单 + 索引 → 布局 / 连线，画布只读渲染。\n' +
-      '   指纹 ' + out.指纹 + '（清单 + 页面索引 + 实测尺寸）；改页面或清单后重新构建。 */\n' +
+      '   指纹 ' + out.指纹 + '（清单 + 页面索引 + 实测尺寸）；输入 ' + 输入 + '；引擎 ' + 引擎 + '；改页面或清单后重新构建。 */\n' +
       'window.画布构建 = ' + JSON.stringify(out, null, 2) + ';\n', 'utf8');
-    console.log('已构建：' + file);
-    console.log('卡片 ' + data.cards.length + '，虚线框 ' + data.frames.length + '，箭头 ' + data.arrows.length +
-      '，连线记录 ' + data.links.length + '，构建 ' + (Date.now() - t0) + 'ms，页面错误 ' + errors.length);
-    if (errors.length) console.error(errors.slice(0, 3).join('\n'));
+    /* 整画布总览图：verify 发现快照那一步不用开浏览器时，让这次构建顺手出图（浏览器已经开着，不用再开一次）；
+       传了 opts.总览 才出。出不来不算构建失败——产物已经写好了 */
+    let 总览 = null;
+    if (opts && opts.总览) {
+      try {
+        总览 = await require("./lib/overview.js").composeInPage(page, 'http://127.0.0.1:' + port + '/', root, opts.总览);
+      } catch (err) {
+        总览 = { 失败: String((err && err.message) || err) };
+      }
+    }
+    return Object.assign({
+      文件: file,
+      卡片: data.cards.length, 虚线框: data.frames.length, 箭头: data.arrows.length, 连线记录: data.links.length,
+      构建ms: Date.now() - t0, 页面错误: errors.length, 页面错误列表: errors.slice(0, 3),
+      指纹: fingerprint, 输入, 引擎,
+    }, 总览 ? { 总览 } : {});
   } finally {
     await browser.close().catch(() => {});
     server.close();
   }
 }
-main().catch((err) => { console.error(err); process.exit(1); });
+
+if (require.main === module) {
+  main().catch((err) => { console.error(err && err.message ? err.message : err); process.exit(1); });
+}
+module.exports = { build: buildLayout };

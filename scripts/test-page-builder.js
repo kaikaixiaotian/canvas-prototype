@@ -1,14 +1,21 @@
-/* P3 拼页面端到端验收（所见即所得零代码搭建器）：
-   画面点选 → 改文字 / 点选外观 → 交互式组件参数 / 元素属性 → 加内容 → 笔记标识 → 保存 → 新建并登记。
+/* 2.3 拼页面端到端验收（HTML 页，所见即所得）；2.4 补上拼装：
+   画面点选 → 改文字 / 点选外观 → 元素属性（跳转下拉）→ 套件组件参数 → 样式类 / 额外属性 / 自定义样式 / 笔记标识 → 显隐
+   → 加内容（点一下加、拖进画面：容器里 / 它后面）→ 参数控件（选项按钮 / 滑块 / 开关 / 对象选项）→ 上移下移 / 复制 / 删除 / 撤销
+   → 结构树拖动排序 → 新增 / 删除状态浮层
+   → 保存（服务端按改动列表打补丁：老块原文本整段搬、新块按文件缩进写，别处字节不变）→ 改动日志（含 新增 / 删除）→ 文件在别处改过时保存被拒（409）
+   → 新建 HTML 页（和 CLI new-page 同一份骨架）并登记到流程 → 同名不覆盖。
    用法：node scripts/test-page-builder.js [输出目录]
-   在 notes-demo 的临时副本（默认 out/test-page-builder/）里跑，真本地服务 + 无头 Chromium。 */
+   在模板的临时副本（默认 out/test-page-builder/，示例首页是套件页）里跑，真本地服务 + 无头 Chromium。
+   补丁本身的字节级用例在 test-page-patch.js；这里验拼页面 + 本地服务的整条链路。
+   原来（声明页轨道）的 45 条用例逐条对到这里：哪一条换了做法见 docs/2.2补足清单.md「第 4 步」。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
 const { chromium } = require("playwright");
-const 校验 = require("../assets/template/资源/页面校验.js");
-const 写回 = require("../assets/template/资源/页面写回.js");
+const 补丁 = require("../assets/template/资源/页面补丁.js");
+const 骨架 = require("../assets/template/资源/页面骨架.js");
+const JS对象 = require("../assets/template/资源/JS对象.js");
 
 const WORK = path.resolve(process.argv[2] || path.join(__dirname, "../out/test-page-builder"));
 const results = [];
@@ -35,58 +42,54 @@ function startService(root) {
     proc.on("exit", (code) => { clearTimeout(timer); reject(new Error("服务提前退出 " + code + "：" + buf)); });
   });
 }
-function unitChecks() {
-  const 登记 = { "demo-list": { 属性规则: { title: { 类型: "string" }, state: { 类型: "enum", 选项: ["ok", "empty"] } } } };
-  const good = { 名称: "页", 尺寸: "1440x900", 根: { 组件: "demo-list", 属性: { title: "成员", state: "ok" }, 备注: "list", 子级: [] } };
-  check("校验：合法页面通过", 校验.校验页面(good, { 组件登记: 登记 }).错误.length === 0);
-  const bad = JSON.parse(JSON.stringify(good));
-  bad.根.属性.state = "nope"; bad.根.备注 = "list"; bad.根.子级 = [{ 标签: "div", 备注: "list" }];
-  const res = 校验.校验页面(bad, { 组件登记: 登记 });
-  check("校验：枚举越界与备注重复被拦", res.错误.some((t) => t.includes("state")) && res.错误.some((t) => t.includes("备注")));
-  const raw = "/* 头注释-保留 */\nwindow.画布页面 = {\n  名称: '页',\n  根: { 标签: 'div', 文本: '旧' },\n};\n";
-  const oldDef = { 名称: "页", 根: { 标签: "div", 文本: "旧" } }, newDef = { 名称: "页", 根: { 标签: "div", 文本: "新" } };
-  写回.标记来源(oldDef, "$"); 写回.标记来源(newDef, "$");
-  const wr = 写回.写回(raw, oldDef, newDef);
-  check("写回：标量原位改且头部注释保留", wr.ok && wr.文本.includes("头注释-保留") && /["']新["']/.test(wr.文本), wr.错误 || wr.文本);
+const previewText = async (page) => page.evaluate(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument ? fr.contentDocument.body.textContent : ""; });
+async function waitPreview(page, fn, timeout) {
+  await page.waitForFunction(fn, null, { timeout: timeout || 8000 }).catch(() => {});
+  await sleep(350);
 }
-async function dragCardTo(page, cardSel, frameSel) {
+const previewAttrs = (page, sel) => page.evaluate((sel) => { const d = document.getElementById("preview").contentDocument.querySelector(sel); if (!d) return null; const o = {}; Array.from(d.attributes).forEach((a) => { o[a.name] = a.value; }); return o; }, sel);
+
+/* 等预览里的条件成立（等不到也不报错，后面的检查自己会说明）；arg 传给条件函数 */
+const 等预览 = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).catch(() => {}).then(() => sleep(350));
+/* 从左边内容库拖一张卡片到预览里的某个元素上：先在卡片上 dragstart，再在预览文档里 dragenter / dragover / drop，最后 dragend。
+   返回落点元素高亮时的 class（放进去 = pb-drop-in，放后面 = pb-drop-after） */
+async function 拖卡片到(page, cardSel, frameSel) {
   await page.evaluate((sel) => { const c = document.querySelector(sel); if (!c) throw new Error("找不到拖拽源 " + sel); c.scrollIntoView({ block: "center" }); const dt = new DataTransfer(); c.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt })); }, cardSel);
   await sleep(140);
   let fr = null;
   for (let i = 0; i < 30 && !fr; i++) {
-    fr = page.frames().find((f) => decodeURIComponent(f.url()).includes("声明页.html") && decodeURIComponent(f.url()).includes("页=../原型/"));
+    fr = page.frames().find((f) => decodeURIComponent(f.url()).includes("__预览=") && decodeURIComponent(f.url()).includes("示例-首页.html"));
     if (fr) { try { await fr.evaluate(() => 1); } catch (e) { fr = null; } }
     if (!fr) await sleep(150);
   }
   if (!fr) throw new Error("预览画面还没就绪");
-  const hl = await fr.evaluate((sel) => { const t = document.querySelector(sel); if (!t) throw new Error("找不到落点 " + sel); const r = t.getBoundingClientRect(); const dt = new DataTransfer(); const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; t.dispatchEvent(new DragEvent("dragenter", o)); t.dispatchEvent(new DragEvent("dragover", o)); return t.className; }, frameSel);
-  await fr.evaluate((sel) => { const t = document.querySelector(sel); const r = t.getBoundingClientRect(); const dt = new DataTransfer(); const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; t.dispatchEvent(new DragEvent("drop", o)); }, frameSel);
+  const 事件 = (a) => { const sel = a[0], t = document.querySelector(sel); if (!t) throw new Error("找不到落点 " + sel); const r = t.getBoundingClientRect(); const dt = new DataTransfer(); const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; let 后 = ""; a[1].forEach((n) => { t.dispatchEvent(new DragEvent(n, o)); 后 = t.className; }); return 后; };
+  const hl = await fr.evaluate(事件, [frameSel, ["dragenter", "dragover"]]);
+  await fr.evaluate(事件, [frameSel, ["drop"]]);
   await page.evaluate((sel) => { const c = document.querySelector(sel); if (c) c.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true })); }, cardSel).catch(() => {});
-  await sleep(950);
   return hl;
-}
-const previewText = (page) => page.evaluate(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument ? fr.contentDocument.body.textContent : ""; });
-async function waitPreview(page, fn) {
-  await page.waitForFunction(fn, null, { timeout: 8000 }).catch(() => {});
-  await sleep(350);
 }
 
 async function main() {
-  const src = path.resolve(__dirname, "../corpus/notes-demo");
-  fs.rmSync(WORK, { recursive: true, force: true }); copyTree(src, WORK);
-  /* 给 demo-list 临时加一组规则（编号数字 / id 文字 / show 开关 / tone 对象选项），验证参数菜单的各类交互控件 */
-  const regFile = path.join(WORK, "原型/组件/公共/登记表.js");
-  let regText = fs.readFileSync(regFile, "utf8");
-  const extraRules = `,
-      "编号": { "类型": "number", "说明": "卡片编号", "默认": 3, "最小": 1, "最大": 20, "步长": 1 },
-      "id": { "类型": "string", "说明": "编号", "默认": "card-1" },
-      "show": { "类型": "boolean", "说明": "是否显示卡片", "默认": true },
-      "tone": { "类型": "enum", "说明": "配色方案", "选项": [ { "值": "a", "中文": "方案甲" }, { "值": "b", "中文": "方案乙" } ], "默认": "a" }`;
-  let regPatched = false;
-  regText = regText.replace(/("属性规则":\s*\{)(\s*"title":\s*\{[^}]*\})/, (m, a, b) => { regPatched = true; return a + b + extraRules; });
+  fs.rmSync(WORK, { recursive: true, force: true }); copyTree(path.resolve(__dirname, "../assets/template"), WORK);
+  /* 给 demo-list 临时加一组规则（编号数字 / id 文字 / show 开关 / tone 对象选项），验参数控件的各类交互；
+     页面里放一个 demo-list（HTML 页里它不渲染内容，只看属性怎么写） */
+  const 登记表文件 = path.join(WORK, "原型/组件/公共/登记表.js");
+  let regText = fs.readFileSync(登记表文件, "utf8"), regPatched = false;
+  regText = regText.replace(/("属性规则":\s*\{)(\s*"title":\s*\{[^}]*\})/, (m, a, b) => { regPatched = true; return a + b +
+    ',\n      "编号": { "类型": "number", "说明": "卡片编号", "默认": 3, "最小": 1, "最大": 20, "步长": 1 },\n      "id": { "类型": "string", "说明": "编号", "默认": "card-1" },\n' +
+    '      "show": { "类型": "boolean", "说明": "是否显示卡片", "默认": true },\n      "tone": { "类型": "enum", "说明": "配色方案", "选项": [ { "值": "a", "中文": "方案甲" }, { "值": "b", "中文": "方案乙" } ], "默认": "a" }'; });
   if (!regPatched) throw new Error("没能把测试参数规则注入 登记表.js");
-  fs.writeFileSync(regFile, regText, "utf8");
-  unitChecks();
+  fs.writeFileSync(登记表文件, regText, "utf8");
+  const 页 = "原型/示例-首页.html";
+  const 页文件 = path.join(WORK, 页);
+  const demo行 = '  <demo-list data-note="list" title="成员列表" state="empty"></demo-list>';
+  const 盘上原 = fs.readFileSync(页文件, "utf8");
+  if (!盘上原.includes("  </x-grid>\n")) throw new Error("模板示例首页里找不到 x-grid 的结束标签");
+  fs.writeFileSync(页文件, 盘上原.replace("  </x-grid>\n", "  </x-grid>\n" + demo行 + "\n"), "utf8");
+  const 原文 = fs.readFileSync(页文件, "utf8");
+  const 按钮原标签 = '<button slot="actions" class="btn btn--primary" data-go="member.detail" data-note="btn-detail">';
+  if (!原文.includes(按钮原标签)) throw new Error("模板示例首页里的按钮和这份测试对不上");
   const { proc, url } = await startService(WORK);
   const browser = await chromium.launch({ headless: true });
   try {
@@ -94,207 +97,461 @@ async function main() {
     const page = await ctx.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e).slice(0, 180)));
-    await page.goto(url + "/资源/页面拼装台.html", { waitUntil: "domcontentloaded" });
-    await page.waitForSelector("#palette .comp-card", { timeout: 20000 });
+    await page.goto(url + "/资源/页面拼装台.html?页=" + encodeURIComponent(页), { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => {
       const fr = document.getElementById("preview");
       return fr && fr.contentDocument && fr.contentDocument.querySelector("[data-画布节点]");
     }, null, { timeout: 20000 });
     await sleep(700);
 
-    check("组件库与常用内容渲染", (await page.locator("#palette .comp-card").count()) >= 2 && (await page.locator("#basics button").count()) >= 6);
-    check("默认打开声明页并渲染真实画面", (await previewText(page)).includes("声明式页面"));
+    check("打开 HTML 页：按页面自己的地址渲染真实画面", (await previewText(page)).includes("示例首页") && (await page.inputValue("#pageSelect")) === 页, await page.inputValue("#pageSelect"));
+    check("左边两个页签「添加内容 / 页面结构」，默认停在页面结构", (await page.locator("#pageSelect").count()) === 1 && (await page.locator("[data-left-tab]").count()) === 2 &&
+      (await page.locator('[data-left-tab="outline"]').getAttribute("class")).includes("active") && (await page.locator('[data-left-panel="outline"]').isVisible()) && !(await page.locator('[data-left-panel="insert"]').isVisible()) &&
+      (await page.locator("#outline .outline-row").count()) >= 16, String(await page.locator("#outline .outline-row").count()));
+    await page.click('[data-left-tab="insert"]'); await sleep(150);
+    check("组件库与常用内容渲染：项目组件（套件按目录顺序）+ 常用内容", (await page.locator("#palette .comp-card").count()) >= 19 && (await page.locator("#basics button").count()) === 12 &&
+      (await page.locator("#palette .comp-card").first().getAttribute("data-tag")) === "x-row" && (await page.locator(".comp-card[data-tag='demo-list']").count()) === 1 &&
+      (await page.locator("#componentCount").textContent()).includes("个可用") && (await page.locator("#addHint").textContent()).includes("点一下则会加到页面主内容区的最后"),
+      (await page.locator("#palette .comp-card").count()) + " / " + (await page.locator("#basics button").count()) + " / " + (await page.locator("#addHint").textContent()));
+    await page.fill("#librarySearch", "x-card"); await sleep(150);
+    const 搜后可见 = await page.locator("#palette .comp-card:visible").count(), 搜后常用 = await page.locator("#basics button:visible").count();
+    await page.fill("#librarySearch", ""); await sleep(100);
+    check("搜索内容或组件：只留名字对得上的", 搜后可见 === 1 && 搜后常用 === 0, 搜后可见 + " / " + 搜后常用);
+    await page.click('[data-left-tab="outline"]'); await sleep(100);
+    check("状态浮层列出来（中文标题），状态元素在结构里带标记", (await page.locator("#sceneBar .scene-chip").allTextContents()).some((t) => t.includes("完成态")) && (await page.locator("#outline .outline-row__tag", { hasText: "状态 done" }).count()) === 1);
+    await page.locator("#sceneBar .scene-chip", { hasText: "完成态" }).click();
+    await sleep(900);
+    check("切到状态：画面里多出状态浮层", (await previewText(page)).includes("提交完成"), (await previewText(page)).slice(0, 80));
+    await page.locator("#sceneBar .scene-chip", { hasText: "底页" }).click();
+    await sleep(900);
 
-    /* ① 从页面结构选中大标题，改文字 */
-    await page.click('[data-left-tab="outline"]');
-    await page.locator("#outline .outline-row", { hasText: "大标题" }).first().click();
+    /* 画面里点选：预览桥拦下点击，页面不跳转（预览 iframe 每次改完都会重新载入，先等它就绪；地址里的中文是编码过的） */
+    const 是预览框 = (f) => decodeURIComponent(f.url()).includes("__预览=");
+    const 等预览框 = async (sel) => {
+      for (let i = 0; i < 60; i += 1) {
+        const f = page.frames().find(是预览框);
+        if (f) { try { if (!sel || (await f.locator(sel).count())) return f; } catch (e) { /* 还在加载 */ } }
+        await sleep(150);
+      }
+      return null;
+    };
+    const 预览框 = await 等预览框('[data-note="btn-detail"]');
+    await 预览框.locator('[data-note="btn-detail"]').click();
+    await sleep(400);
+    check("画面里点一块就选中它（点击被预览桥拦下，页面没有跳走）", (await page.locator("#nodeRaw").textContent()) === "<button>" && 是预览框(预览框) && decodeURIComponent(预览框.url()).includes("示例-首页.html"), await page.locator("#nodePath").textContent() + " / " + 预览框.url());
+
+    /* ① 从页面结构选中按钮里的文字，改文字 */
+    const 行 = (what) => page.locator("#outline .outline-row", what).first();
+    const 按钮行 = () => page.locator("#outline .outline-row[title^='<button>']").first();
+    await 行({ hasText: "查看详情" }).click();
     await sleep(300);
-    check("选中内容后右侧出现中文属性面板", await page.locator("#nodePanel").isVisible() && (await page.locator("#nodeKind").textContent()).includes("大标题"), await page.locator("#nodeKind").textContent());
+    check("选中文字后右侧出现中文属性面板", await page.locator("#nodePanel").isVisible() && (await page.locator("#nodeKind").textContent()).includes("文字"), await page.locator("#nodeKind").textContent());
     check("四个分类标签齐全（含组件参数）", (await page.locator("#nodePanel [data-tab]").count()) === 4);
+    await page.click('[data-tab="style"]'); await sleep(150);
+    check("一段文字没有样式 / 属性：页签里说明去选外面那一块", (await page.locator("#tabContent .wb-empty").textContent()).includes("外面那一块"), await page.locator("#tabContent").textContent());
+    await page.click('[data-tab="content"]');
     await page.fill("#pText", "零代码改过的文字");
     await waitPreview(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("零代码改过的文字"); });
     check("改文字后画面立刻更新", (await previewText(page)).includes("零代码改过的文字"));
 
     /* ② 外观：点选控件，下拉是「中文说明 · 原始值」 */
+    await 按钮行().click(); await sleep(250);
     await page.click('[data-tab="style"]');
     await sleep(200);
     const fontSel = page.locator('#styleControls select[data-sk="font-size"]');
     const fontOpts = await fontSel.locator("option").allTextContents();
-    check("外观下拉同时写中文说明和原始值", fontOpts.some((t) => t.includes("标题") && t.includes("22px")), fontOpts.join(" | "));
-    await fontSel.selectOption("22px");
+    check("外观下拉同时写中文说明和原始值（字号只用套件令牌的档位）", fontOpts.some((t) => t.includes("标题") && t.includes("20px")) && !fontOpts.some((t) => t.includes("22px")), fontOpts.join(" | "));
+    await fontSel.selectOption("20px");
     await sleep(700);
-    const fontSize = await page.evaluate(() => {
-      const d = document.getElementById("preview").contentDocument;
-      const h = d.querySelector("h1"); return h ? getComputedStyle(h).fontSize : "";
-    });
-    check("点选外观直接改样式（不用写 CSS）", fontSize === "22px", fontSize);
+    const fontSize = await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"]'); return b ? getComputedStyle(b).fontSize : ""; });
+    check("点选外观直接改样式（不用写 CSS）", fontSize === "20px", fontSize);
 
-    /* ③ 加一块常用内容：大标题 h1 +1 */
-    await page.click('[data-left-tab="insert"]');
-    const h1Before = await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll("h1").length);
-    await page.locator("#basics button", { hasText: "大标题" }).click();
-    await page.waitForFunction((n) => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelectorAll("h1").length === n + 1; }, h1Before, { timeout: 8000 }).catch(() => {});
-    await sleep(500);
-    const h1After = await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll("h1").length);
-    check("点一下就往页面上加内容（并自动选中新块）", h1After === h1Before + 1, h1Before + " → " + h1After);
-
-    /* ④ 笔记标识自动生成 */
-    await page.click('[data-tab="advanced"]');
-    await sleep(200);
-    await page.click("#btnAutoNote");
-    const noteId = await page.inputValue("#pNote");
-    check("笔记标识可自动生成（页面内唯一）", /^note-/.test(noteId), noteId);
-
-    /* ⑤ 组件参数：交互式选项按钮，带中文 + 原始值 */
-    await page.click('[data-left-tab="outline"]');
-    await page.locator("#outline .outline-row[title^='组件 demo-list']").click();
-    await sleep(300);
-    await page.click('[data-tab="params"]');
-    await page.waitForSelector("#tabContent .prop-pill", { timeout: 5000 });
-    const pillTexts = await page.locator("#tabContent .prop-pill").allTextContents();
-    check("组件参数是交互控件（选项按钮），中文 + 原始值都写出来", pillTexts.some((t) => t.includes("空状态") && t.includes("empty")) && pillTexts.some((t) => t.includes("正常内容") && t.includes("ok")), pillTexts.join(" | "));
-    const valLine0 = await page.locator("#tabContent .prop-card", { hasText: "显示状态" }).locator(".prop-value").textContent();
-    check("参数卡片写清文件里的真实写法（当前是语料里的 empty）", valLine0.includes("state") && valLine0.includes("empty"), valLine0);
-    await page.locator('#tabContent .prop-pill[data-opt="ok"]').click();
-    await page.waitForFunction(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && !fr.contentDocument.body.textContent.includes("没有找到相关内容"); }, null, { timeout: 8000 }).catch(() => {});
-    await sleep(400);
-    const valLine1 = await page.locator("#tabContent .prop-card", { hasText: "显示状态" }).locator(".prop-value").textContent();
-    check("点选项后画面立刻变化（空状态 → 正常列表），值行同步显示新写法", !(await previewText(page)).includes("没有找到相关内容") && valLine1.includes("state: 'ok'"), valLine1);
-    const resetHiddenOnDefault = await page.locator("#tabContent .prop-card", { hasText: "显示状态" }).locator("[data-reset]").isHidden();
-    check("参数等于默认值时「恢复默认」自动收起", resetHiddenOnDefault);
-    await page.locator('#tabContent .prop-pill[data-opt="empty"]').click();
-    await page.waitForFunction(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("没有找到相关内容"); }, null, { timeout: 8000 }).catch(() => {});
-    await sleep(400);
-    const resetVisible = await page.locator("#tabContent .prop-card", { hasText: "显示状态" }).locator("[data-reset]").isVisible();
-    check("改成非默认值后出现「恢复默认」，画面同步", resetVisible && (await previewText(page)).includes("没有找到相关内容"));
-    const rawCard = (raw) => page.locator("#tabContent .prop-card").filter({ has: page.locator(".prop-card__raw", { hasText: "参数名 · " + raw }) }).first();
-    const previewAttrs = (sel) => page.evaluate((sel) => { const d = document.getElementById("preview").contentDocument.querySelector(sel); if (!d) return null; const o = {}; Array.from(d.attributes).forEach((a) => { o[a.name] = a.value; }); return o; }, sel);
-    check("数字参数「编号」生成滑块 + 数字输入", (await rawCard("编号").locator('input[type="range"]').count()) === 1 && (await rawCard("编号").locator(".prop-card__title").textContent()).includes("编号"));
-    await rawCard("编号").locator('input[type="number"]').fill("7");
-    await rawCard("id").locator('input[type="text"]').fill("card-9"); /* 紧接着改下一个参数：不能因失焦重建面板丢掉输入 */
-    await sleep(900);
-    const pa = await previewAttrs('[data-note="member-list"]');
-    check("改数字参数立刻写进页面，紧接着改文字参数不丢焦点", !!pa && pa["编号"] === "7" && pa["id"] === "card-9", JSON.stringify(pa && { n: pa["编号"], id: pa["id"] }));
-    check("英文参数 id 的中文名显示为「编号」", (await rawCard("id").locator(".prop-card__title").textContent()).includes("编号"));
-    const tonePills = await rawCard("tone").locator(".prop-pill").allTextContents();
-    check("对象型选项显示中文标注 + 原始值", tonePills.some((t) => t.includes("方案甲") && t.includes("a")) && tonePills.some((t) => t.includes("方案乙") && t.includes("b")), tonePills.join(" | "));
-    await rawCard("tone").locator(".prop-pill", { hasText: "方案乙" }).click(); await sleep(850);
-    check("点对象选项后写入原始值 b", (await previewAttrs('[data-note="member-list"]') || {}).tone === "b");
-    await rawCard("show").locator('input[type="checkbox"]').evaluate((el) => { el.checked = false; el.dispatchEvent(new Event("change", { bubbles: true })); }); await sleep(850);
-    check("布尔参数用开关，关闭后写入 false", (await previewAttrs('[data-note="member-list"]') || {}).show === "false");
-
-    /* ⑥ 普通元素属性：按钮的跳转是下拉（中文 + 动作名） */
-    await page.click('[data-left-tab="outline"]');
-    await page.locator("#outline .outline-row[title^='<button>']").first().click();
-    await sleep(300);
+    /* ③ 普通元素属性：按钮的跳转是下拉（中文 + 动作名） */
     await page.click('[data-tab="params"]');
     await page.waitForSelector("#tabContent [data-ctx-card] select", { timeout: 5000 });
     const routeSel = page.locator("#tabContent [data-ctx-card]").first().locator("select");
     const routeOpts = await routeSel.locator("option").allTextContents();
-    check("元素属性用下拉选择，手写动作名与中文说明并列", routeOpts.some((t) => t.includes("不跳转")) && routeOpts.some((t) => t.includes("查看详情") && t.includes("member.detail")), routeOpts.join(" | "));
-    await routeSel.selectOption("member.detail");
+    check("元素属性用下拉选择，手写动作名与中文说明并列", routeOpts.some((t) => t.includes("不跳转")) && routeOpts.some((t) => t.includes("返回列表") && t.includes("member.list")), routeOpts.join(" | "));
+    await routeSel.selectOption("member.list");
     await sleep(500);
     const routeLine = await page.locator("#tabContent [data-ctx-card]").first().locator(".prop-value").textContent();
-    check("选中跳转后写进 data-go 并显示文件写法", routeLine.includes("data-go") && routeLine.includes("member.detail"), routeLine);
+    check("选中跳转后写进 data-go 并显示文件写法（HTML 属性写法）", routeLine.includes('data-go="member.list"'), routeLine);
 
-    /* ⑥b 组件库直接拖进画面：容器上放进去 / 文字后放后面；拖完仍停留在「添加内容」 */
-    await page.locator("#outline .outline-row[title^='组件 demo-list']").last().click(); await sleep(250);
-    await page.click('[data-tab="params"]'); await sleep(250);
-    await rawCard("state").locator('.prop-pill[data-opt="ok"]').click(); await sleep(850);
-    await page.click('[data-left-tab="insert"]');
-    const btnInListBefore = await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll('[data-note="member-list"] button').length);
-    const hlIn = await dragCardTo(page, "#basics .basic-card:nth-child(4)", '[data-note="member-list"]');
-    check("拖到容器上时画面高亮「放进去」", String(hlIn).includes("pb-drop-in"), hlIn);
-    check("从组件库把「按钮」拖进内容列表：自动放进容器并选中，无需切换左侧页签",
-      (await page.locator("#nodeRaw").textContent()).includes("<button>") && (await page.inputValue("#pText")) === "按钮" &&
-      (await page.locator('[data-left-panel="insert"]').isVisible()) &&
-      (await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll('[data-note="member-list"] button').length)) === btnInListBefore + 1);
-    const listsBefore = await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll("demo-list").length);
-    const hlAfter = await dragCardTo(page, '.comp-card[data-tag="demo-list"]', "h1");
-    check("拖到标题等非容器上时高亮「放后面」，松手后插在它后面", String(hlAfter).includes("pb-drop-after") && (await page.locator("#nodeRaw").textContent()).includes("组件 demo-list") &&
-      (await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll("demo-list").length)) === listsBefore + 1);
+    /* ④ 套件组件的参数：规则来自 资源/套件/<标签>.json */
+    await 行({ hasText: "左边标题和说明" }).click(); await sleep(250);
+    check("套件组件认得（参数页签带数量）", (await page.locator("#nodeKind").textContent()) === "组件" && (await page.locator("#paramCount").textContent()) === "2", await page.locator("#nodeKind").textContent() + " / " + await page.locator("#paramCount").textContent());
+    await page.click('[data-tab="params"]');
+    await page.waitForSelector("#tabContent .prop-card", { timeout: 5000 });
+    const 参数卡 = (名) => page.locator("#tabContent .prop-card").filter({ has: page.locator(".prop-card__raw", { hasText: "参数名 · " + 名 }) }).first();
+    const valLine0 = await 参数卡("title").locator(".prop-value").textContent();
+    check("参数卡片写清文件里的真实写法（title=\"示例首页\"）", valLine0.includes('title="示例首页"'), valLine0);
+    await 参数卡("title").locator('[data-ctl="text"]').fill("套件首页"); await sleep(900);
+    const valLine1 = await 参数卡("title").locator(".prop-value").textContent();
+    check("改参数后画面立刻变化，值行同步显示新写法", (await previewText(page)).includes("套件首页") && valLine1.includes('title="套件首页"'), valLine1);
+    await 行({ hasText: "卡片：可选的标题" }).click(); await sleep(250);
+    await page.click('[data-tab="params"]'); await sleep(200);
+    const 开关 = () => 参数卡("compact").locator('[data-ctl="bool"]');
+    await 开关().evaluate((el) => { el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); }); await sleep(850);
+    const a1 = await previewAttrs(page, '[data-note="member-list"]');
+    check("布尔参数用开关：打开后写 compact=\"true\"", a1.compact === "true" && (await 参数卡("compact").locator(".prop-value").textContent()).includes('compact="true"'), JSON.stringify(a1));
+    await 开关().evaluate((el) => { el.checked = false; el.dispatchEvent(new Event("change", { bubbles: true })); }); await sleep(850);
+    const a2 = await previewAttrs(page, '[data-note="member-list"]');
+    check("布尔参数关掉写 compact=\"false\"", a2.compact === "false" && (await 参数卡("compact").locator(".prop-value").textContent()).includes('compact="false"'), JSON.stringify(a2));
 
-    /* ⑥c 高级：样式类名下拉 + 额外属性 / 额外参数下拉 */
-    await page.click('[data-left-tab="outline"]');
-    await page.locator("#outline .outline-row[title^='<button>']").first().click(); await sleep(250);
+    /* ⑥c 高级：样式类名下拉 + 额外属性 + 自定义样式 + 笔记标识 */
+    await 按钮行().click(); await sleep(250);
     await page.click('[data-tab="advanced"]'); await sleep(250);
-    check("高级里的样式类名改成下拉选择", await page.evaluate(() => document.getElementById("pClass").tagName === "SELECT"));
+    check("高级里的样式类名是下拉选择", await page.evaluate(() => document.getElementById("pClass").tagName === "SELECT"));
     const clsOpts = await page.locator("#pClass option").allTextContents();
     check("样式类下拉每项写中文说明 + 原始类名", clsOpts.some((t) => t.includes("不使用样式类")) && clsOpts.some((t) => t.includes("主按钮") && t.includes("btn btn--primary")), clsOpts.slice(0, 4).join(" | "));
     await page.selectOption("#pClass", "btn btn--danger"); await sleep(850);
-    check("选样式类后画面立刻生效", (await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll("button.btn--danger").length)) >= 1);
+    check("选样式类后画面立刻生效", (await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll('[data-note="btn-detail"].btn--danger').length)) >= 1);
     await page.click("#btnAddExt"); await sleep(200);
     const attrSel = page.locator("#extList .ext-row").last().locator(".ext-key");
     const attrOpts = await attrSel.locator("option").allTextContents();
     check("额外属性用下拉选原始属性名 + 中文注释", attrOpts.some((t) => t.includes("测试标识") && t.includes("data-testid")), attrOpts.slice(0, 5).join(" | "));
     await attrSel.selectOption("data-testid"); await sleep(250);
     await page.locator("#extList .ext-row").last().locator(".ext-val-wrap input").fill("save-btn"); await sleep(850);
-    check("选好属性名并填值后写进页面", await page.evaluate(() => !!document.getElementById("preview").contentDocument.querySelector('[data-testid="save-btn"]')));
-    check("高级里说明样式和属性的区别", (await page.locator("#tabContent .callout").textContent()).includes("样式") && (await page.locator("#tabContent .callout").textContent()).includes("属性"));
+    check("选好属性名并填值后写进页面", await page.evaluate(() => !!document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"][data-testid="save-btn"]')));
     await page.click("#btnAddStyle"); await sleep(200);
     const styleKeySel = page.locator("#styleList .style-row").last().locator(".ext-key");
     const styleKeyOpts = await styleKeySel.locator("option").allTextContents();
-    check("自定义样式改成逐条下拉（样式名带中文说明 + 原始写法）", styleKeyOpts.some((t) => t.includes("外边距") && t.includes("margin")) && styleKeyOpts.some((t) => t.includes("显示方式") && t.includes("display")), styleKeyOpts.slice(0, 5).join(" | "));
+    check("自定义样式逐条下拉（样式名带中文说明 + 原始写法）", styleKeyOpts.some((t) => t.includes("外边距") && t.includes("margin")) && styleKeyOpts.some((t) => t.includes("鼠标样式") && t.includes("cursor")), styleKeyOpts.slice(0, 5).join(" | "));
     await styleKeySel.selectOption("margin"); await sleep(250);
-    const marginInp = page.locator("#styleList .style-row").last().locator('[data-style-val="text"]');
-    await marginInp.fill("8px 0"); await sleep(900);
-    const marginTop = await page.evaluate(() => { const d = document.getElementById("preview").contentDocument; const b = d.querySelector('[data-note="btn-new"]') || d.querySelector("button"); return b ? getComputedStyle(b).marginTop : ""; });
+    await page.locator("#styleList .style-row").last().locator('[data-style-val="text"]').fill("8px 0"); await sleep(900);
+    const marginTop = await page.evaluate(() => getComputedStyle(document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"]')).marginTop);
     check("填样式值后画面立刻生效（margin: 8px 0）", marginTop === "8px", marginTop);
     await page.click("#btnAddStyle"); await sleep(200);
     await page.locator("#styleList .style-row").last().locator(".ext-key").selectOption("cursor"); await sleep(250);
     const cursorSel = page.locator("#styleList .style-row").last().locator('[data-style-val="select"]');
     check("选了有预设的样式名后值控件变成下拉（中文 + 原始值）", (await cursorSel.locator("option").allTextContents()).some((t) => t.includes("手型") && t.includes("pointer")));
     await cursorSel.selectOption("pointer"); await sleep(900);
-    const cursorVal = await page.evaluate(() => { const d = document.getElementById("preview").contentDocument; const b = d.querySelector('[data-note="btn-new"]') || d.querySelector("button"); return b ? getComputedStyle(b).cursor : ""; });
+    const cursorVal = await page.evaluate(() => getComputedStyle(document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"]')).cursor);
     check("下拉选样式值后画面立刻生效（鼠标手型）", cursorVal === "pointer", cursorVal);
-    await page.locator("#outline .outline-row[title^='组件 demo-list']").last().click(); await sleep(250);
+    await page.click("#btnAutoNote"); await sleep(700);
+    const noteId = await page.inputValue("#pNote");
+    check("笔记标识可自动生成（页面内唯一）并写进页面", /^note-/.test(noteId) && await page.evaluate((id) => !!document.getElementById("preview").contentDocument.querySelector('[data-note="' + id + '"]'), noteId), noteId);
+
+    /* 显隐 */
+    const 按钮 = '[data-go="member.list"][data-testid="save-btn"]';
+    const 按钮状态 = () => page.evaluate((sel) => { const b = document.getElementById("preview").contentDocument.querySelector(sel); return b ? { hidden: b.hasAttribute("hidden"), display: getComputedStyle(b).display } : null; }, 按钮);
+    await page.click("#btnToggleHidden"); await sleep(850);
+    const 隐 = await 按钮状态();
+    check("显隐：点一下就隐藏这一块（hidden 属性），结构里标出来", 隐 && 隐.hidden && 隐.display === "none" && (await page.locator("#outline .outline-row__tag", { hasText: "隐藏" }).count()) >= 1, JSON.stringify(隐));
+    await page.click("#btnToggleHidden"); await sleep(850);
+    const 显 = await 按钮状态();
+    check("显隐：再点一下恢复显示", 显 && !显.hidden && (await page.locator("#outline .outline-row__tag", { hasText: "隐藏" }).count()) === 0, JSON.stringify(显));
+
+    /* ⑥d 拼装：点一下加内容（没选中 → 加到外壳内容区的最后），自动选中新块；新块在画面里也能点选 */
+    const 计数 = (sel) => page.evaluate((sel) => document.getElementById("preview").contentDocument.querySelectorAll(sel).length, sel);
+    await page.locator("#breadcrumb .crumb--root").click(); await sleep(200);
+    await page.click('[data-left-tab="insert"]'); await sleep(150);
+    const h1Before = await 计数("h1");
+    await page.locator("#basics button", { hasText: "大标题" }).click();
+    await 等预览(page, (n) => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelectorAll("h1").length === n + 1; }, h1Before);
+    const 新h1信息 = () => page.evaluate(() => { const h = Array.from(document.getElementById("preview").contentDocument.querySelectorAll("h1")).filter((x) => x.textContent.trim() === "大标题")[0]; return h ? { 在外壳: !!h.closest("x-shell"), 最后: h.parentElement.lastElementChild === h, 路径: h.getAttribute("data-画布节点") || "", 前: h.previousElementSibling && h.previousElementSibling.tagName, 后: h.nextElementSibling && h.nextElementSibling.tagName } : null; });
+    const 新h1a = await 新h1信息();
+    check("点一下就往页面上加内容（没选中时加到外壳内容区的最后），并自动选中新块", (await 计数("h1")) === h1Before + 1 && (await page.locator("#nodeRaw").textContent()) === "<h1>" && (await page.inputValue("#pText")) === "大标题" &&
+      !!新h1a && 新h1a.在外壳 && 新h1a.最后, h1Before + " → " + (await 计数("h1")) + " " + JSON.stringify(新h1a));
+    const 新h1b = await 新h1信息();
+    check("新加的块在画面里也能点选（预览给它带上了节点路径）", !!新h1b && 新h1b.路径 !== "", JSON.stringify(新h1b));
+    /* 选中容器再点一下 → 放进它里面；选中按钮再点一下 → 放它后面（同一插槽） */
+    const 选结构行 = async (前缀, nth) => { await page.click('[data-left-tab="outline"]'); await page.locator("#outline .outline-row[title^='" + 前缀 + "']").nth(nth || 0).click(); await sleep(250); };
+    await 选结构行("组件 x-grid"); await page.click('[data-left-tab="insert"]'); await sleep(150);
+    check("选中容器时提示「点一下会放进它里面」", (await page.locator("#addHint").textContent()).includes("放进它里面"), await page.locator("#addHint").textContent());
+    await page.locator("#basics button", { hasText: "分隔线" }).click();
+    await 等预览(page, () => document.getElementById("preview").contentDocument.querySelectorAll("x-grid > hr").length === 1);
+    const hr进 = await 计数("x-grid > hr");
+    await page.locator("#btnUndo").click(); await sleep(200);
+    await 等预览(page, () => !document.getElementById("preview").contentDocument.querySelector("x-grid > hr"));
+    check("选中容器再点一下：放进了它里面；撤销后没了", hr进 === 1 && (await 计数("x-grid > hr")) === 0 && (await page.locator("#saveState").textContent()).includes("未保存"), "放进 " + hr进 + "，撤销后 " + (await 计数("x-grid > hr")));
+    await 选结构行("<button>"); await page.click('[data-left-tab="insert"]'); await sleep(150);
+    check("选中按钮时提示「点一下会加在它后面」", (await page.locator("#addHint").textContent()).includes("加在它后面"), await page.locator("#addHint").textContent());
+    await page.locator("#basics button", { hasText: "链接" }).click();
+    await 等预览(page, () => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); return b && b.nextElementSibling && b.nextElementSibling.tagName === "A"; });
+    const 链接处 = await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); const a = b && b.nextElementSibling; return a ? { 标签: a.tagName, 槽: a.getAttribute("slot"), 链接: a.getAttribute("href"), 字: a.textContent } : null; });
+    check("选中按钮再点一下：加在它后面，进了同一个插槽（slot=\"actions\"）", !!链接处 && 链接处.标签 === "A" && 链接处.槽 === "actions" && 链接处.链接 === "#" && 链接处.字 === "链接文字", JSON.stringify(链接处));
+    await page.locator("#btnUndo").click(); await sleep(200);
+    await 等预览(page, () => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); return b && (!b.nextElementSibling || b.nextElementSibling.tagName !== "A"); });
+
+    /* ⑥e 组件参数的各类控件（demo-list 上注入的规则）：选项按钮、恢复默认、滑块 + 数字输入、开关、对象型选项 */
+    await 选结构行("组件 demo-list"); await page.click('[data-tab="params"]');
+    await page.waitForSelector("#tabContent .prop-pill", { timeout: 5000 });
+    const pillTexts = await page.locator("#tabContent .prop-pill").allTextContents();
+    check("组件参数是交互控件（选项按钮），中文 + 原始值都写出来", pillTexts.some((t) => t.includes("空状态") && t.includes("empty")) && pillTexts.some((t) => t.includes("正常内容") && t.includes("ok")), pillTexts.join(" | "));
+    const 状态行0 = await 参数卡("state").locator(".prop-value").textContent();
+    check("参数卡片写清文件里的真实写法（当前是文件里的 empty）", 状态行0.includes('state="empty"'), 状态行0);
+    await 参数卡("state").locator('.prop-pill[data-opt="ok"]').click();
+    await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("state") === "ok");
+    const 状态行1 = await 参数卡("state").locator(".prop-value").textContent();
+    check("点选项后预览里的值同步变化（empty → ok），值行同步显示新写法", ((await previewAttrs(page, '[data-note="list"]')) || {}).state === "ok" && 状态行1.includes('state="ok"'), 状态行1);
+    const resetHiddenOnDefault = await 参数卡("state").locator("[data-reset]").isHidden();
+    check("参数等于默认值时「恢复默认」自动收起", resetHiddenOnDefault);
+    await 参数卡("state").locator('.prop-pill[data-opt="empty"]').click();
+    await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("state") === "empty");
+    const resetVisible = await 参数卡("state").locator("[data-reset]").isVisible();
+    check("改成非默认值后出现「恢复默认」，预览同步", resetVisible && ((await previewAttrs(page, '[data-note="list"]')) || {}).state === "empty");
+    check("数字参数「编号」生成滑块 + 数字输入", (await 参数卡("编号").locator('input[type="range"]').count()) === 1 && (await 参数卡("编号").locator(".prop-card__title").textContent()).includes("编号"));
+    await 参数卡("编号").locator('input[type="number"]').fill("7");
+    await 参数卡("id").locator('input[type="text"]').fill("card-9"); /* 紧接着改下一个参数：不能因失焦重建面板丢掉输入 */
+    await 等预览(page, () => { const d = document.getElementById("preview").contentDocument.querySelector('[data-note="list"]'); return d && d.getAttribute("编号") === "7" && d.getAttribute("id") === "card-9"; });
+    const pa = await previewAttrs(page, '[data-note="list"]');
+    check("改数字参数立刻写进页面，紧接着改文字参数不丢焦点", !!pa && pa["编号"] === "7" && pa["id"] === "card-9" && (await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("data-ctl") === "text")), JSON.stringify(pa && { n: pa["编号"], id: pa["id"] }));
+    check("英文参数 id 的中文名显示为「编号」", (await 参数卡("id").locator(".prop-card__title").textContent()).includes("编号"));
+    const tonePills = await 参数卡("tone").locator(".prop-pill").allTextContents();
+    check("对象型选项显示中文标注 + 原始值", tonePills.some((t) => t.includes("方案甲") && t.includes("a")) && tonePills.some((t) => t.includes("方案乙") && t.includes("b")), tonePills.join(" | "));
+    await 参数卡("tone").locator(".prop-pill", { hasText: "方案乙" }).click();
+    await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("tone") === "b");
+    check("点对象选项后写入原始值 b", ((await previewAttrs(page, '[data-note="list"]')) || {}).tone === "b");
+    await 参数卡("show").locator('input[type="checkbox"]').evaluate((el) => { el.checked = false; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("show") === "false");
+    check("布尔参数用开关，关闭后写入 false", ((await previewAttrs(page, '[data-note="list"]')) || {}).show === "false");
+    /* ⑥e' 高级：样式和属性的区别、组件的额外参数下拉（枚举参数的值控件变下拉、带默认值） */
     await page.click('[data-tab="advanced"]'); await sleep(250);
+    const 高级说明 = await page.locator("#tabContent .callout").textContent();
+    check("高级里说明样式和属性的区别", 高级说明.includes("样式") && 高级说明.includes("属性") && 高级说明.includes("长什么样"), 高级说明.slice(0, 120));
     await page.click("#btnAddExt"); await sleep(200);
     const pKeySel = page.locator("#extList .ext-row").last().locator(".ext-key");
     const pKeyOpts = await pKeySel.locator("option").allTextContents();
-    check("组件额外参数下拉写中文 + 原始参数名", pKeyOpts.some((t) => t.includes("显示状态") && t.includes("state")) && pKeyOpts.some((t) => t.includes("标题") && t.includes("title")), pKeyOpts.slice(0, 5).join(" | "));
-    await pKeySel.selectOption("state"); await sleep(900);
+    check("组件额外参数下拉写中文 + 原始参数名", pKeyOpts.some((t) => t.includes("显示状态") && t.includes("state")) && pKeyOpts.some((t) => t.includes("标题") && t.includes("title")), pKeyOpts.slice(0, 6).join(" | "));
+    await pKeySel.selectOption("state");
+    await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("state") === "ok");
     const extraValSel = page.locator("#extList .ext-row").last().locator(".ext-val-wrap select");
-    check("选到枚举参数后值控件自动变成下拉，并带上默认值", (await extraValSel.count()) === 1 && (await extraValSel.inputValue()) === "ok" && !(await previewText(page)).includes("没有找到相关内容"));
-    await extraValSel.selectOption("empty"); await sleep(900);
-    check("改额外参数下拉的值后画面同步", (await previewText(page)).includes("没有找到相关内容"));
+    check("选到枚举参数后值控件自动变成下拉，并带上默认值", (await extraValSel.count()) === 1 && (await extraValSel.inputValue()) === "ok" && ((await previewAttrs(page, '[data-note="list"]')) || {}).state === "ok");
+    await extraValSel.selectOption("empty");
+    await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("state") === "empty");
+    check("改额外参数下拉的值后预览同步", ((await previewAttrs(page, '[data-note="list"]')) || {}).state === "empty");
 
-    /* ⑦ 保存 → 落盘且保留定义体注释 */
-    const pageFile = path.join(WORK, "原型/N-声明页.page.js");
+    /* ⑥f 从内容库拖进画面：容器上放进去 / 按钮后放后面；拖完仍停留在「添加内容」 */
+    await page.click('[data-left-tab="insert"]'); await sleep(150);
+    const 列表按钮Before = await 计数('[data-note="list"] button');
+    const hlIn = await 拖卡片到(page, "#basics .basic-card:nth-child(4)", '[data-note="list"]');
+    check("拖到容器上时画面高亮「放进去」", String(hlIn).includes("pb-drop-in"), hlIn);
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll('[data-note="list"] button').length === n + 1, 列表按钮Before);
+    const 拖入明细 = { 块: await page.locator("#nodeRaw").textContent(), 字: await page.inputValue("#pText"), 页签: await page.locator('[data-left-panel="insert"]').isVisible(), 数: (await 计数('[data-note="list"] button')) - 列表按钮Before, 属性: await previewAttrs(page, '[data-note="list"] button:last-child'), 列表: await page.evaluate(() => { const d = document.getElementById("preview").contentDocument.querySelector('[data-note="list"]'); return d ? d.outerHTML.slice(0, 300) : null; }) };
+    check("从组件库把「按钮」拖进内容列表：自动放进容器（它的 actions 插槽）并选中，无需切换左侧页签",
+      String(拖入明细.块).includes("<button>") && 拖入明细.字 === "按钮" && 拖入明细.页签 && 拖入明细.数 === 1 && 拖入明细.属性 && 拖入明细.属性.slot === "actions",
+      JSON.stringify(拖入明细));
+    const listsBefore = await 计数("demo-list");
+    const hlAfter = await 拖卡片到(page, ".comp-card[data-tag='demo-list']", '[data-go="member.list"][data-testid="save-btn"]');
+    check("拖到按钮等非容器上时高亮「放后面」", String(hlAfter).includes("pb-drop-after"), hlAfter);
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("demo-list").length === n + 1, listsBefore);
+    check("松手后插在它后面（同一插槽），新块带着组件默认值", (await page.locator("#nodeRaw").textContent()).includes("组件 demo-list") && (await 计数("demo-list")) === listsBefore + 1 &&
+      await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); const d = b && b.nextElementSibling; return !!d && d.tagName === "DEMO-LIST" && d.getAttribute("slot") === "actions" && d.getAttribute("title") === "成员列表" && d.getAttribute("state") === "ok" && d.getAttribute("编号") === "3" && !d.hasAttribute("show"); }));
+
+    /* ⑥g 上移 / 下移、复制、删除、键盘删除 + 撤销 / 重做 */
+    await 选结构行("组件 x-stat", 1);
+    const 顺序 = () => page.evaluate(() => Array.from(document.getElementById("preview").contentDocument.querySelectorAll("x-grid > x-stat")).map((s) => s.getAttribute("label")).join(","));
+    const 顺序0 = await 顺序();
+    check("上移 / 下移按钮：中间那块两个都能点", (await page.locator("#btnMoveUp").isEnabled()) && (await page.locator("#btnMoveDown").isEnabled()));
+    await page.click("#btnMoveUp");
+    await 等预览(page, () => Array.from(document.getElementById("preview").contentDocument.querySelectorAll("x-grid > x-stat")).map((s) => s.getAttribute("label")).indexOf("成员总数") === 1);
+    const 顺序1 = await 顺序();
+    await page.click("#btnMoveDown");
+    await 等预览(page, (a) => Array.from(document.getElementById("preview").contentDocument.querySelectorAll("x-grid > x-stat")).map((s) => s.getAttribute("label")).join(",") === a, 顺序0);
+    check("点「上移」「下移」调整同一层里的顺序，选中的还是那一块", 顺序1 !== 顺序0 && 顺序1.indexOf("成员总数") === 0 && (await 顺序()) === 顺序0 && (await page.locator("#nodeRaw").textContent()) === "组件 x-stat", 顺序0 + " → " + 顺序1);
+    await 选结构行("组件 x-card");
+    const 卡Before = await 计数("x-card");
+    await page.click("#btnDup");
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("x-card").length === n + 1, 卡Before);
+    check("复制：在后面放一份，笔记标识不重复（副本不带 data-note），选中的是副本", (await 计数("x-card")) === 卡Before + 1 && (await 计数('[data-note="member-list"]')) === 1 && (await page.locator("#nodeRaw").textContent()) === "组件 x-card", await page.locator("#nodeRaw").textContent());
+    await page.click("#btnDelete");
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("x-card").length === n, 卡Before);
+    check("删除按钮：删掉选中的块，选中挪到原来位置的那一块", (await 计数("x-card")) === 卡Before && (await 计数('[data-note="member-list"]')) === 1);
+    await 选结构行("<h1>");
+    await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+    await page.keyboard.press("Delete");
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("h1").length === n - 1, h1Before + 1);
+    check("键盘 Delete 删掉选中的块", (await 计数("h1")) === h1Before);
+    await page.keyboard.press("Control+z"); await sleep(250);
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("h1").length === n, h1Before + 1);
+    const 撤销后 = await 计数("h1");
+    await page.keyboard.press("Control+Shift+z"); await sleep(250);
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("h1").length === n - 1, h1Before + 1);
+    const 重做后 = await 计数("h1");
+    await page.keyboard.press("Control+z"); await sleep(250);
+    await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("h1").length === n, h1Before + 1);
+    check("Ctrl+Z 撤销删除、Ctrl+Shift+Z 重做，再撤销回来（加的块留着）", 撤销后 === h1Before + 1 && 重做后 === h1Before && (await 计数("h1")) === h1Before + 1, [撤销后, 重做后, await 计数("h1")].join(" → "));
+
+    /* ⑥h 页面结构里拖动排序：只能同一层；高亮「放前面 / 放后面」 */
+    const 拖标记 = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll("#outline .outline-row"));
+      const h1 = rows.find((r) => (r.getAttribute("title") || "").startsWith("<h1>")), grid = rows.find((r) => (r.getAttribute("title") || "").startsWith("组件 x-grid"));
+      const dt = new DataTransfer();
+      h1.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const r = grid.getBoundingClientRect(), o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 10, clientY: r.bottom - 2 };
+      grid.dispatchEvent(new DragEvent("dragover", o));
+      const 标记 = grid.className;
+      grid.dispatchEvent(new DragEvent("drop", o));
+      h1.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true }));
+      return 标记;
+    });
+    await sleep(300);
+    const 新h1c = await 新h1信息();
+    check("结构树里拖动：拖到下半边高亮「放后面」，松手后挪到那一块后面", String(拖标记).includes("drop-after") && !!新h1c && 新h1c.前 === "X-GRID" && 新h1c.后 === "DEMO-LIST", 拖标记 + " " + JSON.stringify(新h1c));
+    const 跨层 = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll("#outline .outline-row"));
+      const card = rows.find((r) => (r.getAttribute("title") || "").startsWith("组件 x-card")), stat = rows.find((r) => (r.getAttribute("title") || "").startsWith("组件 x-stat"));
+      const dt = new DataTransfer();
+      card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 0, clientY: 0 };
+      stat.dispatchEvent(new DragEvent("drop", o));
+      card.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true }));
+      const t = document.querySelector(".wb-toast span");
+      return t ? t.textContent : "";
+    });
+    await sleep(200);
+    check("跨层拖动不挪，只提示怎么放（先选它再用别的办法放进容器）", 跨层.includes("同一层") && await page.evaluate(() => { const c = document.getElementById("preview").contentDocument.querySelector('[data-note="member-list"]'); return !!c && !!c.closest("x-shell") && !!c.previousElementSibling && c.previousElementSibling.tagName === "DEMO-LIST"; }), 跨层);
+
+    /* ⑥i 状态浮层：新增一个（状态名 + 中文标题）、删一个 */
+    await page.locator("#breadcrumb .crumb--root").click(); await sleep(200);
+    await page.click("#btnAddScene"); await sleep(300);
+    await page.locator(".wb-mask:not([hidden]) .wb-dialog input").nth(0).fill("审核中");
+    await page.locator(".wb-mask:not([hidden]) .wb-dialog input").nth(1).fill("审核中提示");
+    await page.locator('.wb-mask:not([hidden]) .wb-dialog [data-act="ok"]').click(); await sleep(400);
+    const 新框 = await 等预览框('[data-state="审核中"]');
+    const 新浮层 = 新框 ? await 新框.evaluate(() => { const d = document.querySelector('x-dialog[data-state="审核中"]'); return d ? { 标题: d.getAttribute("title"), 字: d.textContent.slice(0, 80), 父: d.parentElement && d.parentElement.tagName, 在文档: !!d.closest("body") } : null; }) : null;
+    check("新增状态：浮层写在页面里（带 data-state、标题），预览切到这个状态", (await page.locator("#sceneBar .scene-chip").allTextContents()).some((t) => t.includes("审核中提示")) &&
+      !!新框 && 新框.url().includes("scene=" + encodeURIComponent("审核中")) && !!新浮层 && 新浮层.标题 === "审核中提示" && 新浮层.字.includes("在这里写这个状态要显示的内容。"),
+      (await page.locator("#sceneBar .scene-chip").allTextContents()).join(" | ") + " / " + (新框 ? 新框.url() : "没有预览框") + " / " + JSON.stringify(新浮层));
+    check("新增状态：自动选中新浮层、焦点在它的文字上；结构里带「状态」标记；右侧状态列表多一行", (await page.inputValue("#pText")) === "在这里写这个状态要显示的内容。" &&
+      (await page.locator("#outline .outline-row__tag", { hasText: "状态 审核中" }).count()) === 1, await page.inputValue("#pText"));
+    await page.locator("#breadcrumb .crumb--root").click(); await sleep(200);
+    check("状态列表里新状态带中文标题和 ?scene= 链接参数，每行有「去看看」「删除」", (await page.locator("#sceneList .scene-row").allTextContents()).some((t) => t.includes("审核中提示") && t.includes("?scene=审核中") && t.includes("删除")), (await page.locator("#sceneList .scene-row").allTextContents()).join(" | "));
+    await page.locator("#sceneList .scene-row", { hasText: "完成态" }).locator(".scene-row__del").click(); await sleep(300);
+    await page.locator('.wb-mask:not([hidden]) .wb-dialog [data-act="ok"]').click(); await sleep(500);
+    await 等预览(page, () => !document.getElementById("preview").contentDocument.querySelector('[data-state="done"]'));
+    check("删除状态：确认后浮层从页面里去掉，状态页签和列表里也没了", (await page.locator("#sceneBar .scene-chip").allTextContents()).every((t) => !t.includes("完成态")) &&
+      (await page.locator("#outline .outline-row__tag", { hasText: "状态 done" }).count()) === 0 && (await 计数('[data-state="done"]')) === 0, (await page.locator("#sceneBar .scene-chip").allTextContents()).join(" | "));
+    await page.locator("#sceneBar .scene-chip", { hasText: "底页" }).click();
+    await sleep(1200);
+
+    /* ⑦ 保存：服务端按改动列表打补丁——轻改只换目标片段；加的块按文件缩进写，删的块连行拿掉，挪动的块原文本搬 */
     const [resp] = await Promise.all([
       page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }),
       page.click("#btnSave"),
     ]);
     const saved = await resp.json();
-    const text = fs.readFileSync(pageFile, "utf8");
-    check("保存落盘：保留原注释，文字 / 样式 / 参数 / 属性 / 笔记标识都写进去",
-      saved.ok === true && text.includes("声明式页面语料") && text.includes(noteId) && text.includes("零代码改过的文字") && text.includes("font-size:22px") && text.includes("cursor:pointer") && (text.includes('state: "empty"') || text.includes('"state": "empty"')) && text.includes("data-go") && text.includes("member.detail"),
-      saved.错误 || text.slice(0, 200));
+    let 盘 = fs.readFileSync(页文件, "utf8");
+    const 标签表 = (盘.match(/<button slot="actions" class="btn btn--danger"[^>]*>/) || [])[0] || "";
+    let 还原 = 盘, 字节核对 = "";
+    const 还原处 = (a, b) => { const i = 还原.indexOf(a); if (i === -1) throw new Error("保存后的文件里找不到 " + JSON.stringify(a)); 还原 = 还原.slice(0, i) + b + 还原.slice(i + a.length); };
+    try {
+      if (!标签表) throw new Error("按钮的开始标签没变");
+      还原处(标签表, 按钮原标签);
+      还原处("零代码改过的文字", "查看详情");
+      还原处('title="套件首页"', 'title="示例首页"');
+      还原处(' compact="false"', "");
+    } catch (err) { 字节核对 = err.message; }
+    /* 轻改撤回以后，逐行比对：少的行只能是被删的状态浮层和改过的那一行 demo-list，多的行只能是新加的块、改过的那两行 */
+    const 原文行 = 原文.split("\n"), 盘行 = 还原.split("\n");
+    const 丢失 = 原文行.filter((l) => 盘行.indexOf(l) === -1);
+    const 多出 = 盘行.filter((l) => 原文行.indexOf(l) === -1);
+    const 副本行 = '    <demo-list slot="actions" title="成员列表" 编号="3" id="card-1" tone="a" state="ok"></demo-list>';
+    const 多出应 = [
+      '<html lang="zh-CN" data-zcode-design data-page-name="示例-首页" data-page-size="1440x900" data-page-states="审核中=审核中提示">',
+      "  <h1>大标题</h1>",
+      '  <demo-list data-note="list" title="成员列表" state="empty" 编号="7" id="card-9" tone="b" show="false">',
+      '    <button slot="actions" class="btn btn--primary">按钮</button>',
+      "  </demo-list>",
+      副本行,
+      '<x-dialog data-state="审核中" id="审核中-dialog" title="审核中提示" width="380">',
+      "  <p>在这里写这个状态要显示的内容。</p>",
+      '  <div slot="foot">',
+      '    <button data-close="审核中-dialog" class="btn btn--primary">知道了</button>',
+      "  </div>",
+    ];
+    const 丢失应 = [
+      '<html lang="zh-CN" data-zcode-design data-page-name="示例-首页" data-page-size="1440x900" data-page-states="done=完成态">',
+      demo行,
+      '<x-dialog data-state="done" id="done-dialog" title="提交完成" width="380">',
+      '  <x-col gap="3">',
+      "    <p>这是 ?scene=done 状态浮层：同一份页面，按地址参数显示。</p>",
+      "    <p>清单里登记 <code>原型/示例-首页.html?scene=done</code>，画布上多一张状态卡，不复制页面文件。</p>",
+      "  </x-col>",
+      '  <div slot="foot"><button class="btn btn--primary" data-go="home">返回首页</button></div>',
+    ];
+    const 排 = (a) => a.slice().sort();
+    if (JSON.stringify(排(多出)) !== JSON.stringify(排(多出应)) || JSON.stringify(排(丢失)) !== JSON.stringify(排(丢失应))) fs.writeFileSync(path.join(WORK, "保存后逐行比对.json"), JSON.stringify({ 多出, 多出应, 丢失, 丢失应 }, null, 2), "utf8");
+    check("保存落盘：除了改动的那几处，其余每一行和原文件一字不差（注释、缩进、数据块、没动的块都没动）", saved.ok === true && 字节核对 === "" && JSON.stringify(排(多出)) === JSON.stringify(排(多出应)) && JSON.stringify(排(丢失)) === JSON.stringify(排(丢失应)),
+      saved.错误 || 字节核对 || ("多出：" + JSON.stringify(多出) + " 少了：" + JSON.stringify(丢失)));
+    check("保存：新加的块按文件的缩进写在落点上（h1 在外壳里拖到的那一处、按钮进列表、副本进页头插槽、新浮层在 body 层）",
+      /<\/x-grid>\n  <h1>大标题<\/h1>\n  <demo-list data-note="list"[^\n]*\n    <button slot="actions" class="btn btn--primary">按钮<\/button>\n  <\/demo-list>\n/.test(盘) &&
+      /<button slot="actions" class="btn btn--danger"[^\n]*\n    <demo-list slot="actions" title="成员列表"[^\n]*state="ok"><\/demo-list>\n  <\/x-page-head>/.test(盘) &&
+      /<\/x-shell>\n<x-dialog data-state="审核中" id="审核中-dialog" title="审核中提示" width="380">\n  <p>[^\n]*<\/p>\n  <div slot="foot">\n    <button data-close="审核中-dialog" class="btn btn--primary">知道了<\/button>\n  <\/div>\n<\/x-dialog>\n\n<!-- 状态浮层：地址带 \?scene=done/.test(盘) && !盘.includes("done-dialog"),
+      盘.slice(盘.indexOf("</x-grid>"), 盘.indexOf("</x-grid>") + 260) + " … " + 盘.slice(盘.indexOf("</x-shell>"), 盘.indexOf("</x-shell>") + 330));
+    check("保存：按钮的开始标签里写进了文字以外的全部改动（hidden 来回一次、不留痕迹）", /class="btn btn--danger"/.test(标签表) && /data-go="member\.list"/.test(标签表) && 标签表.includes('data-note="' + noteId + '"') && /style="font-size:20px;margin:8px 0;cursor:pointer"/.test(标签表) && /data-testid="save-btn"/.test(标签表) && !/hidden/.test(标签表) && 盘.includes(' compact="false"'), 标签表);
+    check("保存：服务端回了改动日志的条数", /记了 \d+ 条改动/.test(saved.日志 || ""), saved.日志);
+    const 日志 = 补丁.读日志(fs.readFileSync(path.join(WORK, "页面改动.js"), "utf8"));
+    const 条 = (日志 && 日志.改动) || [];
+    check("改动日志：每条都有文件 / 元素标识 / 字段 / 原值 / 新值，编号不重复", 条.length >= 9 && new Set(条.map((e) => e.编号)).size === 条.length && 条.every((e) => e.文件 === 页 && e.标识 && e.字段 && typeof e.原值 === "string" && typeof e.新值 === "string" && e.原值 !== e.新值), JSON.stringify(条.map((e) => [e.编号, e.标识, e.字段, e.原值, e.新值])));
+    check("改动日志：字段覆盖文字 / 样式 / 属性 / 样式类 / 笔记标识 / 组件参数", ["文本", "样式:font-size", "属性:data-go", "属性:title", "属性:compact", "样式类", "属性:data-testid", "样式:margin", "样式:cursor", "笔记标识"].every((f) => 条.some((e) => e.字段 === f)), JSON.stringify(条.map((e) => e.字段)));
+    check("改动日志：字号那条记的是令牌档位（拼页面改完不会被体检警告）", 条.some((e) => e.字段 === "样式:font-size" && e.新值 === "20px"), JSON.stringify(条.filter((e) => e.字段 === "样式:font-size")));
+    check("改动日志：按日志核对保存后的文件，每条都生效（verify 的口径）", 条.every((e) => 补丁.核对(盘, e).状态 === "生效"), JSON.stringify(条.filter((e) => 补丁.核对(盘, e).状态 !== "生效").map((e) => [e.字段, e.新值, 补丁.核对(盘, e).状态])));
+    const 删除条 = 条.find((e) => e.字段 === "删除");
+    check("改动日志：加进来的 4 块各记一条「新增」、删掉的状态浮层记「删除」（按 id 记，核对得了）、状态表记「页面状态表」、列表上的参数按笔记标识记",
+      条.filter((e) => e.字段 === "新增").length === 4 && !!删除条 && 删除条.标识 === "id:done-dialog" && 删除条.原值 === "x-dialog" &&
+      条.some((e) => e.字段 === "页面状态表" && e.原值 === "done=完成态" && e.新值 === "审核中=审核中提示") &&
+      ["属性:编号", "属性:id", "属性:tone", "属性:show"].every((f) => 条.some((e) => e.字段 === f && e.标识 === "data-note:list")) &&
+      !条.some((e) => e.字段 === "属性:state") && 条.some((e) => e.字段 === "新增" && e.标识 === "id:审核中-dialog") &&
+      条.filter((e) => e.字段 === "新增").every((e) => 补丁.核对(盘, e).状态 === "生效") && 补丁.核对(盘, 删除条).状态 === "生效",
+      JSON.stringify(条.filter((e) => ["新增", "删除", "页面状态表"].indexOf(e.字段) >= 0 || e.标识 === "data-note:list").map((e) => [e.编号, e.字段, e.标识, e.原值, e.新值])));
+    const 索引文本 = fs.readFileSync(path.join(WORK, "页面索引.js"), "utf8");
+    const 生效数 = 条.filter((e) => e.文件 === 页 && e.状态 !== "已放弃").length;
+    check("保存后页面索引的「改动」段跟着更新（画布按它给改过的卡打标记，不用等下一次同步）",
+      索引文本.includes("\n  改动: {\n") && 索引文本.includes("    \"" + 页 + "\": " + 生效数 + ","),
+      索引文本.split("\n").filter((l) => l.includes("改动") || l.includes(页)).join(" | "));
+    await sleep(900);
+    check("保存后拼页面显示「已与文件同步」、画面与文件一致", (await page.locator("#saveState").textContent()).includes("已与文件同步") && (await page.locator("#previewBadge").textContent()).includes("与文件一致"), await page.locator("#saveState").textContent() + " / " + await page.locator("#previewBadge").textContent());
 
-    /* ⑧ 新建声明页并自动登记到流程 */
+    /* ⑧ 文件在别处改过：保存被拒（409），不覆盖别人的改动 */
+    fs.writeFileSync(页文件, 盘.replace("</body>", "<!-- 别处改过 -->\n</body>"), "utf8");
+    await 行({ hasText: "零代码改过的文字" }).click(); await sleep(250);
+    await page.click('[data-tab="content"]');
+    await page.fill("#pText", "第二次改的文字");
+    await waitPreview(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("第二次改的文字"); });
+    const [resp2] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }),
+      page.click("#btnSave"),
+    ]);
+    const j2 = await resp2.json();
+    await sleep(300);
+    const 盘2 = fs.readFileSync(页文件, "utf8");
+    check("文件在别处改过时保存被拒（409），磁盘上的改动原样保留", resp2.status() === 409 && j2.ok === false && 盘2.includes("别处改过") && !盘2.includes("第二次改的文字"), resp2.status() + " " + JSON.stringify(j2));
+    check("拼页面说明原因，并问要不要放弃修改重新载入", (await page.locator("#status").textContent()).includes("别处改过") && (await page.locator(".wb-dialog .wb-dialog__title").allTextContents()).some((t) => t.includes("文件在别处改过了")), await page.locator("#status").textContent());
+    await page.locator('.wb-dialog [data-act="cancel"]').first().click().catch(() => {});
+    await sleep(200);
+    fs.writeFileSync(页文件, 盘, "utf8");
+
+    /* ⑨ 新建 HTML 页（和 CLI new-page 同一份骨架）并登记到流程 */
     await page.click("#btnNewPage");
     await page.waitForFunction(() => !document.getElementById("btnCreate").disabled, null, { timeout: 15000 });
     await page.fill("#newName", "验收新页");
-    const [resp2] = await Promise.all([
+    const [resp3] = await Promise.all([
       page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }),
       page.click("#btnCreate"),
     ]);
-    const created = await resp2.json();
-    await page.waitForFunction(() => document.getElementById("status").textContent.includes("已创建") || document.getElementById("status").textContent.includes("失败"), null, { timeout: 15000 }).catch(() => {});
-    await sleep(300);
+    const created = await resp3.json();
+    await waitPreview(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("把页面内容写在这里"); }, 15000);
     const manifest = fs.readFileSync(path.join(WORK, "页面清单.js"), "utf8");
-    check("新建页面并登记到清单", created.ok === true && manifest.includes("验收新页") && fs.existsSync(path.join(WORK, "原型/验收新页.page.js")),
-      created.错误 || await page.locator("#status").textContent());
+    const 新页文件 = path.join(WORK, "原型/验收新页.html");
+    const 新页文 = fs.existsSync(新页文件) ? fs.readFileSync(新页文件, "utf8") : "";
+    check("新建页面：写成 HTML（和 CLI new-page 同一份骨架）并登记到清单", created.ok === true && 新页文 === 骨架.占位页({ 名称: "验收新页", 尺寸: "1440x900" }) && manifest.includes("验收新页"), created.错误 || 新页文.slice(0, 120));
+    check("新建页面：登记后的清单还能按数据读出来（不用执行）", JS对象.读取(manifest, "画布清单").ok);
+    const 索引文 = fs.readFileSync(path.join(WORK, "页面索引.js"), "utf8");
+    check("新建页面：页面索引里多了这一页（名称 / 宽高 / 40 位指纹），别的记录一字不动", /"原型\/验收新页\.html": \{ 名称: "验收新页", 宽: 1440, 高: 900, 指纹: "[0-9a-f]{40}"/.test(索引文) && 索引文.includes('状态: { "done": "完成态" }') && 索引文.split("\n").filter((l) => l.includes('"组件: [')).length === (原文 && fs.readFileSync(path.join(path.resolve(__dirname, "../assets/template"), "页面索引.js"), "utf8").split("\n").filter((l) => l.includes('"组件: [')).length), 索引文.split("\n").filter((l) => l.includes("示例-首页") || l.includes("验收新页")).join(" | "));
+    check("新建后直接进入这一页的编辑", (await page.inputValue("#pageSelect")) === "原型/验收新页.html" && (await previewText(page)).includes("把页面内容写在这里"));
+    const 没改就存 = await (async () => { const before = fs.readFileSync(新页文件, "utf8"); await page.click("#btnSave"); await sleep(600); return fs.readFileSync(新页文件, "utf8") === before; })();
+    check("没有改动时保存不碰文件", 没改就存);
 
-    /* ⑨ 同名页面不覆盖 */
-    await page.waitForFunction(() => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("验收新页"); }, null, { timeout: 15000 }).catch(() => {});
+    /* ⑩ 同名页面不覆盖 */
     await page.click("#btnNewPage");
     await page.waitForFunction(() => !document.getElementById("btnCreate").disabled, null, { timeout: 15000 });
     await page.fill("#newName", "验收新页");
     await page.click("#btnCreate");
     await sleep(500);
     const dupErr = await page.locator("#newError").textContent();
-    check("同名页面被拒绝（不覆盖）", dupErr.includes("同名") || dupErr.includes("已经"), dupErr);
+    check("同名页面被拒绝（不覆盖）", dupErr.includes("同名"), dupErr);
     await page.click("#btnCancelNew");
 
     check("全程无未捕获错误", errors.length === 0, errors.slice(0, 3).join("；"));

@@ -1,0 +1,20 @@
+{
+  "标签": "x-steps",
+  "分类": "模式",
+  "描述": "步骤条 / 审批进度。",
+  "属性规则": {
+    "src": { "类型": "string", "说明": "数据块（#数据块的 id），内容是 [{ title, desc, state }]", "必填": true },
+    "direction": { "类型": "enum", "说明": "竖排还是横排", "选项": ["vertical", "horizontal"], "默认": "vertical" }
+  },
+  "插槽": [],
+  "数据": {
+    "类型": "数组",
+    "字段": {
+      "title": { "类型": "string", "说明": "步骤名", "必填": true },
+      "desc": { "类型": "string", "说明": "说明（时间、处理人），可省" },
+      "state": { "类型": "enum", "说明": "状态；不写按 todo", "选项": ["done", "current", "todo"] }
+    }
+  },
+  "可调项": ["direction"],
+  "用法": "<x-steps src=\"#审批进度\" direction=\"horizontal\" data-note=\"审批进度\"></x-steps>\n<script type=\"application/json\" id=\"审批进度\">\n[\n  { \"title\": \"提交申请\", \"state\": \"done\" },\n  { \"title\": \"部门审批\", \"state\": \"current\" },\n  { \"title\": \"财务审批\", \"state\": \"todo\" },\n  { \"title\": \"归档\", \"state\": \"todo\" }\n]\n</script>"
+}

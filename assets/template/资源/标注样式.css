@@ -1,0 +1,41 @@
+/* 标注样式：标注/ 下的标注文件共用这一份（标注文件里只写「标注内容」数据块）。
+   画布模式（?canvas=1）：宽度铺满画布卡，高度随内容，画布会自动测量。
+   改色带、字号的默认值请改这里和 标注渲染.js 里的对应常量，不要在各标注文件里另写 <style>。 */
+:root{
+  --page-bg:#F5F5F5;
+  --band-yellow:#D8EB91;
+  --band-teal:#16D5B5;
+  --ink:#1F2327;
+  --teal-ink:#0B3F39;
+  --font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:var(--page-bg)}
+body{
+  font-family:var(--font-family);
+  color:var(--ink);
+  -webkit-font-smoothing:antialiased;
+  padding:24px 0;
+}
+/* 画布模式（?canvas=1）：宽度铺满画布卡，高度随内容 —— 画布会自动测量 */
+html.canvas-mode,html.canvas-mode body{height:auto;min-height:0}
+html.canvas-mode body{padding:0;overflow:hidden}
+html.canvas-mode .annot-page{width:100%;min-height:0}
+/* 截图高度提示写在标签页标题里（见 标注渲染.js），不在页面上留痕 */
+.annot-page{
+  width:min(1440px, calc(100vw - 48px));
+  margin:0 auto;
+  background:var(--band-yellow);
+}
+/* 色带：底色、字色、字号由标注文件的「标注内容」逐块指定；不写字号就是这里的 14 号、行高 22 */
+.ann{
+  padding:15px 18px 17px;
+  font-size:14px;
+  line-height:22px;
+}
+.ann p{margin:0;text-align:justify}
+.ann .sec{font-weight:700;margin-top:6px}
+.ann .sec:first-child{margin-top:0}
+.ann strong{font-weight:700}
+/* 行首编号的占位宽（按 14 号字给）；字号变大时由渲染程序按比例改 */
+.ann .num{display:inline-block;min-width:17px}

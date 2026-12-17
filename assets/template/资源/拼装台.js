@@ -328,7 +328,7 @@
       box.appendChild(end);
     } else {
       var btn = T.el("button", "step-after__btn" + (p.箭头 ? "" : " is-empty")); btn.type = "button";
-      btn.title = p.箭头 ? "连线文字：" + p.箭头 + "（点一下修改）" : "点一下写连线文字（不写也能连）";
+      btn.title = p.箭头 ? "连线文字：" + p.箭头 + "（点一下修改）" : "点一下写连线文字（不写就不连线，下一页另起一行）";
       btn.innerHTML = 图标("arrowRight", 12) + "<span></span>";
       btn.querySelector("span").textContent = p.箭头 || "写连线文字";
       if (p.箭头文字色) btn.style.color = p.箭头文字色;

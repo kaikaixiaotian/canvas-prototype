@@ -5,7 +5,7 @@
      │                     mkdir -p "$DATA_DIR"、前台 exec node "site/资源/本地服务.js"；
      │                     不装东西、不构建（写法对齐 zcode-site 技能的 templates/node.sh）
      └── site/             运行需要的文件（本地服务的站点根就是它，/ 直接回 index.html）
-         ├── index.html、页面索引.js、页面清单.js
+         ├── index.html、页面索引.js、页面清单.js、页面改动.js（有才带）
          └── 原型/、标注/、资源/、快照/、笔记/（不含 笔记/_同步/）
    排除（任意层级都生效）：out/、启动器（*.vbs、*.bat）、.zcode-site/、.mimosa/、_同步/、
    node_modules/、以 . 开头的文件和文件夹（.git、.DS_Store、.env* 一类）、Thumbs.db。
@@ -25,8 +25,8 @@ const 限制 = {
   深度: 32,
 };
 
-/* site/ 里放的东西：项目根下的文件和目录（白名单） */
-const 根文件 = ["index.html", "页面索引.js", "页面清单.js"];
+/* site/ 里放的东西：项目根下的文件和目录（白名单）；页面改动.js 没有不强求（没人在拼页面里改过就没有） */
+const 根文件 = ["index.html", "页面索引.js", "页面清单.js", "页面改动.js"];
 const 根目录 = ["原型", "标注", "资源", "快照", "笔记", "构建"];
 
 /* 排除的目录名（任意层级）和文件名模式 */

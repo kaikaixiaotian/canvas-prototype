@@ -1,0 +1,27 @@
+{
+  "标签": "x-table",
+  "分类": "模式",
+  "描述": "数据表格：列和行都放在数据块里。",
+  "属性规则": {
+    "src": { "类型": "string", "说明": "数据块（#数据块的 id），内容是 { columns, rows }", "必填": true },
+    "empty": { "类型": "string", "说明": "没有行时显示的文字", "默认": "暂无数据" }
+  },
+  "插槽": [],
+  "数据": {
+    "类型": "对象",
+    "字段": {
+      "columns": {
+        "类型": "数组", "说明": "列", "必填": true,
+        "字段": {
+          "title": { "类型": "string", "说明": "表头文字", "必填": true },
+          "key": { "类型": "string", "说明": "对应行里的键", "必填": true },
+          "width": { "类型": "number", "说明": "列宽（像素），可省" },
+          "align": { "类型": "enum", "说明": "对齐；不写靠左", "选项": ["left", "center", "right"] }
+        }
+      },
+      "rows": { "类型": "数组", "说明": "行；每一行是对象，键是 columns 里的 key，值里可以写 HTML", "必填": true }
+    }
+  },
+  "可调项": ["empty"],
+  "用法": "<x-table src=\"#申请列表\" data-note=\"申请列表\"></x-table>\n<script type=\"application/json\" id=\"申请列表\">\n{\n  \"columns\": [\n    { \"title\": \"申请人\", \"key\": \"name\" },\n    { \"title\": \"金额\", \"key\": \"amount\", \"align\": \"right\" },\n    { \"title\": \"状态\", \"key\": \"state\" }\n  ],\n  \"rows\": [\n    { \"name\": \"张明\", \"amount\": \"3,200\", \"state\": \"<span class=\\\"tag tag--warning\\\">待审批</span>\" },\n    { \"name\": \"李红\", \"amount\": \"860\", \"state\": \"<span class=\\\"tag tag--success\\\">已通过</span>\" }\n  ]\n}\n</script>"
+}

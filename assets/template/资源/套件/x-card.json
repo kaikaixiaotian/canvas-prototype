@@ -1,0 +1,15 @@
+{
+  "标签": "x-card",
+  "分类": "模式",
+  "描述": "卡片：可选的标题和标题右侧操作，加内容区。",
+  "属性规则": {
+    "title": { "类型": "string", "说明": "卡片标题；不写就没有标题栏", "默认": "" },
+    "compact": { "类型": "boolean", "说明": "紧凑档：内边距小一档", "默认": false }
+  },
+  "插槽": [
+    { "名称": "", "说明": "卡片内容" },
+    { "名称": "actions", "说明": "标题右侧的操作（图标按钮、「查看全部」链接）" }
+  ],
+  "可调项": ["title", "compact"],
+  "用法": "<x-card title=\"最近申请\" data-note=\"recent\">\n  <x-table src=\"#最近申请\"></x-table>\n  <button slot=\"actions\" class=\"btn btn--ghost btn--sm\" data-go=\"采购申请列表\">查看全部</button>\n</x-card>"
+}

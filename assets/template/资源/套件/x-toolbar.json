@@ -1,0 +1,12 @@
+{
+  "标签": "x-toolbar",
+  "分类": "模式",
+  "描述": "工具条：左边放筛选、搜索，右边放按钮。",
+  "属性规则": {},
+  "插槽": [
+    { "名称": "", "说明": "左边的筛选条件和搜索框" },
+    { "名称": "actions", "说明": "右边的按钮" }
+  ],
+  "可调项": [],
+  "用法": "<x-toolbar>\n  <select class=\"select\"><option>全部状态</option><option>待审批</option></select>\n  <input class=\"input\" placeholder=\"搜索申请人\" />\n  <button slot=\"actions\" class=\"btn btn--secondary\">导出</button>\n</x-toolbar>"
+}

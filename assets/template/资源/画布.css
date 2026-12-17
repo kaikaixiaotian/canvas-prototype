@@ -164,6 +164,26 @@
     color: var(--accent);
     opacity: 0.6;
   }
+  /* ===== 用户在拼页面里改过的页（2.3）：卡片一圈琥珀色细边 + 右上角「改过 N 处」角标，提醒改这个页面时保留用户的改动 ===== */
+  .canvas-el.is-user-edited .design-page {
+    box-shadow: 0 0 0 2px #d97706;
+  }
+  .page-edited {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #d97706;
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 16px;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.18);
+  }
 
   /* ===== group frame ===== */
   .group-frame {

@@ -13,6 +13,8 @@ img,svg{display:block}
 a{color:var(--brand);text-decoration:none}
 :focus-visible{outline:2px solid var(--brand);outline-offset:2px}   /* 键盘焦点可见 */
 [hidden]{display:none!important}
+/* —— 状态浮层：带 data-state="名称" 的元素默认不显示；地址带 ?scene=名称 时，基础.js 给同名的那一个加 data-state-on —— */
+[data-state]:not([data-state-on]){display:none}
 
 /* —— 滚动区：页面里要滚的区域统一用它（写 data-scroll 属性或 .scroll-area 类，任选其一）。
    滚动条样式由组件层在这里统一维护：Chrome/Edge 走 ::-webkit-scrollbar——6px 细滚动条、

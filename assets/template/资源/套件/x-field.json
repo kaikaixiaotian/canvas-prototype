@@ -1,0 +1,15 @@
+{
+  "标签": "x-field",
+  "分类": "模式",
+  "描述": "表单字段：标签、控件、说明。",
+  "属性规则": {
+    "label": { "类型": "string", "说明": "字段名", "默认": "" },
+    "hint": { "类型": "string", "说明": "控件下面的说明文字，可省", "默认": "" },
+    "required": { "类型": "boolean", "说明": "必填：字段名后面显示红色星号", "默认": false },
+    "span": { "类型": "number", "说明": "在 x-form 里占几列（1～4）", "默认": 1, "最小值": 1, "最大值": 4 }
+  },
+  "插槽": [{ "名称": "", "说明": "控件：基础.css 的 .input / .select / .textarea，或自己写的控件" }],
+  "免标识": true,
+  "可调项": ["label", "hint", "required", "span"],
+  "用法": "<x-field label=\"申请人\" required><input class=\"input\" value=\"张明\" /></x-field>"
+}

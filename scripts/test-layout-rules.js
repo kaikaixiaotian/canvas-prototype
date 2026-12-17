@@ -1,7 +1,7 @@
 /* §4.2 排版 / 连线 / 箭头文字规则测试（2.0 P0）：把 1.x 的隐性规则逐条变成断言，在旧引擎上必须全绿。
    用法：node scripts/test-layout-rules.js [--only rules,large-84,deep-tree,notes-demo] [--gpu]
    数据源：export-layout.js 的 openAndCollect（卡片 / 流程框 / 连线明细，全部世界坐标）。
-   覆盖映射见 docs/P0-基线与规格化.md。任何一条失败退出码 1。 */
+   每条断言前的说明就是规则本身（规则原先写在 2.0 的 P0 规格文档里，那份文档已归档、不再路由）。任何一条失败退出码 1。 */
 "use strict";
 const path = require("path");
 const { openAndCollect } = require("./export-layout.js");

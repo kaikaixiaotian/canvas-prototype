@@ -1,45 +1,47 @@
 /* 拼页面（零代码所见即所得搭建器）
-   布局：左侧「添加内容 / 页面结构」→ 中间真实页面画面（点哪块选哪块）→ 右侧中文属性面板。
+   布局：左侧「页面结构」→ 中间真实页面画面（点哪块选哪块）→ 右侧中文属性面板。
    设计原则：不懂代码也能用 —— 点选为主、下拉写「中文 · 原始名」、组件参数和元素属性全部交互化
    （选项按钮 / 开关 / 滑块 / 颜色板 / 图标选择 / 图片选择 / JSON 校验），不要求用户背字段。
-   保存走保注释写回；「保存并上画布」保存后选择流程登记进页面清单，再打开画布。 */
+   2.3 起页面是 HTML（原型/<名>.html）：
+   - 打开：资源/页面补丁.js 的 建模 把文件读成节点树（和原来声明页同一形状，属性面板照旧）；
+   - 预览：改完的页面文本交给本地服务暂存，iframe 按页面自己的地址取（../原型/x.html?__预览=<编号>），
+     相对路径、?scene= 都和真页面一样；文本里每个元素带 data-画布节点，点选协议见 资源/预览桥.js；
+   - 保存：差异 算出改了哪儿，本地服务按改动列表打补丁（资源/页面补丁.js 的 应用）——注释、缩进、
+     引号写法、没动过的字节原样保留；服务端同时把每条用户改动记进 页面改动.js，verify 据此核对有没有被覆盖。
+   2.4 拼装功能补齐：左边「添加内容」（常用内容 + 项目组件）点一下加、拖进画面按落点放（容器里 / 它后面），
+     页面结构里拖动排序，上移 / 下移 / 复制 / 删除，新增 / 删除状态浮层。结构改动也走同一份补丁：
+     老块原文本整段搬、新块按文件的缩进写，加进来的块记「新增」、删掉的块记「删除」。 */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var T = window.工作台, 图标 = T.图标, esc = T.转义;
+  var 补丁 = window.页面补丁;
   function el(tag, cls, text) { return T.el(tag, cls, text); }
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
   function say(text, isErr) { var e = $("status"); e.textContent = text; e.className = "status-chip" + (isErr ? " err" : ""); e.title = text; }
   function trim(v) { return String(v === undefined || v === null ? "" : v).trim(); }
 
   /* ---------- 状态 ---------- */
-  var def = null, sourceDef = null, currentFile = "", rawText = "", rawReady = Promise.resolve("");
+  var def = null, sourceDef = null, currentFile = "", rawText = "";
   var savedJSON = "";
   var selected = null, activeScene = "", currentTab = "content";
+  var sceneList = [];            /* 页面里写了 data-state 的元素：[{ 序号, 名称, 标题 }]（状态页 = 同一文件 + ?scene=） */
   var previewTimer = null, loadToken = 0, previewToken = 0, previewLoaded = false;
   var undoStack = [], redoStack = [], lastHistoryAt = 0, zoomFactor = 1;
-  var 拖路径 = null, 页面列表 = [], 新建状态 = null, 库拖动 = null;
+  var 页面列表 = [], 新建状态 = null;
+  var 库拖动 = null, 拖路径 = null, 套件顺序 = [];
 
   /* ---------- 基础工具 ---------- */
   function baseName(file) { return String(file || "").split("/").pop().replace(/\.(html|page\.js)$/i, ""); }
-  function activeRoot() { return !def ? null : activeScene ? (def.状态 && def.状态[activeScene] ? def.状态[activeScene].浮层 : null) : def.根; }
-  function basePath() { return activeScene ? [["状态", activeScene]] : []; }
+  function activeRoot() { return def ? def.根 : null; }
   function samePath(a, b) { return JSON.stringify(a || []) === JSON.stringify(b || []); }
   function locate(path) {
-    var node = activeRoot(), parentArray = null, index = 0, slotName = null;
-    (path || []).forEach(function (step) {
-      if (!node) return;
-      if (step[0] === "状态") { node = def && def.状态 && def.状态[step[1]] ? def.状态[step[1]].浮层 : null; parentArray = null; index = 0; slotName = null; return; }
-      if (step[0] === "子级") { parentArray = node.子级 || []; index = step[1]; node = (node.子级 || [])[index]; slotName = null; return; }
-      if (step[0] === "插槽") { parentArray = (node.插槽 || {})[step[1]] || []; index = step[2]; node = parentArray[index]; slotName = step[1]; }
-    });
-    return { node: node, parentArray: parentArray, index: index, slotName: slotName, path: path || [] };
+    var node = activeRoot();
+    (path || []).forEach(function (step) { node = node && step[0] === "子级" ? ((node.子级 || [])[step[1]] || null) : null; });
+    return { node: node, path: path || [] };
   }
-  function 同级路径(path, newIndex) {
-    var p = path.slice(), last = p[p.length - 1];
-    p[p.length - 1] = last[0] === "子级" ? ["子级", newIndex] : ["插槽", last[1], newIndex];
-    return p;
-  }
+  /* 同一层的第 newIndex 个：只换路径的最后一步 */
+  function 同级路径(path, newIndex) { var p = path.slice(); p[p.length - 1] = ["子级", newIndex]; return p; }
   var 标签名 = { div: "容器", span: "文字", h1: "大标题", h2: "小标题", h3: "标题", h4: "小标题", p: "正文", button: "按钮", a: "链接", input: "输入框", textarea: "多行输入", select: "下拉框", img: "图片", hr: "分隔线", section: "区块", form: "表单", i: "图标", label: "标签", ul: "列表", li: "列表项", table: "表格", strong: "加粗文字", b: "加粗文字" };
   function nodeDisplayName(node) {
     if (!node) return "空内容";
@@ -63,9 +65,6 @@
     if (!node || typeof node !== "object") return;
     fn(node, path || []);
     if (Array.isArray(node.子级)) node.子级.forEach(function (c, i) { walk(c, fn, (path || []).concat([["子级", i]])); });
-    if (node.插槽 && typeof node.插槽 === "object") Object.keys(node.插槽).forEach(function (s) {
-      (node.插槽[s] || []).forEach(function (c, i) { walk(c, fn, (path || []).concat([["插槽", s, i]])); });
-    });
   }
   /* 节点里可编辑的那段文字：节点自身有 文本 就用它；否则找子级里的第一段纯文字（例如按钮里的字） */
   function 文本目标(node) {
@@ -80,8 +79,22 @@
     return null;
   }
   function 组件信息(node) { return node && node.组件 && window.组件登记 ? window.组件登记[node.组件] || null : null; }
-  var 叶子标签 = { button: 1, a: 1, span: 1, p: 1, h1: 1, h2: 1, h3: 1, h4: 1, label: 1, i: 1, img: 1, input: 1, textarea: 1, hr: 1, select: 1 };
-  function 有子容器(node) { return !!node && (!!node.组件 || !!(node.标签 && !叶子标签[node.标签] && node.文本 === undefined)); }
+  function 是隐藏的(node) { return !!(node && node.属性 && node.属性.hidden === "true"); }
+  /* 纯文字节点（一段文字）没有标签，带不了属性 / 样式 / 笔记标识：这些要选它外面那一块来改 */
+  function 是纯文字(node) { return !!node && node.文本 !== undefined && !node.标签 && !node.组件; }
+  var 叶子标签 = { button: 1, a: 1, span: 1, p: 1, h1: 1, h2: 1, h3: 1, h4: 1, label: 1, i: 1, img: 1, input: 1, textarea: 1, hr: 1, select: 1, b: 1, strong: 1, em: 1, small: 1 };
+  /* 组件的插槽（登记表 / 资源/套件/<标签>.json 里的 插槽）：[{ 名称, 说明 }]，名称空的是默认插槽 */
+  function 插槽列表(node) {
+    var entry = 组件信息(node), list = entry && Array.isArray(entry.插槽) ? entry.插槽 : [];
+    return list.map(function (s) { return { 名称: (s && s.名称) || "", 说明: (s && s.说明) || "" }; });
+  }
+  /* 这一块里能不能放别的内容：有插槽的组件、不是叶子的普通标签。按钮、文字、图片这些放了也没处显示 */
+  function 有子容器(node) {
+    if (!node) return false;
+    if (node.组件) return 插槽列表(node).length > 0;
+    if (!node.标签 || 叶子标签[node.标签] || (window.页面分词 && window.页面分词.VOID.has(node.标签))) return false;
+    return true;
+  }
 
   /* ---------- 属性 / 参数写入 ---------- */
   function 清理空属性(node) { if (node.属性 && typeof node.属性 === "object" && !Object.keys(node.属性).length) delete node.属性; }
@@ -114,11 +127,10 @@
     var text = from.pop();
     var oldSel = selected;
     def = JSON.parse(text);
-    savedJSON = savedJSON; /* 不变 */
     selected = null;
-    if (oldSel && locate(oldSel.path).node) selected = { node: locate(oldSel.path).node, parentArray: locate(oldSel.path).parentArray, index: locate(oldSel.path).index, slotName: oldSel.slotName, path: oldSel.path };
+    if (oldSel && locate(oldSel.path).node) selected = { node: locate(oldSel.path).node, path: oldSel.path };
     toast("已" + (to === undoStack ? "重做" : "撤销") + "上一步");
-    renderAll(); previewNow(false);
+    同步状态(); renderAll(); previewNow(false);
   }
   function toast(text, type) { T.提示(text, type); }
 
@@ -126,14 +138,35 @@
   function afterEdit(opts) {
     opts = opts || {};
     updateDirty();
+    同步状态();
     renderBreadcrumb();
     renderOutline();
-    if (opts.scenes) renderSceneTabs();
     if (selected) { renderNodeHeader(); renderTabs(); }
     renderLint();
     schedulePreview();
     if (opts.inspector && selected) renderTabPanel();
     else if (!selected && opts.inspector) fillPagePanel();
+  }
+  /* 状态浮层列表跟着节点树走（新增 / 删除状态浮层、删掉带 data-state 的块都会变）：标题取 html[data-page-states] 里写的 */
+  function 状态标题表() {
+    var m = {};
+    String((def && def.状态表) || "").split(",").forEach(function (s) { var i = s.indexOf("="); if (i > 0) m[s.slice(0, i).trim()] = s.slice(i + 1).trim(); });
+    return m;
+  }
+  function 取状态列表() {
+    var out = [], 表 = 状态标题表();
+    if (def) walk(def.根, function (node) {
+      var key = node && node.属性 && node.属性["data-state"];
+      if (key && !out.some(function (s) { return s.名称 === key; })) out.push({ 序号: node.源, 名称: key, 标题: 表[key] || key });
+    });
+    return out;
+  }
+  function 同步状态() {
+    var 名 = function (l) { return l.map(function (s) { return [s.名称, s.标题]; }); };
+    var next = 取状态列表(), 变 = JSON.stringify(名(next)) !== JSON.stringify(名(sceneList));
+    sceneList = next;
+    if (变) renderSceneTabs();
+    if (!$("pagePanel").hidden) renderSceneList();
   }
 
   /* ---------- 预览（所见即所得） ---------- */
@@ -150,11 +183,25 @@
     $("previewBadge").textContent = "更新中…"; $("previewBadge").className = "preview-badge loading";
     previewTimer = setTimeout(function () { previewNow(false); }, 260);
   }
+  /* 改动列表（和保存时发给服务端的是同一份） */
+  function 当前改动() { return def && sourceDef ? 补丁.差异(sourceDef, def) : []; }
+  /* 当前画面文本 = 打开时的文件 + 改动 */
+  function 当前文本() {
+    var ops = 当前改动();
+    var out = ops.length ? 补丁.应用(rawText, ops) : { ok: true, 文本: rawText, 错误: "" };
+    out.ops = ops;
+    return out;
+  }
   function previewNow(blocking) {
     if (!def || !currentFile) return;
     var token = ++previewToken;
-    try { sessionStorage.setItem("画布页面预览:../" + currentFile, JSON.stringify(def)); }
-    catch (err) { say("浏览器不允许写入即时预览数据：" + err.message, true); return; }
+    var got = 当前文本();
+    if (!got.ok) {
+      $("previewLoading").hidden = true;
+      $("previewBadge").textContent = "预览不了：" + got.错误; $("previewBadge").className = "preview-badge stale";
+      return;
+    }
+    var 文本 = 补丁.预览(got.文本, 补丁.路径表(def));
     if (blocking || !previewLoaded) {
       $("previewLoading").hidden = false;
       $("previewBadge").textContent = "正在准备画面…"; $("previewBadge").className = "preview-badge loading";
@@ -170,8 +217,19 @@
       $("previewBadge").className = "preview-badge" + (isDirty() ? " stale" : "");
       fitCanvas(); highlight(); 装预览拖放();
     };
-    var url = "../资源/声明页.html?预览=1&页=" + encodeURIComponent("../" + currentFile) + (activeScene ? "&scene=" + encodeURIComponent(activeScene) : "") + "&t=" + Date.now();
-    fr.src = url;
+    /* 没保存的文本交给本地服务暂存，预览按页面自己的地址取（见 资源/本地服务.js 的 预览暂存） */
+    fetch("/api/canvas/preview", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": 取页面令牌() }, body: JSON.stringify({ 文件: currentFile, 内容: 文本 }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (token !== previewToken) return;
+        if (!j || !j.ok) throw new Error((j && j.错误) || "暂存失败");
+        fr.src = "../" + encodeURI(currentFile) + "?__预览=" + encodeURIComponent(j.编号) + (activeScene ? "&scene=" + encodeURIComponent(activeScene) : "") + "&t=" + Date.now();
+      })
+      .catch(function (err) {
+        if (token !== previewToken) return;
+        $("previewLoading").hidden = true;
+        $("previewBadge").textContent = "预览失败：" + err.message; $("previewBadge").className = "preview-badge stale";
+      });
   }
   function fitCanvas() {
     if (!def) return;
@@ -198,15 +256,36 @@
     else { 自动缩放 = true; fitCanvas(); }
   }
 
+  /* ---------- 套件组件的元数据 ---------- */
+  /* 套件组件（x-row、x-card…）的参数规则、插槽、描述写在 资源/套件/<标签>.json 里，不在项目的登记表.js 里：
+     读进来并进 window.组件登记，属性面板和页面检查才认得它们。老项目没有套件目录就跳过。 */
+  function 载入套件登记() {
+    if (!window.fetch) return Promise.resolve();
+    var 读 = function (url) { return fetch(url, { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); };
+    return 读("套件/套件.json").then(function (idx) {
+      if (!idx || !Array.isArray(idx.组件)) return;
+      if (!window.组件登记) window.组件登记 = {};
+      套件顺序 = idx.组件.slice();
+      return Promise.all(idx.组件.map(function (tag) {
+        if (window.组件登记[tag]) return null;
+        return 读("套件/" + tag + ".json").then(function (meta) { if (meta && meta.标签 === tag) window.组件登记[tag] = meta; });
+      }));
+    });
+  }
+
   /* ---------- 页面下拉与载入 ---------- */
   function 索引页面() {
     var pages = (window.页面索引 && window.页面索引.页面) || {}, out = [];
     Object.keys(pages).forEach(function (file) {
-      if (!/\.page\.js$/i.test(file)) return;
+      if (!/\.html$/i.test(file)) return;
       out.push({ 文件: file, 名称: pages[file].名称 || baseName(file) });
     });
     out.sort(function (a, b) { return a.名称.localeCompare(b.名称, "zh-Hans-CN"); });
     return out;
+  }
+  function 有存量声明页() {
+    var pages = (window.页面索引 && window.页面索引.页面) || {};
+    return Object.keys(pages).some(function (file) { return /\.page\.js$/i.test(file); });
   }
   function populatePageSelect(wanted, list) {
     var sel = $("pageSelect"); sel.innerHTML = "";
@@ -218,42 +297,30 @@
     if (wanted && 页面列表.some(function (p) { return p.文件 === wanted; })) sel.value = wanted;
     return 页面列表;
   }
-  function markSources() {
-    if (window.页面写回) { try { window.页面写回.标记来源(def, "$"); window.页面写回.标记来源(sourceDef, "$"); } catch (err) { /* 忽略 */ } }
-  }
-  function loadScript(url) {
-    return new Promise(function (resolve, reject) {
-      var s = document.createElement("script"); s.src = url;
-      s.onload = function () { s.remove(); resolve(true); };
-      s.onerror = function () { s.remove(); reject(new Error("打不开页面文件：" + url)); };
-      document.head.appendChild(s);
-    });
-  }
+  function 建模(text) { return 补丁.建模(text, { 组件登记: window.组件登记 || {} }); }
   function loadPage(file, opts) {
     opts = opts || {};
     var token = ++loadToken;
     selected = null; activeScene = ""; currentTab = "content"; previewLoaded = false; zoomFactor = 1;
     $("pageSelect").value = file;
     say("正在读取页面…"); $("previewBadge").textContent = "正在载入"; $("previewBadge").className = "preview-badge loading";
-    var prev = window.画布页面;
-    loadScript("../" + encodeURI(file) + "?t=" + Date.now()).then(function () {
+    fetch("../" + encodeURI(file), { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("读不到页面文件：" + file);
+      return r.text();
+    }).then(function (text) {
       if (token !== loadToken) return;
-      var loaded = window.画布页面; window.画布页面 = prev;
-      if (!loaded || typeof loaded !== "object" || !loaded.根) throw new Error("这个文件里没有找到 window.画布页面 定义");
-      currentFile = file;
-      def = clone(loaded); sourceDef = clone(loaded); markSources();
+      var got = 建模(text);
+      if (!got.ok) throw new Error(got.错误);
+      currentFile = file; rawText = text;
+      def = got.def; sourceDef = clone(def); sceneList = got.状态;
       savedJSON = JSON.stringify(def);
-      rawText = ""; rawReady = Promise.resolve("");
-      if (window.画布本地服务 && window.画布本地服务.令牌) {
-        rawReady = fetch("../" + encodeURI(file), { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).catch(function () { return ""; })
-          .then(function (txt) { if (token === loadToken) rawText = txt; return txt; });
-      }
       undoStack = []; redoStack = []; lastHistoryAt = 0;
       renderAll(); previewNow(true);
       say("正在编辑「" + (def.名称 || baseName(file)) + "」：点画面里的任意一块就能修改");
     }).catch(function (err) {
       if (token !== loadToken) return;
-      window.画布页面 = prev;
+      def = null; sourceDef = null; currentFile = ""; rawText = ""; sceneList = [];
+      renderBreadcrumb(); renderOutline(); renderInspector(); updateDirty();
       say(err.message, true);
       if (!opts.noFallback && 页面列表.length > 1) {
         var tried = (opts.tried || []).concat([file]);
@@ -263,7 +330,6 @@
       T.提示(err.message, "err");
     });
   }
-  var 存在性提示 = {};
 
   /* 切换页面前确认是否放弃未保存的修改 */
   function guardDirty(action) {
@@ -279,64 +345,26 @@
   });
 
   /* ---------- 页面状态（底页 / 状态浮层） ---------- */
+  /* 状态浮层写在页面文件里（元素带 data-state），在页面结构里和别的块一样能点选修改；这里只是切换预览时带不带 ?scene= */
   function renderSceneTabs() {
     var bar = $("sceneBar"); bar.innerHTML = "";
     if (!def) return;
     var chips = [{ key: "", label: "底页", title: "整个页面（不带状态参数）" }];
-    Object.keys(def.状态 || {}).forEach(function (k) { chips.push({ key: k, label: "状态：" + k, title: "叠在底页上的浮层，地址带 ?scene=" + k }); });
+    sceneList.forEach(function (s) {
+      if (!chips.some(function (c) { return c.key === s.名称; })) chips.push({ key: s.名称, label: "状态：" + (s.标题 || s.名称), title: "地址带 ?scene=" + s.名称 + " 时多显示的浮层" });
+    });
     chips.forEach(function (c) {
       var b = el("button", "scene-chip" + (activeScene === c.key ? " active" : ""), c.label); b.type = "button"; b.title = c.title;
       b.setAttribute("role", "tab"); b.setAttribute("aria-selected", activeScene === c.key ? "true" : "false");
       b.onclick = function () { switchScene(c.key); };
       bar.appendChild(b);
     });
-    var add = el("button", "scene-chip scene-chip--add", "＋ 状态"); add.type = "button"; add.title = "新增一个状态浮层，例如「提交完成」";
-    add.onclick = addScene; bar.appendChild(add);
   }
-  function switchScene(name, keepSel) {
+  function switchScene(name) {
     if (!def) return;
-    if (name && !(def.状态 && def.状态[name])) return;
     activeScene = name || "";
-    if (!keepSel) { selected = null; previewLoaded = false; }
-    renderSceneTabs(); renderBreadcrumb(); renderOutline(); renderInspector(); previewNow(!keepSel);
-    if (!keepSel) say(activeScene ? "正在看状态「" + activeScene + "」：它叠在底页上；点底页可回到整页" : "正在看整个页面（底页）");
-  }
-  function addScene() {
-    if (!def) return;
-    T.输入("新增状态", "状态是叠在页面上的弹窗、提示层，例如「提交完成」「加载中」。起个看得懂的中文名就行。", {
-      标签: "状态名称", 值: "", 提示: "例如：提交完成", 最大长度: 20,
-      校验: function (v) {
-        var s = trim(v); if (!s) return "先给状态起个名字";
-        if (!/^[\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5\w-]{0,19}$/.test(s)) return "状态名只能用中文、字母、数字、短横线，最多 20 个字";
-        if (def.状态 && def.状态[s]) return "已经有同名状态了，换一个名字";
-        return "";
-      }
-    }, "创建状态").then(function (name) {
-      if (name === null) return;
-      var key = trim(name);
-      remember(true);
-      if (!def.状态) def.状态 = {};
-      def.状态[key] = { 浮层: { 标签: "div", 类: "modal-mask", 子级: [{ 标签: "div", 类: "modal", 子级: [{ 标签: "h2", 文本: "状态标题" }, { 标签: "p", 文本: "在这里写这个状态要显示的内容。" }] }] } };
-      activeScene = key; selected = null; previewLoaded = false;
-      var p = [["状态", key], ["子级", 0], ["子级", 0], ["子级", 0]];
-      renderAll();
-      selectPath(p, { tab: "content" });
-      previewNow(true);
-      setTimeout(function () { var t = $("pText"); if (t) { t.focus(); t.select(); } }, 120);
-      toast("已新增状态「" + key + "」，正在改它的标题文字", "ok");
-    });
-  }
-  function deleteScene(key) {
-    if (!def || !def.状态 || !def.状态[key]) return;
-    T.确认("删除状态「" + key + "」？", "这个状态里的浮层内容会一起删掉，底页不受影响。", "删除状态", true).then(function (ok) {
-      if (!ok) return;
-      remember(true);
-      delete def.状态[key];
-      if (!Object.keys(def.状态).length) delete def.状态;
-      if (activeScene === key) { activeScene = ""; selected = null; previewLoaded = false; }
-      renderAll(); previewNow(true);
-      toast("已删除状态「" + key + "」", "ok");
-    });
+    renderSceneTabs(); renderBreadcrumb(); renderSceneList(); previewNow(true);
+    say(activeScene ? "正在看状态「" + activeScene + "」：浮层和底页在同一个文件里，照常点选修改" : "正在看整个页面（底页）");
   }
 
   /* ---------- 右侧：页面设置（没选中任何块时） ---------- */
@@ -361,21 +389,77 @@
   }
   function renderSceneList() {
     var host = $("sceneList"); host.innerHTML = "";
-    var keys = Object.keys(def && def.状态 || {});
-    if (!keys.length) { var e = el("div", "wb-empty", "还没有状态。需要弹窗或完成提示时再加。" ); host.appendChild(e); return; }
-    keys.forEach(function (k) {
-      var row = el("div", "scene-row" + (activeScene === k ? " is-active" : ""));
+    if (!def) return;
+    if (!sceneList.length) { host.appendChild(el("div", "wb-empty", "页面里还没有状态浮层。")); return; }
+    sceneList.forEach(function (s) {
+      var row = el("div", "scene-row" + (activeScene === s.名称 ? " is-active" : ""));
       var txt = el("div"); txt.style.minWidth = "0"; txt.style.flex = "1";
-      txt.appendChild(el("div", "scene-row__name", "状态：" + k));
-      txt.appendChild(el("div", "scene-row__raw", "链接参数 ?scene=" + k + (activeScene === k ? "（正在看）" : "")));
+      txt.appendChild(el("div", "scene-row__name", "状态：" + (s.标题 || s.名称)));
+      txt.appendChild(el("div", "scene-row__raw", "链接参数 ?scene=" + s.名称 + (activeScene === s.名称 ? "（正在看）" : "")));
       row.appendChild(txt);
-      var edit = el("button", "text-btn", "去编辑"); edit.type = "button"; edit.onclick = function () { switchScene(k); };
-      var del = el("button", "text-btn text-btn--danger", "删除"); del.type = "button"; del.onclick = function () { deleteScene(k); };
-      row.appendChild(edit); row.appendChild(del); host.appendChild(row);
+      var edit = el("button", "text-btn", activeScene === s.名称 ? "回到底页" : "去看看"); edit.type = "button"; edit.onclick = function () { switchScene(activeScene === s.名称 ? "" : s.名称); };
+      row.appendChild(edit);
+      var del = el("button", "text-btn scene-row__del", "删除"); del.type = "button"; del.title = "删掉这个状态浮层（可以按 Ctrl+Z 撤销）"; del.onclick = function () { 删除状态(s.名称); };
+      row.appendChild(del); host.appendChild(row);
+    });
+  }
+  /* 新增状态浮层：写在 body 的最后（数据块之前），带 data-state；html 的 data-page-states 加上「名字=中文标题」 */
+  function 新增状态() {
+    if (!def) return;
+    var 已有 = 取状态列表().map(function (s) { return s.名称; });
+    var 标题框 = el("label", "wb-field");
+    标题框.appendChild(el("span", "wb-field__label", "显示给用户看的标题"));
+    var 标题 = el("input"); 标题.type = "text"; 标题.placeholder = "例如：提交成功"; 标题.maxLength = 40; 标题框.appendChild(标题);
+    T.对话框({
+      标题: "新增状态",
+      说明: "状态是叠在页面上的弹窗、完成提示，例如「提交完成」。链接地址带 ?scene=状态名 时显示它；写在同一个页面文件里，不用复制页面。",
+      输入: {
+        标签: "状态名称（链接里 ?scene= 后面写的名字）", 值: "", 提示: "例如：提交完成", 最大长度: 20,
+        校验: function (v) {
+          var s = trim(v); if (!s) return "先给状态起个名字";
+          if (!/^[\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5\w-]{0,19}$/.test(s)) return "状态名只能用中文、字母、数字、短横线，最多 20 个字";
+          if (已有.indexOf(s) >= 0) return "已经有同名状态了，换一个名字";
+          return "";
+        }
+      },
+      内容: 标题框, 确定文字: "创建状态"
+    }).then(function (name) {
+      if (name === null) return;
+      var key = trim(name), 标题文字 = trim(标题.value) || key;
+      remember(true);
+      var 表 = 状态标题表(); 表[key] = 标题文字;
+      def.状态表 = Object.keys(表).map(function (k) { return k + "=" + 表[k]; }).join(",");
+      if (!Array.isArray(def.根.子级)) def.根.子级 = [];
+      def.根.子级.push({ 组件: "x-dialog", 属性: { "data-state": key, id: key + "-dialog", title: 标题文字, width: "380" }, 子级: [
+        { 标签: "p", 文本: "在这里写这个状态要显示的内容。" },
+        { 标签: "div", 属性: { slot: "foot" }, 子级: [{ 标签: "button", 类: "btn btn--primary", 属性: { "data-close": key + "-dialog" }, 文本: "知道了" }] }
+      ] });
+      activeScene = key; selected = null; previewLoaded = false;
+      同步状态(); renderAll();
+      selectPath([["子级", def.根.子级.length - 1], ["子级", 0]], { tab: "content" });
+      previewNow(true);
+      setTimeout(function () { var t = $("pText"); if (t) { t.focus(); t.select(); } }, 120);
+      toast("已新增状态「" + key + "」，正在改它的内容文字", "ok");
+    });
+  }
+  function 删除状态(key) {
+    if (!def || !key) return;
+    T.确认("删除状态「" + key + "」？", "这个状态的浮层会一起删掉，底页不受影响。可以按 Ctrl+Z 撤销。", "删除状态", true).then(function (ok) {
+      if (!ok) return;
+      remember(true);
+      walk(def.根, function (node) {
+        var arr = node && node.子级; if (!arr) return;
+        for (var i = arr.length - 1; i >= 0; i -= 1) if (arr[i] && arr[i].属性 && arr[i].属性["data-state"] === key) arr.splice(i, 1);
+      });
+      var 表 = 状态标题表(); delete 表[key];
+      var 剩 = Object.keys(表).map(function (k) { return k + "=" + 表[k]; }).join(",");
+      if (剩) def.状态表 = 剩; else delete def.状态表;
+      if (activeScene === key) { activeScene = ""; selected = null; previewLoaded = false; }
+      同步状态(); renderAll(); previewNow(true);
+      toast("已删除状态「" + key + "」", "ok");
     });
   }
   function bindPagePanel() {
-    var nameTimer = null;
     $("pageName").addEventListener("input", function () {
       if (!def) return; if (!$("pageName")._hist) { remember(true); $("pageName")._hist = true; }
       var v = this.value; if (trim(v)) def.名称 = v; else delete def.名称;
@@ -401,7 +485,6 @@
         remember(true); def.尺寸 = w + "x" + h; updateDirty(); renderLint(); schedulePreview(); fitCanvas();
       });
     });
-    $("btnAddScene").onclick = addScene;
   }
   document.addEventListener("focusin", function (e) {
     if (e.target && e.target.id === "pageName") e.target._hist = false;
@@ -418,30 +501,26 @@
   }
   function renderBreadcrumb() {
     var host = $("breadcrumb"); host.innerHTML = "";
-    var rootBtn = el("button", "crumb crumb--root" + (!selected ? " current" : ""), activeScene ? "状态：" + activeScene : "页面");
+    var rootBtn = el("button", "crumb crumb--root" + (!selected ? " current" : ""), "页面");
     rootBtn.type = "button"; rootBtn.title = "回到页面设置（不选中任何内容）"; rootBtn.onclick = clearSelection; host.appendChild(rootBtn);
     if (!def) return;
     if (selected) {
-      var base = basePath(), cur = base.slice();
-      for (var i = base.length; i < selected.path.length; i++) {
+      var cur = [];
+      for (var i = 0; i < selected.path.length; i++) {
         cur = cur.concat([selected.path[i]]);
-        var loc = locate(cur), node = loc.node; if (!node) break;
-        var step = selected.path[i];
-        var sep = el("span", "crumb-sep", "›"); host.appendChild(sep);
-        var label = crumbText(node);
-        if (step[0] === "插槽") label = "插槽 " + step[1];
-        var b = el("button", "crumb" + (i === selected.path.length - 1 ? " current" : ""), label); b.type = "button"; b.title = nodeRawLabel(node) + " · " + nodeDisplayName(node);
+        var node = locate(cur).node; if (!node) break;
+        host.appendChild(el("span", "crumb-sep", "›"));
+        var b = el("button", "crumb" + (i === selected.path.length - 1 ? " current" : ""), crumbText(node)); b.type = "button"; b.title = nodeRawLabel(node) + " · " + nodeDisplayName(node);
         (function (path) { b.onclick = function () { selectPath(path); }; })(cur);
         host.appendChild(b);
       }
     }
-    if (activeScene && !selected) { host.appendChild(el("span", "crumb-sep", "›")); host.appendChild(el("span", "crumb current", "点浮层里的任意一块就能改它")); }
   }
   function selectPath(path, opts) {
     opts = opts || {};
     var loc = locate(path);
     if (!loc.node) { clearSelection(); return; }
-    selected = { node: loc.node, parentArray: loc.parentArray, index: loc.index, slotName: opts.slotName !== undefined ? opts.slotName : null, path: path };
+    selected = { node: loc.node, path: path };
     if (opts.tab) currentTab = opts.tab;
     renderBreadcrumb(); renderOutline(); renderInspector(); highlight();
     updateHint();
@@ -451,23 +530,104 @@
   }
   function updateHint() {
     var hint = $("selHint");
-    if (!def) { hint.textContent = "正在读取页面…"; return; }
-    if (!selected) { hint.textContent = "在画面里点一下要改的那一块；点空白处回到页面设置。"; return; }
-    var target = 找插入位置();
-    var where = target.mode === "child" ? "新内容会放进这一块里面" : target.mode === "slot" ? "新内容会放进插槽「" + target.slot + "」里" : "新内容会放在这一块后面";
-    hint.textContent = "已选中：" + nodeDisplayName(selected.node) + " · " + where + "。";
+    if (!def) { hint.textContent = "正在读取页面…"; 插入说明(); return; }
+    if (!selected) { hint.textContent = "在画面里点一下要改的那一块，或点左边「页面结构」里的一行；点空白处回到页面设置。"; 插入说明(); return; }
+    hint.textContent = "已选中：" + nodeDisplayName(selected.node) + "。" + (selected.path.length ? "左边「页面结构」里高亮的那一行就是它。" : "");
+    插入说明();
   }
-  function updateHintTargetLabel() { updateHint(); }
 
   /* 预览 iframe 里点了哪一块 */
   window.addEventListener("message", function (e) {
     var d = e.data; if (!d || typeof d.type !== "string") return;
     if (d.type !== "画布预览选中") return;
     if (!d.路径 || !d.路径.length) { clearSelection(); return; }
-    var p = d.路径[0];
-    if (p && p[0] === "状态" && p[1] !== activeScene) { activeScene = p[1]; renderSceneTabs(); renderSceneList(); }
     selectPath(d.路径);
   });
+
+  /* ---------- 显隐 ---------- */
+  function 切换显隐() {
+    if (!selected || !selected.path.length) return;
+    var node = selected.node, hidden = 是隐藏的(node);
+    remember(true);
+    写属性(node, "hidden", hidden ? "" : "true");
+    afterEdit({ inspector: true });
+    say((hidden ? "已重新显示「" : "已隐藏「") + nodeDisplayName(node) + "」（保存后生效）");
+  }
+
+  /* ---------- 加内容：落在哪、怎么放 ---------- */
+  /* 放进 node 里：有默认插槽（普通标签也算）就接在子级末尾；只有具名插槽的组件，放进 actions 插槽（没有就第一个），新内容带上 slot */
+  function 子级落点(node, path) {
+    var slots = 插槽列表(node), 有默认 = slots.some(function (s) { return !s.名称; });
+    if (!Array.isArray(node.子级)) node.子级 = [];
+    var slot = "";
+    if (node.组件 && !有默认) { var pick = slots.filter(function (s) { return s.名称 === "actions"; })[0] || slots[0]; slot = pick ? pick.名称 : ""; }
+    return { arr: node.子级, at: node.子级.length, path: path.concat([["子级", node.子级.length]]), slot: slot };
+  }
+  /* 放在 path 这一块的后面：同一层紧挨着；那一块在具名插槽里的话，新内容也进同一个插槽 */
+  function 兄弟落点(path) {
+    if (!path || !path.length) return null;
+    var node = locate(path).node, 父 = locate(path.slice(0, -1)).node;
+    if (!node || !父 || !Array.isArray(父.子级)) return null;
+    var i = path[path.length - 1][1], slot = (node.属性 && node.属性.slot) || "";
+    if (slot && (!父.组件 || !插槽列表(父).some(function (s) { return s.名称 === slot; }))) slot = "";
+    return { arr: 父.子级, at: i + 1, path: 同级路径(path, i + 1), slot: slot };
+  }
+  /* 没指定落点时的去处：页面主内容区（外壳 x-shell 里）的最后；没有外壳就接在 body 的最后 */
+  function 主内容落点() {
+    var root = activeRoot(), shell = null;
+    walk(root, function (node, path) { if (!shell && node && node.组件 === "x-shell") shell = { node: node, path: path }; });
+    if (shell && 有子容器(shell.node)) return 子级落点(shell.node, shell.path);
+    if (!Array.isArray(root.子级)) root.子级 = [];
+    return { arr: root.子级, at: root.子级.length, path: [["子级", root.子级.length]], slot: "" };
+  }
+  /* 选中这一块时点一下加内容会落在哪：容器 → 放进它里面；文字 / 按钮 → 放它后面；没选中 → 主内容区最后 */
+  function 找插入位置() {
+    if (selected && selected.node && selected.path) {
+      if (有子容器(selected.node)) return { 落点: 子级落点(selected.node, selected.path), 模式: "child" };
+      var sib = 兄弟落点(selected.path);
+      if (sib) return { 落点: sib, 模式: "sibling" };
+    }
+    return { 落点: 主内容落点(), 模式: "main" };
+  }
+  /* 把一块新内容放进落点，选中新块、焦点落到它的文字上 */
+  function 放入(落点, newNode, 说明) {
+    if (!def) { toast("请先打开或新建一个页面", "warn"); return null; }
+    remember(true);
+    if (落点.slot) 写属性(newNode, "slot", 落点.slot);
+    落点.arr.splice(落点.at, 0, newNode);
+    var loc = locate(落点.path);
+    selected = loc.node ? { node: loc.node, path: 落点.path } : null;
+    currentTab = "content";
+    afterEdit({ inspector: true });
+    say(说明 || "已加进页面，在右边改文字和外观");
+    var tt = 文本目标(newNode);
+    if (tt) setTimeout(function () { var t = $("pText"); if (t) { t.focus(); t.select(); } }, 80);
+    return selected;
+  }
+  function addNode(newNode, label) {
+    if (!def) { toast("请先打开或新建一个页面", "warn"); return; }
+    var t = 找插入位置();
+    var where = t.模式 === "sibling" ? "「" + nodeDisplayName(selected.node) + "」后面" : t.模式 === "child" ? "「" + nodeDisplayName(selected.node) + "」里面" + (t.落点.slot ? "的 " + t.落点.slot + " 插槽" : "") : "页面主内容区的最后";
+    放入(t.落点, newNode, "已把「" + label + "」加到" + where + "，在右边改文字和外观");
+  }
+  function addComponent(tag) {
+    if (!def) { toast("请先打开或新建一个页面", "warn"); return; }
+    var entry = (window.组件登记 && window.组件登记[tag]) || {};
+    var node = { 组件: tag }, attrs = 默认组件属性(tag);
+    if (Object.keys(attrs).length) node.属性 = attrs;
+    addNode(node, (entry.描述 || tag) + "（组件 " + tag + "）");
+  }
+  function 插入说明() {
+    var hint = $("addHint");
+    if (!hint) return;
+    if (!def) { hint.innerHTML = 图标("info", 13) + "<span>先打开或新建一个页面，再从这里添加内容。</span>"; return; }
+    if (!selected) { hint.innerHTML = 图标("info", 13) + "<span><b>直接拖</b>：把上面的内容拖到画面里想放的位置——拖到容器上会放进去，拖到文字或按钮上会放在它后面。点一下则会加到页面主内容区的最后。</span>"; return; }
+    var t = 找插入位置();
+    var txt = (t.模式 === "sibling" ? "现在选中了「" + nodeDisplayName(selected.node) + "」，点一下会加在它后面。"
+      : t.模式 === "child" ? "现在选中了「" + nodeDisplayName(selected.node) + "」，点一下会放进它里面" + (t.落点.slot ? "的 " + t.落点.slot + " 插槽" : "") + "。"
+      : "点一下会加到页面主内容区的最后。") + "也可以直接拖到画面里任意位置。";
+    hint.innerHTML = 图标("info", 13) + "<span>" + esc(txt) + "</span>";
+  }
 
   /* ---------- 左侧：常用内容 + 项目组件 ---------- */
   var 基础块 = [
@@ -484,15 +644,20 @@
     { 名称: "图标", 图标: "sparkle", 节点: { 标签: "i", 属性: { "data-icon": "arrow-right" } } },
     { 名称: "容器", 图标: "box", 节点: { 标签: "div", 类: "card", 子级: [{ 标签: "p", 文本: "容器里的内容" }] } }
   ];
+  /* 新加的组件先带上参数默认值：空串不写、开关不写（组件默认就是这样，写了反而成了显式属性），其余照组件登记的默认值 */
   function 默认组件属性(tag) {
     var entry = window.组件登记 && window.组件登记[tag], attrs = {};
-    if (entry && entry.属性规则) Object.keys(entry.属性规则).forEach(function (k) { var d = 规范规则(entry.属性规则[k]).默认; if (d !== undefined && d !== "") attrs[k] = String(d); });
+    if (entry && entry.属性规则) Object.keys(entry.属性规则).forEach(function (k) {
+      var r = 规范规则(entry.属性规则[k]), d = r.默认;
+      if (d === undefined || d === null || d === "" || r.类型 === "boolean") return;
+      attrs[k] = String(d);
+    });
     return attrs;
   }
   function buildLibrary() {
     var basics = $("basics"); basics.innerHTML = "";
     基础块.forEach(function (b) {
-      var btn = el("button", "basic-card"); btn.type = "button"; btn.dataset.search = (b.名称 + " " + b.标签).toLowerCase();
+      var btn = el("button", "basic-card"); btn.type = "button"; btn.dataset.search = (b.名称 + " " + (b.节点.标签 || "")).toLowerCase();
       btn.innerHTML = 图标(b.图标, 20) + "<span>" + esc(b.名称) + "</span>";
       btn.title = "拖进画面里想放的位置；也可以点一下，加到选中位置";
       btn.draggable = true;
@@ -506,26 +671,16 @@
       basics.appendChild(btn);
     });
     var pal = $("palette"); pal.innerHTML = "";
-    var reg = window.组件登记 || {};
-    var tags = Object.keys(reg);
+    var reg = window.组件登记 || {}, tags = 套件顺序.filter(function (t) { return reg[t]; }).concat(Object.keys(reg).filter(function (t) { return 套件顺序.indexOf(t) < 0; }));
     $("componentCount").textContent = tags.length ? tags.length + " 个可用 · 按住拖进画面" : "还没有组件";
     if (!tags.length) { pal.appendChild(el("div", "wb-empty", "项目里还没有登记组件。可以先用上面的常用内容搭页面。")); return; }
     tags.forEach(function (tag) {
       var entry = reg[tag] || {};
       var card = el("button", "comp-card"); card.type = "button"; card.draggable = true; card.dataset.search = ((entry.描述 || "") + " " + tag + " 组件").toLowerCase(); card.dataset.tag = tag;
-      var thumb = el("span", "comp-card__thumb");
-      var fr = document.createElement("iframe"); fr.tabIndex = -1; fr.title = ""; fr.setAttribute("aria-hidden", "true");
-      try {
-        var previewNode = entry.预览 || { 组件: tag, 属性: 默认组件属性(tag) };
-        var previewDef = previewNode && previewNode.根 ? previewNode : { 名称: "预览", 尺寸: "480x320", 根: previewNode };
-        var key = "../__组件预览__/" + tag + ".page.js";
-        sessionStorage.setItem("画布页面预览:" + key, JSON.stringify(previewDef));
-        fr.src = "../资源/声明页.html?预览=1&页=" + encodeURIComponent(key);
-      } catch (err) { /* 忽略 */ }
-      thumb.appendChild(fr); card.appendChild(thumb);
+      var thumb = el("span", "comp-card__thumb"); thumb.innerHTML = 图标("box", 18); card.appendChild(thumb);
       var text = el("span", "comp-card__text");
       text.appendChild(el("span", "comp-card__name", entry.描述 || tag));
-      text.appendChild(el("span", "comp-card__desc", "拖进画面，或点一下添加"));
+      text.appendChild(el("span", "comp-card__desc", (entry.分类 ? entry.分类 + " · " : "") + "拖进画面，或点一下添加"));
       text.appendChild(el("span", "comp-card__raw", "组件 · " + tag));
       card.appendChild(text);
       card.onclick = function () { addComponent(tag); };
@@ -560,6 +715,7 @@
       if (doc) Array.prototype.forEach.call(doc.querySelectorAll(".pb-drop-in,.pb-drop-after"), function (x) { x.classList.remove("pb-drop-in", "pb-drop-after"); });
     } catch (err) { /* 预览还没就绪 */ }
   }
+  /* 预览 iframe 每次重新载入都是新文档，拖放要在每次载入后装一遍 */
   function 装预览拖放() {
     var fr = $("preview"), doc = null;
     try { doc = fr.contentDocument; } catch (err) { doc = null; }
@@ -571,13 +727,13 @@
     (doc.head || doc.documentElement).appendChild(style);
     function 清() { Array.prototype.forEach.call(doc.querySelectorAll(".pb-drop-in,.pb-drop-after"), function (x) { x.classList.remove("pb-drop-in", "pb-drop-after"); }); }
     function 判(e) {
-      var el = e.target && e.target.closest ? e.target.closest("[data-画布节点]") : null;
-      if (!el) return null;
-      var path = null; try { path = JSON.parse(el.getAttribute("data-画布节点") || "[]"); } catch (err) { return null; }
+      var t = e.target && e.target.closest ? e.target.closest("[data-画布节点]") : null;
+      if (!t) return null;
+      var path = null; try { path = JSON.parse(t.getAttribute("data-画布节点") || "[]"); } catch (err) { return null; }
       var loc = locate(path); if (!loc || !loc.node) return null;
-      return { el: el, path: path, mode: 有子容器(loc.node) ? "in" : "after" };
+      return { el: t, path: path, mode: 有子容器(loc.node) ? "in" : "after" };
     }
-    doc.addEventListener("dragenter", function (e) { if (!库拖动) return; e.preventDefault(); var t = 判(e); if (t) { 清(); t.el.classList.add(t.mode === "in" ? "pb-drop-in" : "pb-drop-after"); } });
+    doc.addEventListener("dragenter", function (e) { if (!库拖动) return; e.preventDefault(); var t = 判(e); 清(); if (t) t.el.classList.add(t.mode === "in" ? "pb-drop-in" : "pb-drop-after"); });
     doc.addEventListener("dragover", function (e) {
       if (!库拖动) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
       var t = 判(e); 清(); if (t) t.el.classList.add(t.mode === "in" ? "pb-drop-in" : "pb-drop-after");
@@ -598,94 +754,17 @@
       var attrs = 默认组件属性(d.标签); if (Object.keys(attrs).length) node.属性 = attrs;
       label = d.名称 + "（组件 " + d.标签 + "）";
     } else { node = clone(d.节点); label = d.名称; }
-    if (!hit) { addNode(node, label); return; }
-    if (hit.path[0] && hit.path[0][0] === "状态" && hit.path[0][1] !== activeScene) { activeScene = hit.path[0][1]; renderSceneTabs(); renderSceneList(); }
-    var loc = locate(hit.path);
-    if (!loc || !loc.node) { addNode(node, label); return; }
-    var target;
-    if (hit.mode === "in" && 有子容器(loc.node)) {
-      var nd = loc.node;
-      if (!Array.isArray(nd.子级)) nd.子级 = [];
-      target = { mode: "child", arr: nd.子级, at: nd.子级.length, path: hit.path.concat([["子级", nd.子级.length]]) };
-    } else if (loc.parentArray) {
-      target = { mode: "sibling", arr: loc.parentArray, at: loc.index + 1, path: 同级路径(hit.path, loc.index + 1) };
-    } else {
-      var root = activeRoot();
-      if (!Array.isArray(root.子级)) root.子级 = [];
-      target = { mode: "child", arr: root.子级, at: root.子级.length, path: basePath().concat([["子级", root.子级.length]]) };
+    var 落点 = null, 说明 = "已把「" + label + "」加到页面主内容区的最后，在右边改文字和外观";
+    var loc = hit ? locate(hit.path) : null;
+    if (loc && loc.node && hit.mode === "in" && 有子容器(loc.node) && hit.path.length) {
+      落点 = 子级落点(loc.node, hit.path);
+      说明 = "已把「" + label + "」放进「" + nodeDisplayName(loc.node) + "」里面，在右边改文字和外观";
+    } else if (loc && loc.node && hit.mode === "after") {
+      落点 = 兄弟落点(hit.path);
+      if (落点) 说明 = "已把「" + label + "」放在「" + nodeDisplayName(loc.node) + "」后面，在右边改文字和外观";
     }
-    remember(true);
-    target.arr.splice(target.at, 0, node);
-    var nl = locate(target.path);
-    selected = { node: nl.node, parentArray: nl.parentArray, index: nl.index, slotName: nl.slotName, path: target.path };
-    currentTab = "content";
-    renderOutline(); renderBreadcrumb(); renderInspector(); updateDirty(); renderLint(); schedulePreview(); highlight(); updateHint(); 插入说明();
-    var where = hit.mode === "in" ? "「" + nodeDisplayName(loc.node) + "」里面" : "「" + nodeDisplayName(loc.node) + "」后面";
-    say("已把「" + label + "」放进" + where + "，在右边改文字和外观");
-    var tt = 文本目标(node);
-    if (tt) setTimeout(function () { var t = $("pText"); if (t) { t.focus(); t.select(); } }, 80);
-  }
-
-  /* ---------- 加一块内容：容器里追加；选中文字/按钮时放在它后面 ---------- */
-  function 找插入位置() {
-    var root = activeRoot();
-    if (!selected || !selected.node) return { mode: "child", path: basePath().concat([["子级", Array.isArray(root.子级) ? root.子级.length : 0]]) };
-    var node = selected.node;
-    if (有子容器(node)) {
-      if (node.组件 && selected.slotName && node.插槽 && Array.isArray(node.插槽[selected.slotName])) {
-        return { mode: "slot", slot: selected.slotName, path: selected.path.concat([["插槽", selected.slotName, node.插槽[selected.slotName].length]]) };
-      }
-      return { mode: "child", path: selected.path.concat([["子级", Array.isArray(node.子级) ? node.子级.length : 0]]) };
-    }
-    if (selected.parentArray) return { mode: "sibling", path: 同级路径(selected.path, selected.index + 1) };
-    return { mode: "child", path: basePath().concat([["子级", 0]]) };
-  }
-  function addNode(newNode, label) {
-    if (!def) { toast("请先打开或新建一个页面", "warn"); return; }
-    /* 先算插入位置（此时 selected 仍指向当前选中块） */
-    var target;
-    if (selected && selected.node && 有子容器(selected.node)) {
-      var nd = selected.node;
-      if (nd.组件 && selected.slotName && nd.插槽 && Array.isArray(nd.插槽[selected.slotName])) {
-        target = { mode: "slot", arr: nd.插槽[selected.slotName], at: nd.插槽[selected.slotName].length, path: selected.path.concat([["插槽", selected.slotName, nd.插槽[selected.slotName].length]]) };
-      } else {
-        if (!Array.isArray(nd.子级)) nd.子级 = [];
-        target = { mode: "child", arr: nd.子级, at: nd.子级.length, path: selected.path.concat([["子级", nd.子级.length]]) };
-      }
-    } else if (selected && selected.parentArray) {
-      target = { mode: "sibling", arr: selected.parentArray, at: selected.index + 1, path: 同级路径(selected.path, selected.index + 1) };
-    } else {
-      var root = activeRoot();
-      if (!Array.isArray(root.子级)) root.子级 = [];
-      target = { mode: "child", arr: root.子级, at: root.子级.length, path: basePath().concat([["子级", root.子级.length]]) };
-    }
-    remember(true);
-    target.arr.splice(target.at, 0, newNode);
-    var loc = locate(target.path);
-    selected = { node: loc.node, parentArray: loc.parentArray, index: loc.index, slotName: loc.slotName, path: target.path };
-    currentTab = "content";
-    renderOutline(); renderBreadcrumb(); renderInspector(); updateDirty(); renderLint(); schedulePreview(); highlight(); updateHint();
-    var where = target.mode === "slot" ? "插槽「" + target.slot + "」" : target.mode === "sibling" ? "选中块后面" : "当前容器里";
-    say("已把「" + label + "」加到" + where + "，在右边改文字和外观");
-    var tt = 文本目标(newNode);
-    if (tt) setTimeout(function () { var t = $("pText"); if (t) { t.focus(); t.select(); } }, 60);
-  }
-  function addComponent(tag) {
-    if (!def) { toast("请先打开或新建一个页面", "warn"); return; }
-    var entry = (window.组件登记 && window.组件登记[tag]) || {};
-    var node = { 组件: tag };
-    var attrs = 默认组件属性(tag); if (Object.keys(attrs).length) node.属性 = attrs;
-    addNode(node, (entry.描述 || tag) + "（组件 " + tag + "）");
-  }
-  function 插入说明() {
-    var hint = $("addHint");
-    if (!def) { hint.innerHTML = 图标("info", 13) + "<span>先打开或新建一个页面，再从这里添加内容。</span>"; return; }
-    if (!selected) { hint.innerHTML = 图标("info", 13) + "<span><b>直接拖</b>：把上面的内容拖到画面里想放的位置——拖到容器上会放进去，拖到文字或按钮上会放在它后面。点一下则会加到页面最下面。</span>"; return; }
-    var target = 找插入位置();
-    var txt = (target.mode === "slot" ? "现在选中了「" + nodeDisplayName(selected.node) + "」的插槽：" + target.slot + "，点一下会加到插槽里。"
-      : target.mode === "sibling" ? "现在选中了「" + nodeDisplayName(selected.node) + "」，点一下会加在它后面。"
-      : "现在选中了「" + nodeDisplayName(selected.node) + "」，点一下会放进它里面。") + "也可以直接拖到画面里任意位置。";
-    hint.innerHTML = 图标("info", 13) + "<span>" + esc(txt) + "</span>";
+    if (!落点) 落点 = 主内容落点();
+    放入(落点, node, 说明);
   }
 
   /* ---------- 页面结构大纲 ---------- */
@@ -693,104 +772,108 @@
     var host = $("outline"); host.innerHTML = "";
     if (!def) return;
     function addRow(node, path, depth) {
-      var loc = locate(path);
       var isRoot = depth === 0;
       var row = el("div", "outline-row" + (selected && samePath(selected.path, path) ? " sel" : ""));
       row.style.paddingLeft = (3 + depth * 12) + "px";
       row.dataset.path = JSON.stringify(path);
       var grip = el("span", "outline-row__drag"); grip.innerHTML = isRoot ? "" : 图标("drag", 13); row.appendChild(grip);
       var ic = el("span", "outline-row__icon"); ic.innerHTML = 图标(isRoot ? "page" : nodeIconName(node), 13); row.appendChild(ic);
-      var nameText = isRoot ? (activeScene ? "状态浮层（整块）" : "页面整体（根）") : nodeDisplayName(node);
+      var nameText = isRoot ? "页面整体" : nodeDisplayName(node);
       if (!isRoot && node.属性 && node.属性.id) nameText += " #" + node.属性.id;
       var nm = el("span", "outline-row__name", nameText); row.appendChild(nm);
-      row.appendChild(el("span", "outline-row__raw", isRoot ? "" : (node.组件 || node.标签 || "文字")));
+      var raw = el("span", "outline-row__raw", isRoot ? "" : (node.组件 || node.标签 || "文字"));
+      if (!isRoot && node.属性 && node.属性["data-state"]) raw.appendChild(el("span", "outline-row__tag", "状态 " + node.属性["data-state"]));
+      if (!isRoot && 是隐藏的(node)) raw.appendChild(el("span", "outline-row__tag outline-row__tag--muted", "隐藏"));
+      row.appendChild(raw);
       row.title = nodeRawLabel(node) + " · " + nameText;
       row.onclick = function () { selectPath(path); };
+      /* 拖动排序：只能拖到同一层的另一块前面 / 后面（跨层用右侧的上移 / 下移不行，先放进容器再加） */
       if (!isRoot) {
         row.draggable = true;
         row.ondragstart = function (e) { 拖路径 = path; row.classList.add("dragging"); if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", "outline"); } };
-        row.ondragend = function () { row.classList.remove("dragging"); 拖路径 = null; clearOutlineDrop(); };
+        row.ondragend = function () { row.classList.remove("dragging"); 拖路径 = null; 清大纲落点(); };
         row.ondragover = function (e) {
           if (!拖路径) return;
           e.preventDefault(); e.stopPropagation();
-          clearOutlineDrop();
-          var r = row.getBoundingClientRect(), before = e.clientY < r.top + r.height / 2;
-          row.classList.add(before ? "drop-before" : "drop-after");
+          清大纲落点();
+          var r = row.getBoundingClientRect();
+          row.classList.add(e.clientY < r.top + r.height / 2 ? "drop-before" : "drop-after");
         };
         row.ondrop = function (e) {
           if (!拖路径) return; e.preventDefault(); e.stopPropagation();
-          var before = row.classList.contains("drop-before"); clearOutlineDrop();
+          var before = row.classList.contains("drop-before"); 清大纲落点();
           大纲移动(拖路径, path, before);
         };
       }
       host.appendChild(row);
-      if (Array.isArray(node.子级)) node.子级.forEach(function (c, i) { addRow(c, path.concat([["子级", i]]), depth + 1); });
-      if (node.插槽 && typeof node.插槽 === "object") Object.keys(node.插槽).forEach(function (s) {
-        var sh = el("div", "outline-row"); sh.style.paddingLeft = (3 + (depth + 1) * 12) + "px"; sh.style.color = "var(--muted)"; sh.style.cursor = "default";
-        sh.appendChild(el("span", "outline-row__name", "插槽：" + s)); host.appendChild(sh);
-        (node.插槽[s] || []).forEach(function (c, i) { addRow(c, path.concat([["插槽", s, i]]), depth + 2); });
-      });
+      (node.子级 || []).forEach(function (c, i) { addRow(c, path.concat([["子级", i]]), depth + 1); });
     }
-    addRow(activeRoot(), basePath(), 0);
+    addRow(def.根, [], 0);
     updateHint();
   }
-  function clearOutlineDrop() { Array.prototype.forEach.call(document.querySelectorAll(".outline-row.drop-before,.outline-row.drop-after"), function (r) { r.classList.remove("drop-before", "drop-after"); }); }
+  function 清大纲落点() { Array.prototype.forEach.call(document.querySelectorAll(".outline-row.drop-before,.outline-row.drop-after"), function (r) { r.classList.remove("drop-before", "drop-after"); }); }
+  /* 选中块在父元素子级里的位置：{ 数组, 下标 }；选中的是页面整体或位置已经对不上时为 null */
+  function 选中位置() {
+    if (!selected || !selected.path || !selected.path.length) return null;
+    var 父 = locate(selected.path.slice(0, -1)).node, i = selected.path[selected.path.length - 1][1];
+    if (!父 || !Array.isArray(父.子级) || 父.子级[i] !== selected.node) return null;
+    return { arr: 父.子级, i: i };
+  }
   function 大纲移动(fromPath, toPath, before) {
     var from = locate(fromPath), to = locate(toPath);
-    if (!from.parentArray || from.parentArray !== to.parentArray || !to.parentArray) { toast("只能在同一层里拖动排序，或改用右侧的上移 / 下移", "warn"); return; }
-    var arr = to.parentArray; if (from.node === to.node) return;
-    var insert = to.index + (before ? 0 : 1);
+    var 同层 = fromPath.length && fromPath.length === toPath.length && samePath(fromPath.slice(0, -1), toPath.slice(0, -1));
+    if (!from.node || !to.node || !同层) { toast("只能在同一层里拖动排序；要放进别的容器，先选它再用右侧的按钮", "warn"); return; }
+    if (from.node === to.node) return;
+    var 父 = locate(fromPath.slice(0, -1)).node;
+    if (!父 || !Array.isArray(父.子级)) return;
+    var arr = 父.子级, i = fromPath[fromPath.length - 1][1], j = toPath[toPath.length - 1][1], insert = j + (before ? 0 : 1);
     remember(true);
-    arr.splice(from.index, 1);
-    if (from.index < insert) insert -= 1;
+    arr.splice(i, 1);
+    if (i < insert) insert -= 1;
     arr.splice(insert, 0, from.node);
-    var newPath = 同级路径(toPath, insert);
-    selectPath(newPath); updateDirty(); renderLint(); schedulePreview();
+    selectPath(同级路径(toPath, insert)); updateDirty(); renderLint(); schedulePreview();
     say("已调整顺序（保存后生效）");
   }
   function 上移下移(delta) {
-    if (!selected || !selected.parentArray) return;
-    var arr = selected.parentArray, i = selected.index, j = i + delta;
-    if (j < 0 || j >= arr.length) return;
+    var pos = 选中位置();
+    if (!pos) return;
+    var j = pos.i + delta;
+    if (j < 0 || j >= pos.arr.length) return;
     remember(true);
-    var tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
-    var newPath = 同级路径(selected.path, j);
-    selectPath(newPath); updateDirty(); renderLint(); schedulePreview();
+    var tmp = pos.arr[pos.i]; pos.arr[pos.i] = pos.arr[j]; pos.arr[j] = tmp;
+    selectPath(同级路径(selected.path, j)); updateDirty(); renderLint(); schedulePreview();
     say("已" + (delta < 0 ? "上移" : "下移") + "一位（保存后生效）");
   }
-  function 清掉备注(node) {
+  /* 复制出来的块是新内容：不带走原块的来源、笔记标识和编号（同一页面里不能重复） */
+  function 清掉身份(node) {
     if (!node || typeof node !== "object") return;
-    delete node.备注;
-    if (Array.isArray(node.子级)) node.子级.forEach(清掉备注);
-    if (node.插槽) Object.keys(node.插槽).forEach(function (k) { (node.插槽[k] || []).forEach(清掉备注); });
+    delete node.源; delete node.备注;
+    if (node.属性) { delete node.属性.id; if (!Object.keys(node.属性).length) delete node.属性; }
+    (node.子级 || []).forEach(清掉身份);
   }
   function 复制选中() {
-    if (!selected || !selected.parentArray) return;
+    var pos = 选中位置();
+    if (!pos) return;
     remember(true);
-    var copy = clone(selected.node); 清掉备注(copy);
-    var at = selected.index + 1;
-    selected.parentArray.splice(at, 0, copy);
-    var newPath = 同级路径(selected.path, at);
-    selectPath(newPath); updateDirty(); renderLint(); schedulePreview();
-    say("已复制一份放在后面（笔记标记已清空，避免重复；保存后生效）");
+    var copy = clone(selected.node); 清掉身份(copy);
+    pos.arr.splice(pos.i + 1, 0, copy);
+    selectPath(同级路径(selected.path, pos.i + 1)); updateDirty(); renderLint(); schedulePreview();
+    say("已复制一份放在后面（笔记标识、编号已清空，避免重复；保存后生效）");
   }
   function 删除选中() {
-    if (!selected || !selected.parentArray) return;
-    var name = nodeDisplayName(selected.node), arr = selected.parentArray, i = selected.index, path = selected.path;
-    var 父路径 = path.slice(0, -1);
+    var pos = 选中位置();
+    if (!pos) return;
+    var name = nodeDisplayName(selected.node), path = selected.path, 父路径 = path.slice(0, -1);
     remember(true);
-    arr.splice(i, 1);
-    var nextPath = null;
-    if (arr.length) nextPath = 同级路径(path, Math.min(i, arr.length - 1));
-    else if (父路径.length > basePath().length && locate(父路径).node) nextPath = 父路径;
-    var hadText = 文本目标(selected.node);
+    pos.arr.splice(pos.i, 1);
+    var nextPath = pos.arr.length ? 同级路径(path, Math.min(pos.i, pos.arr.length - 1)) : (父路径.length ? 父路径 : null);
     if (nextPath && locate(nextPath).node) selectPath(nextPath); else clearSelection();
     updateDirty(); renderLint(); schedulePreview();
-    toast("已删除「" + name + "」" + (hadText ? "" : "") + "，可以按 Ctrl+Z 撤销", "ok");
+    toast("已删除「" + name + "」，可以按 Ctrl+Z 撤销", "ok");
   }
 
   function renderAll() {
-    renderSceneTabs(); renderBreadcrumb(); renderOutline(); renderInspector(); renderLint(); updateDirty(); updateHint(); 插入说明();
+    renderSceneTabs(); renderBreadcrumb(); renderOutline(); renderInspector(); renderLint(); updateDirty(); updateHint();
   }
 
   /* ---------- 右侧面板：页面设置 / 选中块属性 ---------- */
@@ -806,23 +889,24 @@
     if (!selected || !selected.node) return;
     var node = selected.node;
     $("nodeIcon").innerHTML = 图标(nodeIconName(node), 22);
-    $("nodeKind").textContent = node.组件 ? "项目组件" : nodeDisplayName(node);
+    $("nodeKind").textContent = node.组件 ? "组件" : nodeDisplayName(node);
     $("nodeRaw").textContent = nodeRawLabel(node);
-    var names = [];
-    var base = basePath(), cur = base.slice();
-    if (activeScene) names.push("状态：" + activeScene);
-    for (var i = base.length; i < selected.path.length; i++) {
+    var names = [], cur = [];
+    for (var i = 0; i < selected.path.length; i++) {
       cur = cur.concat([selected.path[i]]);
       var n = locate(cur).node; if (!n) break;
       names.push(i === selected.path.length - 1 ? nodeDisplayName(n) : crumbText(n));
     }
-    $("nodePath").textContent = "位置：" + names.join(" › ");
+    $("nodePath").textContent = "位置：" + (names.length ? names.join(" › ") : "页面最外层（body）");
     $("nodePath").title = $("nodePath").textContent;
-    var canMove = !!selected.parentArray;
-    $("btnMoveUp").disabled = !canMove || selected.index <= 0;
-    $("btnMoveDown").disabled = !canMove || selected.index >= selected.parentArray.length - 1;
-    $("btnDup").disabled = !canMove;
-    $("btnDelete").disabled = !canMove;
+    var 是根 = !selected.path.length, hidden = 是隐藏的(node), pos = 选中位置();
+    $("btnMoveUp").disabled = !pos || pos.i <= 0;
+    $("btnMoveDown").disabled = !pos || pos.i >= pos.arr.length - 1;
+    $("btnDup").disabled = !pos;
+    $("btnDelete").disabled = !pos;
+    $("btnToggleHidden").hidden = 是根 || 是纯文字(node);
+    $("btnToggleHidden").innerHTML = 图标("eye", 14) + (hidden ? "显示" : "隐藏");
+    $("btnToggleHidden").title = hidden ? "去掉 hidden，这一块重新显示（保存后生效）" : "加上 hidden，这一块不显示（保存后生效）";
   }
   function renderTabs() {
     Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (b) { b.classList.toggle("active", b.getAttribute("data-tab") === currentTab); });
@@ -835,6 +919,11 @@
     var host = $("tabContent"); host.innerHTML = "";
     if (!selected || !selected.node) return;
     var node = selected.node;
+    if (是纯文字(node) && currentTab !== "content") {
+      host.innerHTML = '<div class="wb-empty">一段文字本身没有' + (currentTab === "style" ? "单独的样式" : currentTab === "params" ? "参数和属性" : "样式、属性和笔记标识") +
+        "。要给它加这些，在左边「页面结构」里选中它外面那一块（它的上一行）再改。</div>";
+      return;
+    }
     if (currentTab === "style") renderStyleTab(host, node);
     else if (currentTab === "params") renderParamsTab(host, node);
     else if (currentTab === "advanced") renderAdvancedTab(host, node);
@@ -850,8 +939,8 @@
     var tt = 文本目标(node);
     var html = "";
     if (entry) {
-      html += '<div class="callout" style="margin-bottom:10px">' + 图标("info", 14) + '<span><b>' + esc(entry.描述 || node.组件) + "</b>" +
-        (entry.插槽 && entry.插槽.length ? " · 可以往里面放内容" : "") + ' <span class="mono">组件 ' + esc(node.组件) + "</span></span></div>";
+      var 插槽说明 = entry.插槽 && entry.插槽.length ? " · 里面有 " + entry.插槽.length + " 个插槽（" + entry.插槽.map(function (s) { return s.名称 || "默认"; }).join("、") + "），放进去的内容在左边「页面结构」里" : "";
+      html += '<div class="callout" style="margin-bottom:10px">' + 图标("info", 14) + '<span><b>' + esc(entry.描述 || node.组件) + "</b>" + 插槽说明 + ' <span class="mono">组件 ' + esc(node.组件) + "</span></span></div>";
     }
     html += '<section class="wb-card"><h3 class="wb-card__title">显示的文字</h3><label class="wb-field">';
     if (tt) {
@@ -868,20 +957,11 @@
           : node.标签 === "input" || node.标签 === "textarea" ? "输入框里显示的是提示文字或默认内容，到「参数」里改。"
           : node.标签 === "hr" ? "分隔线没有文字。"
           : node.标签 === "i" ? "图标没有文字，到「参数」里换图标。"
-          : "这一块里没有文字；可以给它加子内容，或选中里面的文字来改。") + "</small>";
+          : "这一块里没有直接写的文字；在左边「页面结构」里展开它，选中里面的文字来改。") + "</small>";
     }
     html += "</label>";
     if (tt) html += '<div class="wb-help" id="textCount" style="margin-top:4px">当前 ' + String(tt.node.文本 || "").length + " 个字</div>";
     html += "</section>";
-
-    if (entry && entry.插槽 && entry.插槽.length) {
-      html += '<section class="wb-card"><h3 class="wb-card__title">可放置内容的位置</h3><p class="wb-help" style="margin-top:0">选中一个位置后，从左边「添加内容」点内容，新内容就会放进这个位置。</p><div id="slotList" class="slot-list">';
-      html += '<button type="button" class="slot-opt' + (!selected.slotName ? " active" : "") + '" data-slot=""><span>主要内容区</span><small>默认位置</small></button>';
-      entry.插槽.forEach(function (s) {
-        html += '<button type="button" class="slot-opt' + (selected.slotName === s.名称 ? " active" : "") + '" data-slot="' + esc(s.名称) + '"><span>' + esc(s.说明 || s.名称) + '</span><small>' + esc(s.名称) + "</small></button>";
-      });
-      html += "</div></section>";
-    }
     host.innerHTML = html;
 
     var ta = $("pText");
@@ -896,17 +976,6 @@
         afterEdit({ noInspector: true });
       });
     }
-    var slots = $("slotList");
-    if (slots) Array.prototype.forEach.call(slots.querySelectorAll(".slot-opt"), function (b) {
-      b.addEventListener("click", function () {
-        if (!selected) return;
-        selected.slotName = b.getAttribute("data-slot") || null;
-        Array.prototype.forEach.call(slots.querySelectorAll(".slot-opt"), function (x) { x.classList.toggle("active", x === b); });
-        updateHint();
-        var target = 找插入位置();
-        say(target.mode === "slot" ? "已选位置：插槽「" + target.slot + "」。现在从左边点内容，就会放进去" : "已选位置：主要内容区。现在从左边点内容，就会放进去");
-      });
-    });
   }
 
   /* ---------- 外观 tab ---------- */
@@ -926,7 +995,8 @@
   var 背景色板 = [{ 值: "", 中文: "默认（透明）" }, { 值: "#ffffff", 中文: "白色" }, { 值: "#f7f9fc", 中文: "浅灰" }, { 值: "#eef4ff", 中文: "浅蓝" }, { 值: "#ecf8f2", 中文: "浅绿" }, { 值: "#fdf7e8", 中文: "浅黄" }, { 值: "#fdeff0", 中文: "浅红" }, { 值: "#161b22", 中文: "深黑" }];
   var 外观分组 = [
     { 名: "文字", 项: [
-      { key: "font-size", 名: "字号", 类型: "select", 选项: [["", "默认"], ["12px", "小字"], ["14px", "正文"], ["16px", "稍大"], ["18px", "大"], ["22px", "标题"], ["28px", "大标题"], ["36px", "特大"], ["48px", "超大"]] },
+      /* 字号只用套件令牌里的几档（令牌.css 的 --font-*），拼页面改完不会因为写死字号被体检警告 */
+      { key: "font-size", 名: "字号", 类型: "select", 选项: [["", "默认"], ["12px", "小字"], ["14px", "正文"], ["16px", "稍大"], ["18px", "大"], ["20px", "标题"], ["24px", "大标题"], ["30px", "特大"]] },
       { key: "font-weight", 名: "字重", 类型: "seg", 选项: [["", "默认"], ["400", "常规"], ["600", "加粗"], ["700", "特粗"]] },
       { key: "text-align", 名: "对齐", 类型: "seg", 选项: [["", "默认"], ["left", "靠左"], ["center", "居中"], ["right", "靠右"]] },
       { key: "line-height", 名: "行高", 类型: "select", 选项: [["", "默认"], ["1.4", "紧凑"], ["1.6", "标准"], ["1.8", "宽松"], ["2", "很宽"]] },
@@ -955,7 +1025,7 @@
         } else if (it.类型 === "seg") {
           html += '<div class="seg" data-sk-seg="' + it.key + '" role="group" aria-label="' + esc(it.名) + '">';
           it.选项.forEach(function (o) {
-            html += '<button type="button" class="seg__btn' + ((cur || "") === o[0] ? " active" : "") + '" data-val="' + esc(o[0]) + '" title="' + esc(it.key + ": " + (o[0] || "默认")) + '"' + (cur === o[0] && o[0] ? "" : "") + ">" + esc(o[1]) + "</button>";
+            html += '<button type="button" class="seg__btn' + ((cur || "") === o[0] ? " active" : "") + '" data-val="' + esc(o[0]) + '" title="' + esc(it.key + ": " + (o[0] || "默认")) + '">' + esc(o[1]) + "</button>";
           });
           html += "</div>";
         } else {
@@ -1015,7 +1085,7 @@
     var 名称 = rule.名称 !== undefined ? rule.名称 : (rule.label !== undefined ? rule.label : rule.title);
     var t = String(rawType === undefined || rawType === null ? "" : rawType).trim();
     var tl = t.toLowerCase();
-    var 映射 = { string: "string", text: "string", "文本": "string", "文字": "string", enum: "enum", select: "enum", "单选": "enum", "枚举": "enum", boolean: "boolean", bool: "boolean", switch: "boolean", "开关": "boolean", "布尔": "boolean", number: "number", int: "number", float: "number", "数字": "number", "数值": "number", color: "color", "颜色": "color", json: "json", object: "json", array: "json", "对象": "json" };
+    var 映射 = { string: "string", text: "string", 文本: "string", 文字: "string", enum: "enum", select: "enum", 单选: "enum", 枚举: "enum", boolean: "boolean", bool: "boolean", switch: "boolean", 开关: "boolean", 布尔: "boolean", number: "number", int: "number", float: "number", 数字: "number", 数值: "number", color: "color", 颜色: "color", json: "json", object: "json", array: "json", 对象: "json" };
     var nt = 映射[tl] || 映射[t] || "";
     if (!nt) {
       if (Array.isArray(选项)) nt = "enum";
@@ -1062,10 +1132,11 @@
     var def = rule && rule.默认 !== undefined ? String(rule.默认) : "";
     return { val: own ? String(attrs[key]) : def, explicit: own, def: def };
   }
+  /* 文件里的真实写法：页面是 HTML，就是属性写法 */
   function 原始写法(key, val) {
-    var s = String(val === undefined ? "" : val);
+    var s = String(val === undefined || val === null ? "" : val);
     if (s.length > 70) s = s.slice(0, 67) + "…";
-    return key + ": '" + s.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    return key + '="' + s.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '"';
   }
   function 值行HTML(key, rule, info) {
     if (info.explicit) return "写进文件：<b>" + esc(原始写法(key, info.val)) + "</b>";
@@ -1179,7 +1250,7 @@
     if (tag === "button" || tag === "a") {
       add("data-go", "点击后去哪一页", "route", { 说明: "从项目的跳转表里选一个页面动作；留空就不跳转。写进文件的是 data-go 里的动作名。" });
       add("data-params", "跳转时附带的参数", "text", { 占位: "例如：scene=done", 说明: "接在目标地址后面的参数，一般不用填。" });
-      add("data-open", "点击后打开浮层", "open", { 说明: "选页面上某个元素的编号（id），点了就打开它。浮层一般写在「状态」里。" });
+      add("data-open", "点击后打开浮层", "open", { 说明: "选页面上某个元素的编号（id），点了就打开它。浮层一般带 data-state。" });
       add("data-close", "点击后关闭浮层", "close", { 说明: "选页面上某个元素的编号（id），点了就关掉它。" });
       if (tag === "a") add("href", "链接网址", "text", { 占位: "https://… 或 #", 说明: "普通网址链接；页面内跳转优先用上面的「点击后去哪一页」。" });
     } else if (tag === "img") {
@@ -1207,7 +1278,7 @@
   }
   function 浮层选项() {
     var ids = [], seen = {};
-    function 路径文字(np) { return (np || []).map(function (s) { return s[0] === "子级" ? "第 " + (s[1] + 1) + " 项" : (s[0] === "插槽" ? "插槽 " + s[1] : "状态 " + s[1]); }).join(" › "); }
+    function 路径文字(np) { return (np || []).map(function (s) { return s[0] === "子级" ? "第 " + (s[1] + 1) + " 项" : String(s[0]); }).join(" › "); }
     function 收(n, label) {
       walk(n, function (node, np) {
         var id = node && node.属性 && node.属性.id;
@@ -1218,7 +1289,7 @@
         }
       });
     }
-    if (def) { 收(def.根, ""); Object.keys(def.状态 || {}).forEach(function (k) { 收(def.状态[k] && def.状态[k].浮层, "状态：" + k); }); }
+    if (def) 收(def.根, "");
     return [T.下拉选项("", "不指定")].concat(ids.map(function (x) { return T.下拉选项(x.id, "#" + x.id + "（" + x.名 + "）", x.id, x.位置 || undefined); }));
   }
   function 图表中文(name) {
@@ -1252,7 +1323,7 @@
     var v = String(attrs[field.key]);
     var shown = v.indexOf("data:") === 0 ? "data:…（已内嵌图片）" : v;
     if (shown.length > 90) shown = shown.slice(0, 87) + "…";
-    return "写进文件：<b>" + esc(field.key + '="' + shown.replace(/"/g, "&quot;") + '"') + "</b>";
+    return "写进文件：<b>" + esc(field.key + '="' + shown.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '"') + "</b>";
   }
   function 元素卡片HTML(field, node) {
     var attrs = node.属性 || {}, own = Object.prototype.hasOwnProperty.call(attrs, field.key) && attrs[field.key] !== undefined && attrs[field.key] !== "";
@@ -1321,10 +1392,7 @@
   /* ---------- 高级 tab ---------- */
   function 生成笔记标识() {
     var used = {};
-    if (def) {
-      function 收(n) { walk(n, function (node) { if (node && node.备注) used[node.备注] = true; }); }
-      收(def.根); Object.keys(def.状态 || {}).forEach(function (k) { 收(def.状态[k] && def.状态[k].浮层); });
-    }
+    if (def) walk(def.根, function (node) { if (node && node.备注) used[node.备注] = true; });
     var id;
     do { id = "note-" + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 4); } while (used[id]);
     return id;
@@ -1377,15 +1445,12 @@
     样式类组合.forEach(function (c) { push(c[0], c[1]); });
     Object.keys(类中文表).forEach(function (t) { push(t, 类中文表[t]); });
     /* 当前页面里已经用过的类组合也放进去，免得现有值变成「未知写法」 */
-    if (def) {
-      function 收(n) { walk(n, function (x) { if (x && x.类) { var v = trim(x.类); if (v) push(v, 类组合中文(v)); } }); }
-      收(def.根); Object.keys(def.状态 || {}).forEach(function (k) { 收(def.状态[k] && def.状态[k].浮层); });
-    }
+    if (def) walk(def.根, function (x) { if (x && x.类) { var v = trim(x.类); if (v) push(v, 类组合中文(v)); } });
     扫描样式类().forEach(function (t) { push(t, 类中文表[t] || "项目样式类"); });
     if (node && node.类 && !seen[trim(node.类)]) push(trim(node.类), 类组合中文(node.类));
     return out;
   }
-  var 公共属性中文 = { role: "无障碍角色", "aria-label": "读屏名称", "aria-hidden": "读屏是否跳过", tabindex: "Tab 键顺序", title: "鼠标停留提示", id: "元素编号", "data-go": "点击后去哪一页（动作名）", "data-params": "跳转附带参数", "data-open": "点击后打开浮层（id）", "data-close": "点击后关闭浮层（id）", "data-icon": "图标名称", "data-note": "笔记标识", "data-testid": "测试标识", "data-id": "数据编号", "data-index": "数据序号", "data-type": "数据类型", "data-value": "数据值", for: "关联的表单元素", target: "链接打开方式", rel: "链接关系", name: "表单字段名", value: "默认值", placeholder: "输入提示文字", disabled: "是否禁用", readonly: "是否只读", required: "是否必填", checked: "是否选中（勾选）", selected: "是否选中（下拉）", multiple: "是否多选", rows: "文本行数", cols: "文本列数", min: "最小值", max: "最大值", step: "步长", maxlength: "最大长度", href: "链接网址", src: "图片地址", alt: "图片说明", width: "宽度", height: "高度", loading: "图片加载方式", type: "类型", accept: "可接受的文件类型", autofocus: "自动聚焦", hidden: "是否隐藏", style: "内联样式" };
+  var 公共属性中文 = { role: "无障碍角色", "aria-label": "读屏名称", "aria-hidden": "读屏是否跳过", tabindex: "Tab 键顺序", title: "鼠标停留提示", id: "元素编号", "data-go": "点击后去哪一页（动作名）", "data-params": "跳转附带参数", "data-open": "点击后打开浮层（id）", "data-close": "点击后关闭浮层（id）", "data-icon": "图标名称", "data-note": "笔记标识", "data-testid": "测试标识", "data-id": "数据编号", "data-index": "数据序号", "data-type": "数据类型", "data-value": "数据值", "data-state": "状态浮层的名字（?scene=）", "data-scroll": "内容超长时在这里滚动", slot: "放进具名插槽", for: "关联的表单元素", target: "链接打开方式", rel: "链接关系", name: "表单字段名", value: "默认值", placeholder: "输入提示文字", disabled: "是否禁用", readonly: "是否只读", required: "是否必填", checked: "是否选中（勾选）", selected: "是否选中（下拉）", multiple: "是否多选", rows: "文本行数", cols: "文本列数", min: "最小值", max: "最大值", step: "步长", maxlength: "最大长度", href: "链接网址", src: "图片地址", alt: "图片说明", width: "宽度", height: "高度", loading: "图片加载方式", type: "类型", accept: "可接受的文件类型", autofocus: "自动聚焦", hidden: "是否隐藏", style: "内联样式" };
   var 布尔属性集 = { disabled: 1, readonly: 1, required: 1, checked: 1, selected: 1, multiple: 1, autofocus: 1, hidden: 1, open: 1 };
   function 规则候选(entry) {
     var rules = entry.属性规则 || {};
@@ -1510,7 +1575,7 @@
     "text-transform": [["none", "不转换"], ["uppercase", "全部大写"], ["lowercase", "全部小写"], ["capitalize", "首字母大写"]],
     "background-size": [["cover", "铺满裁切"], ["contain", "完整显示"], ["auto", "原始尺寸"], ["100% 100%", "拉伸铺满"]],
     "background-repeat": [["no-repeat", "不平铺"], ["repeat", "平铺"], ["repeat-x", "横向平铺"], ["repeat-y", "纵向平铺"]],
-    "object-fit": [["cover", "铺满裁切"], ["contain", "完整显示"], ["fill", "拉伸填满"], ["none", "原始尺寸"]],
+    "object-fit": [["cover", "铺满裁切"], ["contain", "完整显示"], ["fill", "拉伸铺满"], ["none", "原始尺寸"]],
     "border-style": [["solid", "实线"], ["dashed", "虚线"], ["dotted", "点线"], ["none", "无边框"]],
     "grid-auto-flow": [["row", "按行排列"], ["column", "按列排列"]],
     transition: [["all .2s ease", "平滑过渡（常用）"]]
@@ -1623,11 +1688,11 @@
       "<span><b>样式</b>决定「长什么样」（颜色、字号、间距、圆角……）；<b>属性</b>是标签自带的设置（元素编号、输入提示、跳转、测试标识……），不改变外观。下面两处都是「下拉选名字 + 填值」。</span></div>";
 
     html += '<section class="wb-card"><h3 class="wb-card__title">样式类名（套用现成样式组合）</h3>' +
-      '<label class="wb-field"><span class="wb-field__label">样式类 <span class="raw">类</span></span><select id="pClass"></select>' +
+      '<label class="wb-field"><span class="wb-field__label">样式类 <span class="raw">class</span></span><select id="pClass"></select>' +
       '<small class="wb-help">下拉里写着「中文说明 · 原始类名」，常用的按钮、标签、卡片已经做成组合，直接选就行；上面的「外观」点选更直观，这一项一般不用动。</small></label></section>';
 
     html += '<section class="wb-card"><div class="wb-subhead" style="margin-top:0"><b>自定义样式</b><span class="badge badge--brand">决定长什么样</span></div>' +
-      '<p class="wb-help" style="margin-top:0;margin-bottom:8px">样式就是 CSS，决定颜色、大小、间距这些外观。这里和「外观」页签改的是同一份内容：常用项到「外观」里点选更快；这里逐条列出当前样式，每一行都是「下拉选样式名（中文说明 · 原始写法）+ 填值」，也可以再加一条。</p>' +
+      '<p class="wb-help" style="margin-top:0;margin-bottom:8px">样式就是 CSS，决定颜色、大小、间距这些外观。这里和「外观」页签改的是同一份内容：常用项到「外观」里点选更快；这里逐条列出当前样式，每一行都是「下拉选样式名（中文说明 · 原始写法）+ 填值」，也可以再加一条。保存时只改动了的那一条，别的写法原样保留。</p>' +
       '<div id="styleList">' + (decls.length ? decls.map(function (d) { return 样式行HTML(d.key, d.value, 样式候选, false); }).join("") : '<div class="wb-empty" id="styleEmpty">还没有单独设置样式；点上面「外观」点选，或点下面添加一条。</div>') + "</div>" +
       '<button id="btnAddStyle" class="wb-btn wb-btn--sm" type="button" style="margin-top:6px">＋ 添加一条样式</button></section>';
 
@@ -1637,9 +1702,9 @@
       '<button id="btnAddExt" class="wb-btn wb-btn--sm" type="button" style="margin-top:6px">＋ 添加一项' + (entry ? "参数" : "属性") + "</button></section>";
 
     html += '<section class="wb-card"><h3 class="wb-card__title">笔记标记</h3>' +
-      '<div class="wb-field"><span class="wb-field__label">这块内容的笔记标识 <span class="raw">备注</span></span>' +
-      '<div class="attr-row"><input id="pNote" value="' + esc(node.备注 || "") + '" placeholder="留空就自动生成" autocomplete="off"><button id="btnAutoNote" class="wb-btn" type="button" title="生成一个页面内不重复的标识">自动生成</button></div>' +
-      '<small class="wb-help">写画布笔记时用这个标识找到这一块；同一页面里不能重复，留空时渲染器会自动生成。</small></div></section>';
+      '<div class="wb-field"><span class="wb-field__label">这块内容的笔记标识 <span class="raw">data-note</span></span>' +
+      '<div class="attr-row"><input id="pNote" value="' + esc(node.备注 || "") + '" placeholder="留空就按元素位置记" autocomplete="off"><button id="btnAutoNote" class="wb-btn" type="button" title="生成一个页面内不重复的标识">自动生成</button></div>' +
+      '<small class="wb-help">写画布笔记时用这个标识找到这一块；同一页面里不能重复。留空的话笔记按元素在页面里的位置记。</small></div></section>';
     host.innerHTML = html;
 
     var cls = $("pClass");
@@ -1685,10 +1750,11 @@
   }
 
   /* ---------- 页面检查 ---------- */
+  function 页面检查() { return window.页面校验 ? window.页面校验.校验页面(def, { 组件登记: window.组件登记 }) : { 错误: [], 警告: [] }; }
   function renderLint() {
     var host = $("lint"); host.innerHTML = "";
     if (!def) return;
-    var res = window.页面校验 ? window.页面校验.校验页面(def, { 组件登记: window.组件登记 }) : { 错误: [], 警告: [] };
+    var res = 页面检查();
     if (!res.错误.length && !res.警告.length) { var ok = el("div", "ok"); ok.innerHTML = 图标("check", 13) + "<span>页面没有问题，可以放心保存</span>"; host.appendChild(ok); return; }
     res.错误.slice(0, 8).forEach(function (t) { host.appendChild(el("div", "err", "• " + t)); });
     if (res.错误.length > 8) host.appendChild(el("div", "err", "还有 " + (res.错误.length - 8) + " 处错误，保存前会逐条提示"));
@@ -1699,32 +1765,57 @@
   function 取页面令牌() { return (window.画布本地服务 && window.画布本地服务.令牌) || ""; }
   async function 保存当前页(quiet) {
     if (!def) return false;
-    var res = window.页面校验 ? window.页面校验.校验页面(def, { 组件登记: window.组件登记 }) : { 错误: [] };
+    var res = 页面检查();
     if (res.错误.length) { say("保存前还有 " + res.错误.length + " 处要改：" + res.错误[0], true); T.提示("保存前还有 " + res.错误.length + " 处要改，看右下角「页面检查」", "warn"); renderLint(); return false; }
     var token = 取页面令牌();
     if (!token) { say("没有本地服务：请双击项目启动器后再打开本页；在启动器打开的窗口里才能保存", true); T.提示("没有本地服务，不能直接保存", "err"); return false; }
+    var ops = 当前改动();
+    if (!ops.length) {
+      savedJSON = JSON.stringify(def);
+      if (!quiet) { say("没有要保存的修改"); T.提示("页面和文件一致，不用保存", "ok"); }
+      return true;
+    }
     try {
-      var raw = await rawReady; if (!raw) raw = await fetch("../" + encodeURI(currentFile), { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; });
-      if (!raw) throw new Error("读不到原来的页面文件：" + currentFile);
-      var wr = window.页面写回.写回(raw, sourceDef, def);
-      if (!wr.ok) throw new Error(wr.错误);
-      var resp = await fetch("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: currentFile, 内容: wr.文本 }) });
+      /* 原文 = 打开这一页时的文件文本：服务端拿它和磁盘上的比，别处改过就 409，不会盖掉别人的改动 */
+      var resp = await fetch("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: currentFile, 原文: rawText, 改动: ops }) });
       var j = await resp.json();
-      if (!j.ok) throw new Error(j.错误 || "服务返回失败");
-      rawText = wr.文本; rawReady = Promise.resolve(wr.文本); sourceDef = clone(def); window.页面写回.标记来源(sourceDef, "$"); savedJSON = JSON.stringify(def);
-      undoStack = []; redoStack = []; updateDirty();
+      if (!j.ok) {
+        if (resp.status === 409) {
+          say("没有保存：文件在别处改过了，没有覆盖它的改动", true);
+          var 重来 = await T.确认("文件在别处改过了", "这个页面文件被编辑器、agent 或同步改过，和拼页面打开时不一样。要放弃这里没保存的修改、重新载入文件吗？", "放弃修改并重新载入", true);
+          if (重来) loadPage(currentFile);
+          return false;
+        }
+        throw new Error(j.错误 || "服务返回失败");
+      }
+      /* 以磁盘上的为准重新读一遍（回退重写子树时，文件和本地算出来的会差一点空白） */
+      var text = await fetch("../" + encodeURI(currentFile), { cache: "no-store" }).then(function (r) { return r.text(); });
+      var got = 建模(text);
+      if (!got.ok) throw new Error("保存后的页面读不回来：" + got.错误);
+      var keepPath = selected ? selected.path : null;
+      rawText = text; def = got.def; sourceDef = clone(def); sceneList = got.状态;
+      savedJSON = JSON.stringify(def);
+      undoStack = []; redoStack = []; lastHistoryAt = 0;
+      selected = keepPath && locate(keepPath).node ? { node: locate(keepPath).node, path: keepPath } : null;
+      renderAll(); previewLoaded = false; previewNow(true);
       $("previewBadge").textContent = "已保存到文件"; $("previewBadge").className = "preview-badge";
-      if (!quiet) { say("已保存到 " + currentFile + (wr.修改 ? "（改了 " + wr.修改 + " 处）" : "（没有内容变化）")); T.提示("页面已保存", "ok"); }
+      if (!quiet) {
+        var 回退数 = Array.isArray(j.回退) ? j.回退.length : 0;
+        say("已保存到 " + currentFile + "（改了 " + ops.length + " 处" + (回退数 ? "，其中 " + 回退数 + " 处定位不到、重写了整个元素" : "") + "）" + (j.日志 ? "，" + j.日志 : ""));
+        T.提示("页面已保存", "ok");
+      }
       return true;
     } catch (err) { say("保存失败：" + err.message, true); T.提示("保存失败：" + err.message, "err"); return false; }
   }
+  /* 页面清单.js 读成数据（不执行文件内容）；原文留着给 清单写回 定位 */
   async function 读取清单() {
     var r = await fetch("/页面清单.js", { cache: "no-store" });
-    if (!r.ok) throw new Error("读不到页面清单.js");
+    if (!r.ok) throw new Error("读不到 页面清单.js");
     var text = await r.text();
-    var m = new Function("window", text + "\n;return window.画布清单;")({});
-    if (!m || !Array.isArray(m.流程框)) throw new Error("页面清单.js 的格式不对（缺 流程框）");
-    return { 原文: text, 清单: m };
+    var got = window.JS对象 ? window.JS对象.读取(text, "画布清单") : { ok: false, 错误: "缺 资源/JS对象.js" };
+    if (!got.ok) throw new Error("页面清单.js 读不出来：" + got.错误);
+    if (!got.值 || !Array.isArray(got.值.流程框)) throw new Error("页面清单.js 的格式不对（缺 流程框）");
+    return { 原文: text, 清单: got.值 };
   }
   function 标记清单(m) {
     if (!window.清单写回) return;
@@ -1801,11 +1892,11 @@
     if (!name) { newError("先给页面起个名字"); $("newName").focus(); return; }
     if (/[\\/:*?"<>|<>]/.test(name)) { newError("页面名称不能包含 \\ / : * ? \" < > | 这些符号"); return; }
     var token = 取页面令牌(); if (!token) { newError("没有本地服务，不能创建页面"); return; }
-    var file = "原型/" + name + ".page.js";
-    if (window.页面索引 && window.页面索引.页面 && window.页面索引.页面[file]) { newError("已经有同名页面了：「" + name + "」。换一个名字吧。"); return; }
+    var file = "原型/" + name + ".html";
+    if ((window.页面索引 && window.页面索引.页面 && window.页面索引.页面[file]) || 页面列表.some(function (p) { return p.文件 === file; })) { newError("已经有同名页面了：「" + name + "」。换一个名字吧。"); return; }
     var size = $("newSize").value || "1440x900";
-    var 新定义 = { 名称: name, 尺寸: size, 根: { 标签: "div", 样式: "padding:32px", 子级: [{ 标签: "h1", 文本: name, 样式: "margin:0 0 12px;font-size:28px" }, { 标签: "p", 文本: "这是新建的页面，从左边「添加内容」开始搭吧。", 样式: "margin:0;color:#667085" }] } };
-    var content = "/* 声明式页面（由拼页面创建） */\nwindow.画布页面 = " + JSON.stringify(新定义, null, 2) + ";\n";
+    /* 和 CLI new-page 同一份骨架（资源/页面骨架.js） */
+    var content = window.页面骨架.占位页({ 名称: name, 尺寸: size });
     var btn = $("btnCreate"); btn.disabled = true; btn.textContent = "正在创建…"; newError("");
     try {
       var r = await fetch("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: file, 内容: content, 新建: true }) });
@@ -1816,22 +1907,24 @@
         try { var reg = await 登记到画布(file, name, choice, fname || (name + "流程")); if (!reg || !reg.ok) regErr = (reg && reg.错误) || "登记失败"; }
         catch (err) { regErr = err.message; }
       }
-      var m = /^(\d+)x(\d+)$/i.exec(size) || [0, 1440, 900];
+      var wh = String(size).toLowerCase().split("x"), w = Number(wh[0]) || 1440, h = Number(wh[1]) || 900;
       if (!window.页面索引) window.页面索引 = {}; if (!window.页面索引.页面) window.页面索引.页面 = {};
-      window.页面索引.页面[file] = { 名称: name, 宽: Number(m[1]), 高: Number(m[2]) };
+      window.页面索引.页面[file] = { 名称: name, 宽: w, 高: h };
       关闭新建(); populatePageSelect(file); loadPage(file);
       if (regErr) { say("页面已创建，但登记到画布失败：" + regErr, true); T.提示("页面已创建，但登记到画布失败：" + regErr, "err"); }
-      else { say("已创建页面「" + name + "」" + (choice === "__none__" ? "（暂未登记到画布）" : "，并登记到画布流程") + "：现在可以开始搭了"); T.提示("已创建页面「" + name + "」", "ok"); }
+      else { say("已创建页面「" + name + "」" + (choice === "__none__" ? "（暂未登记到画布）" : "，并登记到画布流程") + "：点画面里的内容就能开始改"); T.提示("已创建页面「" + name + "」", "ok"); }
     } catch (err) { newError("创建失败：" + err.message); }
-    finally { btn.disabled = false; btn.textContent = "创建并开始搭建"; }
+    finally { btn.disabled = false; btn.textContent = "创建并开始编辑"; }
   }
 
   /* ---------- 绑定与初始化 ---------- */
   $("btnHelp").innerHTML = 图标("help", 17); $("btnUndo").innerHTML = 图标("undo", 17); $("btnRedo").innerHTML = 图标("redo", 17);
-  $("searchIcon").innerHTML = 图标("search", 14); $("pageTipIcon").innerHTML = 图标("info", 15);
+  $("pageTipIcon").innerHTML = 图标("info", 15);
+  $("searchIcon").innerHTML = 图标("search", 15);
   $("btnMoveUp").innerHTML = 图标("up", 14) + "上移"; $("btnMoveDown").innerHTML = 图标("down", 14) + "下移";
   $("btnDup").innerHTML = 图标("copy", 14) + "复制"; $("btnDelete").innerHTML = 图标("trash", 14) + "删除";
   $("btnNewPage").innerHTML = 图标("plus", 14) + "新建页面";
+  $("outlineHint").innerHTML = 图标("info", 13) + "<span>点一行就选中那一块；拖动一行可以在同一层里排序。带「状态」的是状态浮层（地址带 ?scene= 时显示），带「隐藏」的现在不显示。</span>";
   Array.prototype.forEach.call(document.querySelectorAll("[data-zoom]"), function (b) {
     var z = b.getAttribute("data-zoom"); b.innerHTML = 图标(z === "in" ? "zoomIn" : z === "out" ? "zoomOut" : "fit", 15);
     b.addEventListener("click", function () { setZoom(z); });
@@ -1841,12 +1934,14 @@
   $("btnRefresh").addEventListener("click", function () { previewLoaded = false; previewNow(true); });
   $("btnOpenPage").addEventListener("click", function () {
     if (!currentFile) return;
-    window.open("../资源/声明页.html?页=" + encodeURIComponent("../" + currentFile) + (activeScene ? "&scene=" + encodeURIComponent(activeScene) : ""), "_blank");
+    window.open("../" + encodeURI(currentFile) + (activeScene ? "?scene=" + encodeURIComponent(activeScene) : ""), "_blank");
   });
+  $("btnToggleHidden").addEventListener("click", 切换显隐);
   $("btnMoveUp").addEventListener("click", function () { 上移下移(-1); });
   $("btnMoveDown").addEventListener("click", function () { 上移下移(1); });
   $("btnDup").addEventListener("click", 复制选中);
   $("btnDelete").addEventListener("click", 删除选中);
+  $("btnAddScene").addEventListener("click", 新增状态);
   $("btnSave").addEventListener("click", function () { 保存当前页(false); });
   $("btnSaveCanvas").addEventListener("click", 保存并上画布);
   $("btnNewPage").addEventListener("click", 打开新建);
@@ -1872,12 +1967,13 @@
   window.addEventListener("beforeunload", function (e) { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
   var 自动缩放 = true;
-  bindPagePanel();
-  buildLibrary();
+  bindPagePanel(); buildLibrary(); 插入说明();
   var qp = "";
   try { qp = new URLSearchParams(location.search).get("页") || ""; } catch (err) { qp = ""; }
   var wanted = qp.replace(/^\.\.\//, "");
   (async function 启动() {
+    await 载入套件登记();
+    buildLibrary();   /* 套件组件登记进来以后内容库才是全的 */
     var all = 索引页面();
     if (取页面令牌()) {
       var ok = await Promise.all(all.map(function (p) { return fetch("../" + encodeURI(p.文件), { cache: "no-store", method: "HEAD" }).then(function (r) { return r.ok; }).catch(function () { return true; }); }));
@@ -1886,10 +1982,9 @@
     var 可选页面 = populatePageSelect(wanted, all);
     if (可选页面.length) loadPage($("pageSelect").value);
     else {
-      say("项目里还没有可编辑的页面：点「＋ 新建页面」创建第一个", true);
+      say(有存量声明页() ? "项目里的页面还是存量的 .page.js：先跑 upgrade 转成 HTML，再在这里改" : "项目里还没有可编辑的页面：点「＋ 新建页面」创建第一个", true);
       $("pagePanel").hidden = true; $("nodePanel").hidden = true; updateDirty(); $("selHint").textContent = "还没有页面。"; $("previewLoading").hidden = true;
-      $("addHint").innerHTML = 图标("info", 13) + "<span>先新建一个页面，再从这里添加内容。</span>";
+      renderBreadcrumb(); renderOutline();
     }
   })();
 })();
-

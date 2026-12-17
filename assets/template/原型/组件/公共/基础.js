@@ -5,7 +5,8 @@
    2. 画布显示模式（地址带 canvas=1）：给 <html> 加 data-canvas（显示样式和滚动
       处理由 资源/画布桥.js 统一负责，这里不碰 overflow）；
    3. 事件委托：data-go（跳转）、data-open / data-close（开关浮层）；
-   4. 向画布上报页面尺寸（尺寸读自 <html data-page-size>，旧版引擎也认这条消息）。
+   4. 状态浮层：带 data-state="名称" 的元素只在地址带 ?scene=名称 时显示（显示样式在 基础.css）；
+   5. 向画布上报页面尺寸（尺寸读自 <html data-page-size>，旧版引擎也认这条消息）。
    ============================================================ */
 (function () {
   "use strict";
@@ -90,6 +91,18 @@
     document.documentElement.setAttribute("data-canvas", "");
   }
 
+  /* —— 状态浮层：页面里用 data-state="名称" 标出状态浮层，地址带 ?scene=名称 时只显示同名的那一个
+     （给它加 data-state-on；其余的由 基础.css 隐藏，不带 scene 时全部隐藏）。原地显示，不挪位置：
+     盖在底页内容上的浮层（弹窗、提示）自己就是 fixed，顶部的提示条留在顶部 —— */
+  function setupStates() {
+    var scene = "";
+    try { scene = new URLSearchParams(location.search).get("scene") || ""; } catch (err) {}
+    if (!scene) return;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-state]"), function (el) {
+      if (el.getAttribute("data-state") === scene) el.setAttribute("data-state-on", "");
+    });
+  }
+
   /* —— 事件委托：整个页面的跳转和浮层开关只认这三个属性，组件里不用再绑事件 —— */
   document.addEventListener("click", function (e) {
     var el = e.target && e.target.closest ? e.target.closest("[data-go],[data-open],[data-close]") : null;
@@ -113,6 +126,7 @@
     填充(document, 0);
     观察图标();
     setupCanvasMode();
+    setupStates();
     reportSize();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -1,0 +1,15 @@
+{
+  "标签": "x-stat",
+  "分类": "模式",
+  "描述": "统计卡：名称、数值、说明。",
+  "属性规则": {
+    "label": { "类型": "string", "说明": "名称", "默认": "" },
+    "value": { "类型": "string", "说明": "数值", "默认": "" },
+    "hint": { "类型": "string", "说明": "数值下面的说明（环比、时间范围），可省", "默认": "" },
+    "tone": { "类型": "enum", "说明": "数值的强调色；不写是默认文字色", "选项": ["info", "success", "warning", "danger"], "默认": "" }
+  },
+  "插槽": [],
+  "免标识": true,
+  "可调项": ["label", "value", "hint", "tone"],
+  "用法": "<x-grid cols=\"4\" gap=\"4\">\n  <x-stat label=\"待审批\" value=\"12\" tone=\"warning\" data-note=\"待审批数\"></x-stat>\n  <x-stat label=\"本月已批\" value=\"86\" hint=\"比上月多 9\" tone=\"success\"></x-stat>\n</x-grid>"
+}

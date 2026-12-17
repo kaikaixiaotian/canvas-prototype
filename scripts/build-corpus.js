@@ -163,8 +163,9 @@ ${script ? "<script>" + script + "</script>" : ""}
       write(root, "原型/示例页B.html", examplePage("示例页B", "示例页B · 详情",
         '<div id="done-dialog" data-note="done-dialog" hidden>已完成弹窗 · 示例页B</div>',
         "if (new URLSearchParams(location.search).get('scene') === 'done') document.getElementById('done-dialog').hidden = false;"));
-      /* 模板路由.js 登记了 member.detail → 原型/示例-详情.html；示例项目保留该 HTML 页，体检路由不报死链 */
-      write(root, "原型/示例-详情.html", fs.readFileSync(path.join(TEMPLATE, "原型/示例-详情.html"), "utf8"));
+      /* 模板路由.js 登记了 home / member.list → 原型/示例-首页.html、member.detail → 原型/示例-详情.html；
+         示例项目保留这两个 HTML 页（首页是套件搭的，资源/套件 随 资源/ 一起复制），体检路由不报死链 */
+      ["示例-首页.html", "示例-详情.html"].forEach((f) => write(root, "原型/" + f, fs.readFileSync(path.join(TEMPLATE, "原型/" + f), "utf8")));
       this.annot("示例页A-标注", "示例页A 标注");
       const noteHead = (page, comp, name) => "---\n页面: " + page + "\n组件: " + comp + "\n名称: " + name + "\n路径: " + page + " › " + name + "\n---\n\n";
       this.note("示例页A", "member-list.md", noteHead("示例页A", "member-list", "成员列表") + "成员列表评审笔记（语料夹具）。\n");

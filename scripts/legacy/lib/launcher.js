@@ -223,7 +223,7 @@ function listOurLaunchers(root) {
    不覆盖，报一条问题。换主形式（.bat → .vbs）或项目文件夹改名后，旧的我们生成的
    启动器留着不删，报一条提示。
    项目里没有 资源/本地服务.js（还没升级到新引擎）时不生成、也不重写已有的启动器：
-   启动器靠它起本地服务，生成了双击也是报错；在 notes 里提示先跑 scripts/upgrade-engine.js。
+   启动器靠它起本地服务，生成了双击也是报错；在 notes 里提示先在技能目录里跑 CLI 的 upgrade 升级引擎。
    写文件失败不算致命：报进 problems，不让整个同步脚本崩掉。
    非 Windows 不生成启动器，只在 notes 里提示怎么启动。模板目录同样生成（文件名按文件夹名）。 */
 function syncLauncher(root, out) {
@@ -232,7 +232,7 @@ function syncLauncher(root, out) {
     return;
   }
   if (!fs.existsSync(path.join(root, "资源", "本地服务.js"))) {
-    out.notes.push("项目里没有 资源/本地服务.js，还没升级到新引擎：没有生成（已有也不重写）双击启动器——它要靠这个文件起本地服务，现在生成了双击也起不来。先跑 scripts/upgrade-engine.js 升级引擎，再跑一次同步补启动器。");
+    out.notes.push("项目里没有 资源/本地服务.js，还没升级到新引擎：没有生成（已有也不重写）双击启动器——它要靠这个文件起本地服务，现在生成了双击也起不来。在技能目录里跑 node scripts/prototype-cli.js upgrade <项目根> 升级引擎，再跑一次同步补启动器。");
     return;
   }
   const folder = path.basename(root);

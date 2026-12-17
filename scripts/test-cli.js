@@ -1,4 +1,7 @@
-/* P4 CLI 端到端验收（2.0）：new → new-page → add-page → edit-page → verify → snapshot。
+/* CLI 端到端验收（2.0 P4 建立，2.2 补流程框 / remove / move / new-annotation / upgrade / render / verify 跳过逻辑，
+   2.3 页面换成 HTML + 套件：new 自带菜单和占位首页、new-page 出 HTML、体检报 HTML 页上的笔误）：
+   new → new-page → add-page → edit-page → move-page → new-annotation → remove-page → verify（两次：第二次零改动不开浏览器）
+   → render → lint → 缺 Playwright 时的 verify。upgrade 的端到端在 test-upgrade.js。
    用法：node scripts/test-cli.js [输出基目录]
    每次在唯一子目录创建全新临时项目，不清理旧输出；全部通过退出码 0，任一失败退出码 1。 */
 "use strict";
@@ -9,6 +12,9 @@ const { spawnSync } = require("child_process");
 
 const WORKSPACE = path.resolve(__dirname, "..");
 const CLI = path.join(__dirname, "prototype-cli.js");
+const upgradeLib = require("./lib/upgrade.js");
+/* 让子进程里的 require("playwright") 失败，模拟没装 Playwright 的机器（见文件头说明） */
+const NO_PLAYWRIGHT = "--require " + path.join(__dirname, "fixtures", "no-playwright.js");
 const BASE = path.resolve(process.argv[2] || path.join(__dirname, "../out/test-cli"));
 const WORK = path.join(BASE, "run-" + process.pid + "-" + Date.now());
 const results = [];
@@ -29,6 +35,13 @@ function evalJs(file, key) {
 }
 function manifestOf(root) { return evalJs(path.join(root, "页面清单.js"), "画布清单"); }
 function indexOf(root) { return evalJs(path.join(root, "页面索引.js"), "页面索引"); }
+/* root 下的一个文件：相对路径拼成绝对路径，并校验没跑出 root */
+function under(root, rel) {
+  const base = path.resolve(root);
+  const abs = path.resolve(base, rel);
+  if (abs !== base && !abs.startsWith(base + path.sep)) throw new Error("路径跑出目录之外：" + rel);
+  return abs;
+}
 
 function main() {
   fs.mkdirSync(WORK, { recursive: true });
@@ -37,30 +50,66 @@ function main() {
 
   /* ① help 与 new */
   const help = cli(["help"]);
-  check("help 输出命令路由（new/new-component/new-page/add-page/edit-page/lint/verify）", help.status === 0 &&
-    ["new-component", "new-page", "add-page", "edit-page", "lint", "verify"].every((k) => help.stdout.includes(k)), help.text);
+  check("help 输出命令路由（new/new-component/new-page/add-page/edit-page/remove-page/move-page/new-annotation/upgrade/render/lint/snapshot/verify/changes）",
+    help.status === 0 && ["new-component", "new-page", "add-page", "edit-page", "remove-page", "move-page", "new-annotation", "upgrade", "render", "lint", "snapshot", "verify", "changes"]
+      .every((k) => help.stdout.includes(k)) && !help.stdout.includes("docs/"), help.text);
 
   const created = cli(["new", project, "--title", "费用报销", "--name", "费用报销系统", "--export-name", "费用报销-画布"]);
   check("new 创建项目并首次同步", created.status === 0 && fs.existsSync(path.join(project, "index.html")) &&
     fs.existsSync(path.join(project, "资源/拼装台.js")) && fs.existsSync(path.join(project, "页面索引.js")), created.text);
   const m0 = manifestOf(project);
-  check("new 写入标题/画布名/导出前缀并默认清示例",
+  check("new 写入标题/画布名/导出前缀并默认清示例（只留一页占位首页）",
     m0.标题 === "费用报销" && m0.名称 === "费用报销系统" && m0.导出文件名 === "费用报销-画布" &&
-    m0.流程框.length === 0 && !fs.existsSync(path.join(project, "原型/示例-首页.page.js")) &&
-    !fs.existsSync(path.join(project, "原型/示例-详情.html")) &&
-    !fs.existsSync(path.join(project, "标注/示例-首页-标注.html")) &&
-    !fs.existsSync(path.join(project, "快照")) && !fs.existsSync(path.join(project, "构建")), JSON.stringify(m0));
+      m0.流程框.length === 1 && m0.流程框[0].名称 === "主流程" &&
+      m0.流程框[0].页面.map((p) => p.文件).join(",") === "原型/首页.html" &&
+      !fs.existsSync(path.join(project, "原型/示例-首页.html")) && !fs.existsSync(path.join(project, "原型/示例-首页.page.js")) &&
+      !fs.existsSync(path.join(project, "原型/示例-详情.html")) &&
+      !fs.existsSync(path.join(project, "标注/示例-首页-标注.html")) &&
+      !fs.existsSync(path.join(project, "快照")) && !fs.existsSync(path.join(project, "构建")), JSON.stringify(m0));
+  check("new 写入引擎版本（技能版本 + 全部迁移编号）",
+    /技能:\s*"2\./.test(fs.readFileSync(path.join(project, "引擎版本.js"), "utf8")) &&
+    JSON.stringify(upgradeLib.readStamp(project).迁移) === JSON.stringify(upgradeLib.allMigrationIds()),
+    fs.existsSync(path.join(project, "引擎版本.js")) ? fs.readFileSync(path.join(project, "引擎版本.js"), "utf8") : "没有 引擎版本.js");
   const route0 = evalJs(path.join(project, "原型/组件/公共/路由.js"), "路由");
-  check("new 清空示例路由（无死链）", Object.keys(route0).length === 0, JSON.stringify(route0));
+  check("new 把示例路由换成新项目的首页路由（home → 原型/首页.html），示例的死路由不留",
+    Object.keys(route0).join(",") === "home" && route0.home.到 === "../原型/首页.html", JSON.stringify(route0));
+  /* 文件头写着「照这一行的格式登记」：表里得留一行注释掉的样例给 agent 照（HTML 页的写法），而且不能被当成真条目 */
+  const routeText0 = fs.readFileSync(path.join(project, "原型/组件/公共/路由.js"), "utf8");
+  check("new 后的路由表里留一行注释掉的登记样例（HTML 页的写法），不算条目",
+    /\/\/\s*"[\w.-]+":\s*\{\s*到:\s*"\.\.\/原型\/[^"]+\.html"/.test(routeText0) && !routeText0.includes("声明页"),
+    routeText0.split(/\r?\n/).slice(7, 12).join(" / "));
+  /* 2.3（补足清单第 9 条）：新项目的外壳菜单按标题生成，不是示例的那两项；换菜单只改 菜单.js，不动组件代码 */
+  const menuFile = path.join(project, "原型/组件/公共/菜单.js");
+  const menu0 = evalJs(menuFile, "外壳");
+  const menuText = fs.readFileSync(menuFile, "utf8");
+  const homeText = fs.readFileSync(path.join(project, "原型/首页.html"), "utf8");
+  check("new 自带中性的外壳菜单（标题取 --title，只有首页一项）和占位首页；套件随模板带进项目",
+    !!menu0 && menu0.title === "费用报销" && JSON.stringify(menu0.menu) === JSON.stringify([{ icon: "home", title: "首页", go: "home" }]) &&
+      !homeText.includes("成员管理") && !homeText.includes("member.list") &&
+      /<x-shell active="首页" data-note="shell">/.test(homeText) && homeText.includes('<x-page-head title="费用报销"') &&
+      homeText.includes('<script src="组件/公共/菜单.js"></script>') && homeText.includes("../资源/套件/套件.css") &&
+      homeText.includes("../资源/套件/套件.js") && fs.existsSync(path.join(project, "资源/套件/套件.json")),
+    homeText.slice(0, 600));
+  /* 后面的流程从「没有流程框」起步：删掉占位首页（连文件），空框随之删掉；
+     路由表里的 home 指向的文件没了，体检要把它报成死路由 —— 清掉这一行再往下 */
+  const rmHome = cli(["remove-page", project, "--page", "首页", "--delete-file", "--no-sync"]);
+  const deadHome = cli(["lint", project, "--json"]);
+  check("删掉占位首页：空掉的流程框一起删；路由表里留着指向它的 home，体检报成死路由",
+    rmHome.status === 0 && manifestOf(project).流程框.length === 0 && !fs.existsSync(path.join(project, "原型/首页.html")) &&
+      deadHome.status !== 0 && deadHome.text.includes("原型/首页.html") && deadHome.text.includes("路由.js"),
+    rmHome.text + deadHome.text.slice(0, 400));
+  fs.writeFileSync(path.join(project, "原型/组件/公共/路由.js"), "window.路由 = {};\n", "utf8");
 
   const keep = path.join(WORK, "保留示例项目");
   const kept = cli(["new", keep, "--title", "保留示例", "--keep-examples", "--no-sync"]);
   const mk = manifestOf(keep);
-  check("new --keep-examples 保留示例并保注释改标题",
-    kept.status === 0 && fs.existsSync(path.join(keep, "原型/示例-首页.page.js")) &&
-    fs.existsSync(path.join(keep, "原型/示例-详情.html")) &&
-    fs.existsSync(path.join(keep, "标注/示例-首页-标注.html")) &&
-    mk.标题 === "保留示例" && fs.readFileSync(path.join(keep, "页面清单.js"), "utf8").includes("常用写法速查"), kept.text);
+  check("new --keep-examples 保留示例并保注释改标题（示例是 HTML + 套件，示例菜单照旧，不加占位首页）",
+    kept.status === 0 && fs.existsSync(path.join(keep, "原型/示例-首页.html")) &&
+      !fs.existsSync(path.join(keep, "原型/示例-首页.page.js")) && !fs.existsSync(path.join(keep, "原型/首页.html")) &&
+      fs.existsSync(path.join(keep, "原型/示例-详情.html")) &&
+      evalJs(path.join(keep, "原型/组件/公共/菜单.js"), "外壳").title === "示例系统" &&
+      fs.existsSync(path.join(keep, "标注/示例-首页-标注.html")) &&
+      mk.标题 === "保留示例" && fs.readFileSync(path.join(keep, "页面清单.js"), "utf8").includes("常用写法速查"), kept.text);
 
   /* ①b new-component：组件骨架 + 登记表/组件清单 */
   const comp = cli(["new-component", project, "--tag", "cost-card", "--category", "业务", "--props", "title,amount", "--desc", "费用卡片"]);
@@ -75,55 +124,85 @@ function main() {
   const dupComp = cli(["new-component", project, "--tag", "cost-card", "--no-sync"]);
   check("new-component 拒绝覆盖已有组件目录", dupComp.status !== 0 && dupComp.text.includes("已存在"), dupComp.text);
 
-  /* ② new-page：第一页顺手建流程框，后续追加/插入/引用组件 */
-  const p1 = cli(["new-page", project, "--name", "报销列表", "--size", "1440x900", "--arrow", "去填写"]);
-  check("new-page 创建第一张声明页并新建流程框", p1.status === 0 && p1.stdout.includes("报销列表流程") &&
-    fs.existsSync(path.join(project, "原型/报销列表.page.js")) &&
-    fs.readFileSync(path.join(project, "原型/报销列表.page.js"), "utf8").includes('"尺寸": "1440x900"'), p1.text);
-  const p2 = cli(["new-page", project, "--name", "填写报销单", "--size", "1440x900", "--frame", "报销列表流程", "--arrow", "看手机"]);
-  const p3 = cli(["new-page", project, "--name", "手机详情", "--size", "390x844", "--frame", "报销列表流程", "--arrow", "提交完成"]);
-  check("new-page 追加到已有流程框", p2.status === 0 && p3.status === 0, p2.text + p3.text);
+  /* ② new-page：流程框语义（2.2）——不写框名：没有框就报错、只有一个框就放进去；
+        --frame 写的框不存在就自动建；--new-frame 要求框必须不存在 */
+  const noFrame = cli(["new-page", project, "--name", "报销列表", "--size", "1440x900", "--arrow", "去填写"]);
+  check("new-page：项目里没有流程框又没写框名时报错（不再悄悄建「<页名>流程」）",
+    noFrame.status !== 0 && noFrame.text.includes("还没有流程框") && !fs.existsSync(path.join(project, "原型/报销列表.html")), noFrame.text);
+  const p1 = cli(["new-page", project, "--name", "报销列表", "--size", "1440x900", "--arrow", "去填写", "--frame", "报销流程"]);
+  const listText1 = fs.existsSync(path.join(project, "原型/报销列表.html")) ? fs.readFileSync(path.join(project, "原型/报销列表.html"), "utf8") : "";
+  check("new-page --frame 写的框不存在时自动建框；页面是套件搭的 HTML（外壳 + 页头 + 占位卡片）",
+    p1.status === 0 && p1.stdout.includes("报销流程") && p1.stdout.includes("新流程框") && p1.stdout.includes("已创建页面 原型/报销列表.html") &&
+      /<html lang="zh-CN" data-zcode-design data-page-name="报销列表" data-page-size="1440x900">/.test(listText1) &&
+      /<x-shell active="报销列表" data-note="shell">/.test(listText1) && listText1.includes('<x-page-head title="报销列表" data-note="page-head"></x-page-head>') &&
+      listText1.includes('<x-card title="页面内容" data-note="content">') && listText1.includes("../资源/套件/套件.js") && !listText1.includes("page.js"),
+    p1.text + listText1.slice(0, 600));
+  const p2 = cli(["new-page", project, "--name", "填写报销单", "--size", "1440x900", "--arrow", "看手机", "--no-sync"]);
+  const p3 = cli(["new-page", project, "--name", "手机详情", "--size", "390x844", "--frame", "报销流程", "--arrow", "提交完成"]);
+  check("new-page 只有一个流程框时不写框名也放进去；--no-sync 不触发同步",
+    p2.status === 0 && p3.status === 0 && !p2.stdout.includes("同步完成"), p2.text + p3.text);
+  const phoneText = fs.readFileSync(path.join(project, "原型/手机详情.html"), "utf8");
+  check("new-page 手机尺寸（宽 < 600）不带外壳：x-nav 顶栏 + 占位卡片，尺寸写进 data-page-size",
+    /data-page-name="手机详情" data-page-size="390x844"/.test(phoneText) && phoneText.includes('<x-nav title="手机详情" data-note="nav"></x-nav>') &&
+      !phoneText.includes("<x-shell") && !phoneText.includes("<x-page-head") && phoneText.includes('<x-card title="页面内容" data-note="content">'),
+    phoneText.slice(0, 600));
   let m1 = manifestOf(project);
   check("清单含 3 页并保留箭头/尺寸声明",
-    m1.流程框.length === 1 && m1.流程框[0].名称 === "报销列表流程" &&
+    m1.流程框.length === 1 && m1.流程框[0].名称 === "报销流程" &&
     m1.流程框[0].页面.map((p) => p.名称).join(",") === "报销列表,填写报销单,手机详情" &&
     m1.流程框[0].页面[0].箭头 === "去填写" && m1.流程框[0].页面[2].箭头 === "提交完成",
     JSON.stringify(m1.流程框));
+  const dupFrame = cli(["new-page", project, "--name", "重复框页", "--new-frame", "报销流程"]);
+  check("new-page --new-frame 要求框还不存在", dupFrame.status !== 0 && dupFrame.text.includes("已存在"), dupFrame.text);
   const idx1 = indexOf(project);
   check("new-page 自动同步页面索引（尺寸/指纹）",
-    idx1.页面["原型/报销列表.page.js"].宽 === 1440 && idx1.页面["原型/填写报销单.page.js"].高 === 900 &&
-    idx1.页面["原型/手机详情.page.js"].宽 === 390 && idx1.页面["原型/手机详情.page.js"].高 === 844 &&
-    /^[0-9a-f]{64}$/.test(idx1.页面["原型/报销列表.page.js"].指纹), JSON.stringify(idx1.页面));
+    idx1.页面["原型/报销列表.html"].宽 === 1440 && idx1.页面["原型/填写报销单.html"].高 === 900 &&
+    idx1.页面["原型/手机详情.html"].宽 === 390 && idx1.页面["原型/手机详情.html"].高 === 844 &&
+      /^[0-9a-f]{40}$/.test(idx1.页面["原型/报销列表.html"].指纹), JSON.stringify(idx1.页面));
   const idxRaw = fs.readFileSync(path.join(project, "页面索引.js"), "utf8");
-  check("同步后保留 .page.js 双轨索引条目", !idxRaw.includes("N-声明页") && Object.keys(idx1.页面).length === 3);
+  check("同步后索引里就是这 3 页 HTML（没有 .page.js 条目，也没有删掉的占位首页）",
+    !idxRaw.includes(".page.js") && !idxRaw.includes("原型/首页.html") && Object.keys(idx1.页面).length === 3);
 
   const compPage = cli(["new-page", project, "--name", "费用总览", "--component", "cost-card", "--title", "费用总览卡片", "--after", "填写报销单"]);
   m1 = manifestOf(project);
-  check("new-page --component 校验组件并引用；--after 插到指定页后",
-    compPage.status === 0 && compPage.stdout.includes("报销列表流程") &&
-    m1.流程框[0].页面.map((p) => p.名称).join(",") === "报销列表,填写报销单,费用总览,手机详情" &&
-    fs.readFileSync(path.join(project, "原型/费用总览.page.js"), "utf8").includes('"组件": "cost-card"'),
-    compPage.text + JSON.stringify(m1.流程框[0].页面));
+  const compPageText = fs.readFileSync(path.join(project, "原型/费用总览.html"), "utf8");
+  check("new-page --component 校验组件并以它为根（外面不再套 x-shell）；--after 插到指定页后",
+    compPage.status === 0 && compPage.stdout.includes("报销流程") &&
+      m1.流程框[0].页面.map((p) => p.名称).join(",") === "报销列表,填写报销单,费用总览,手机详情" &&
+      compPageText.includes('<cost-card title="费用总览卡片" data-note="root">') && !compPageText.includes("<x-shell") &&
+      compPageText.includes("../资源/套件/套件.js"),
+    compPage.text + JSON.stringify(m1.流程框[0].页面) + compPageText.slice(0, 500));
+  const compBad = cli(["new-page", project, "--name", "坏组件页", "--component", "没有这个组件", "--no-sync"]);
+  check("new-page --component 写没登记的组件时报错，不留文件", compBad.status !== 0 && compBad.text.includes("未登记的组件") &&
+    !fs.existsSync(path.join(project, "原型/坏组件页.html")), compBad.text);
 
   /* ③ add-page：已有文件登记 / 带 query 状态 / 插入 / 重复与缺文件拦截 */
-  const add = cli(["add-page", project, "--name", "填写完成", "--file", "原型/填写报销单.page.js?scene=done",
+  const add = cli(["add-page", project, "--name", "填写完成", "--file", "原型/填写报销单.html?scene=done",
     "--after", "填写报销单", "--arrow", "返回列表"]);
   check("add-page 登记已有文件并保注释", add.status === 0 && add.stdout.includes("填写完成") &&
-    add.stdout.includes("报销列表流程") && fs.readFileSync(manifestFile, "utf8").includes("页面清单（prototype-cli new 创建"),
+    add.stdout.includes("报销流程") && fs.readFileSync(manifestFile, "utf8").includes("页面清单（prototype-cli new 创建"),
     add.text);
   m1 = manifestOf(project);
   check("add-page 插入到 --after 之后且保留 query 状态",
     m1.流程框[0].页面.length === 5 &&
     m1.流程框[0].页面.map((p) => p.名称).join(",") === "报销列表,填写报销单,填写完成,费用总览,手机详情" &&
-    m1.流程框[0].页面[2].文件 === "原型/填写报销单.page.js?scene=done" && m1.流程框[0].页面[2].箭头 === "返回列表",
+    m1.流程框[0].页面[2].文件 === "原型/填写报销单.html?scene=done" && m1.流程框[0].页面[2].箭头 === "返回列表",
     JSON.stringify(m1.流程框[0].页面));
-  const dup = cli(["add-page", project, "--name", "填写完成", "--file", "原型/填写报销单.page.js", "--frame", "报销列表流程"]);
+  const dup = cli(["add-page", project, "--name", "填写完成", "--file", "原型/填写报销单.html", "--frame", "报销流程"]);
   check("add-page 拒绝同名页面", dup.status !== 0 && dup.text.includes("同名页面"), dup.text);
-  const missingFile = cli(["add-page", project, "--name", "不存在", "--file", "原型/不存在.html", "--frame", "报销列表流程"]);
+  const missingFile = cli(["add-page", project, "--name", "不存在", "--file", "原型/不存在.html", "--frame", "报销流程"]);
   check("add-page 拒绝不存在的文件", missingFile.status !== 0 && missingFile.text.includes("不存在"), missingFile.text);
-  const badFrame = cli(["add-page", project, "--name", "无框", "--file", "原型/填写报销单.page.js", "--frame", "不存在框"]);
-  check("add-page 拒绝不存在的流程框", badFrame.status !== 0 && badFrame.text.includes("找不到流程框"), badFrame.text);
-  check("失败的 add-page 不修改清单", manifestOf(project).流程框[0].页面.length === 5);
+  const newFrame = cli(["add-page", project, "--name", "无框页", "--file", "原型/填写报销单.html", "--frame", "另一个流程框"]);
+  check("add-page --frame 写的框不存在时自动建框", newFrame.status === 0 && newFrame.stdout.includes("新流程框") &&
+    manifestOf(project).流程框.map((f) => f.名称).join(",") === "报销流程,另一个流程框", newFrame.text);
+  const twoFrames = cli(["new-page", project, "--name", "不知道放哪", "--no-sync"]);
+  check("有多个流程框又不写框名时报错并列出框名", twoFrames.status !== 0 && twoFrames.text.includes("另一个流程框") &&
+    !fs.existsSync(path.join(project, "原型/不知道放哪.html")), twoFrames.text);
+  const rmPage = cli(["remove-page", project, "--page", "无框页"]);
+  check("remove-page 移除页面并把空流程框一起删掉（文件还在）", rmPage.status === 0 &&
+    manifestOf(project).流程框.map((f) => f.名称).join(",") === "报销流程" &&
+    fs.existsSync(path.join(project, "原型/填写报销单.html")), rmPage.text);
+  check("失败的 add-page / new-page 不修改清单", manifestOf(project).流程框[0].页面.length === 5);
 
   /* ④ edit-page：改箭头/颜色、删字段、分支、整数校验、保注释 */
   const edit1 = cli(["edit-page", project, "--page", "报销列表", "--arrow", "点击填写", "--title-color", "#F5222D", "--arrow-color", "#52C41A"]);
@@ -145,13 +224,81 @@ function main() {
   const firstPage = m2.流程框[0].页面[0];
   check("edit-page 最终字段正确且未改行/注释保留",
     firstPage.箭头 === "点击填写" && firstPage.标题色 === "#F5222D" && firstPage.箭头文字色 === "#52C41A" &&
-    fs.readFileSync(manifestFile, "utf8").includes("// 流程框示例："), JSON.stringify(firstPage));
+      fs.readFileSync(manifestFile, "utf8").includes("状态卡：同一份页面按地址参数多出一张卡"), JSON.stringify(firstPage));
 
-  /* ⑤ 重复新建拒绝、不覆盖已有声明页 */
-  const beforeReject = fs.readFileSync(path.join(project, "原型/报销列表.page.js"), "utf8");
+  /* ④b move-page：同框调顺序、跨框挪动（目标框不存在会自动建、源框空了会删）、挪到最前、字段跟着走 */
+  const orderOf = () => manifestOf(project).流程框.map((f) => f.名称 + "[" + f.页面.map((p) => p.名称).join(",") + "]").join(" ");
+  const mv = (page, args) => cli(["move-page", project, "--page", page].concat(args, ["--no-sync"]));
+  const mv1 = mv("手机详情", ["--after", "报销列表"]);
+  check("move-page --after：同框挪到某页后面", mv1.status === 0 &&
+    orderOf() === "报销流程[报销列表,手机详情,填写报销单,填写完成,费用总览]", mv1.text + orderOf());
+  const mv2 = mv("费用总览", ["--frame", "统计流程"]);
+  check("move-page --frame：挪到别的框，框不存在会自动建", mv2.status === 0 &&
+    orderOf() === "报销流程[报销列表,手机详情,填写报销单,填写完成] 统计流程[费用总览]", mv2.text + orderOf());
+  const mv3 = mv("填写完成", ["--after", "费用总览"]);
+  const mv4 = mv("填写完成", ["--to-top"]);
+  check("move-page 跨框 --after 与同框 --to-top", mv3.status === 0 && mv4.status === 0 &&
+    orderOf() === "报销流程[报销列表,手机详情,填写报销单] 统计流程[填写完成,费用总览]", mv3.text + mv4.text + orderOf());
+  const mv5 = mv("费用总览", ["--after", "填写报销单"]);
+  const mv6 = mv("填写完成", ["--after", "费用总览"]);
+  check("move-page 挪回原框后，空掉的框被删掉", mv5.status === 0 && mv6.status === 0 &&
+    orderOf() === "报销流程[报销列表,手机详情,填写报销单,费用总览,填写完成]", mv5.text + mv6.text + orderOf());
+  const movedDone = manifestOf(project).流程框[0].页面.find((p) => p.名称 === "填写完成");
+  const movedPhone = manifestOf(project).流程框[0].页面.find((p) => p.名称 === "手机详情");
+  check("move-page 挪动后字段不变（query 状态、箭头、分支）",
+    movedDone.文件 === "原型/填写报销单.html?scene=done" && movedDone.箭头 === "返回列表" &&
+    movedPhone.分支[0].到 === "报销列表" && movedPhone.箭头 === "提交完成", JSON.stringify([movedDone, movedPhone]));
+  const orderBefore = orderOf();
+  const mvNoOpt = mv("报销列表", []), mvSelf = mv("报销列表", ["--after", "报销列表"]), mvMissing = mv("不存在的页", ["--to-top"]);
+  const mvBoth = mv("报销列表", ["--after", "费用总览", "--to-top"]);
+  check("move-page 参数不对时报错且不改清单",
+    mvNoOpt.status !== 0 && mvNoOpt.text.includes("要写且只写一个") && mvSelf.status !== 0 && mvSelf.text.includes("它自己") &&
+    mvMissing.status !== 0 && mvMissing.text.includes("找不到页面") && mvBoth.status !== 0 && orderOf() === orderBefore,
+    [mvNoOpt, mvSelf, mvMissing, mvBoth].map((x) => x.text).join(" | "));
+
+  /* ④c new-annotation：只含数据块的标注文件 + 顺手挂到页面；挂不上不留孤儿文件 */
+  const ann = cli(["new-annotation", project, "--name", "报销列表-标注", "--page", "报销列表"]);
+  const annFile = path.join(project, "标注/报销列表-标注.html");
+  const annText = fs.existsSync(annFile) ? fs.readFileSync(annFile, "utf8") : "";
+  check("new-annotation 生成只含数据块的标注并挂到页面",
+    ann.status === 0 && annText.includes('<script src="../资源/标注渲染.js"></script>') &&
+    annText.includes('<link rel="stylesheet" href="../资源/标注样式.css">') && !annText.includes("<style>") &&
+    /window\.标注数据 = \{[\s\S]*\n\};/.test(annText) && annText.includes("<title>报销列表 交互标注</title>") &&
+    manifestOf(project).流程框[0].页面.find((p) => p.名称 === "报销列表").标注 === "标注/报销列表-标注.html", ann.text + annText.slice(0, 200));
+  const annDup = cli(["new-annotation", project, "--name", "报销列表-标注"]);
+  const annBad = cli(["new-annotation", project, "--name", "孤儿-标注", "--page", "不存在的页"]);
+  check("new-annotation 不覆盖已有标注；--page 找不到时报错并撤掉刚写的文件",
+    annDup.status !== 0 && annDup.text.includes("已存在") && annBad.status !== 0 && annBad.text.includes("找不到页面") &&
+    !fs.existsSync(path.join(project, "标注/孤儿-标注.html")), annDup.text + annBad.text);
+
+  /* ④d remove-page --delete-file：同一个页面文件还挂着别的卡（状态卡）时拒绝 */
+  const extra = cli(["add-page", project, "--name", "草稿态", "--file", "原型/填写报销单.html?scene=draft", "--after", "填写完成", "--no-sync"]);
+  const rmRefused = cli(["remove-page", project, "--page", "填写报销单", "--delete-file"]);
+  check("remove-page --delete-file：页面文件还被别的卡引用时拒绝",
+    extra.status === 0 && rmRefused.status !== 0 && rmRefused.text.includes("还被这些卡引用") && rmRefused.text.includes("填写完成") &&
+    fs.existsSync(path.join(project, "原型/填写报销单.html")) && orderOf().includes("填写完成,草稿态"),
+    extra.text + rmRefused.text);
+  const rmExtra = cli(["remove-page", project, "--page", "草稿态", "--no-sync"]);
+  const tmpPage = cli(["new-page", project, "--name", "临时页", "--frame", "报销流程", "--no-sync"]);
+  const rmTmp = cli(["remove-page", project, "--page", "临时页", "--delete-file", "--no-sync"]);
+  check("remove-page 不带 --delete-file 时文件还在；带了就连文件一起删",
+    rmExtra.status === 0 && tmpPage.status === 0 && rmTmp.status === 0 && !fs.existsSync(path.join(project, "原型/临时页.html")) &&
+    fs.existsSync(path.join(project, "原型/填写报销单.html")) &&
+    orderOf() === "报销流程[报销列表,手机详情,填写报销单,费用总览,填写完成]", rmExtra.text + rmTmp.text + orderOf());
+  const rmMissing = cli(["remove-page", project, "--page", "不存在的页"]);
+  check("remove-page 找不到页面时报错", rmMissing.status !== 0 && rmMissing.text.includes("找不到页面"), rmMissing.text);
+
+  /* ⑤ 重复新建拒绝、不覆盖已有页面；同名的 .page.js 还在时提示先 upgrade */
+  const beforeReject = fs.readFileSync(path.join(project, "原型/报销列表.html"), "utf8");
   const dupNew = cli(["new-page", project, "--name", "报销列表", "--no-sync"]);
-  check("new-page 拒绝覆盖同名声明页", dupNew.status !== 0 && fs.readFileSync(path.join(project, "原型/报销列表.page.js"), "utf8") === beforeReject,
+  check("new-page 拒绝覆盖同名页面", dupNew.status !== 0 && fs.readFileSync(path.join(project, "原型/报销列表.html"), "utf8") === beforeReject,
     dupNew.text);
+  const legacyPage = path.join(project, "原型/老页.page.js");
+  fs.writeFileSync(legacyPage, "window.画布页面 = { 名称: '老页', 尺寸: '1440x900', 根: { 标签: 'div', 文本: 'x' } };\n", "utf8");
+  const dupLegacy = cli(["new-page", project, "--name", "老页", "--no-sync"]);
+  check("new-page 遇到同名的 .page.js：不建 HTML，提示先运行 upgrade",
+    dupLegacy.status !== 0 && dupLegacy.text.includes("upgrade") && !fs.existsSync(path.join(project, "原型/老页.html")), dupLegacy.text);
+  try { fs.unlinkSync(legacyPage); } catch (err) { /* 清理测试夹具 */ }
 
   /* ⑥ verify 全链路（同步 + 体检 + 构建 + 增量快照），--json 只输出机器可读汇总 */
   const ver = cli(["verify", project, "--json"]);
@@ -166,11 +313,82 @@ function main() {
     fs.existsSync(path.join(project, "快照/_webp/原型/费用总览.webp")) &&
     fs.existsSync(path.join(project, "快照/快照记录.json")) &&
     fs.existsSync(path.join(project, "构建/布局.js")), "缺少快照或构建产物");
+  check("verify --json 的 render 段给出总览图和每张卡的快照路径（5 页 + 1 份标注，文件都在）",
+    summary.render && typeof summary.render.画布图 === "string" && /画布总览\.jpg$/.test(summary.render.画布图) &&
+    fs.existsSync(summary.render.画布图) && summary.render.快照.length === 6 && summary.render.缺快照.length === 0 &&
+    summary.render.快照.every((f) => fs.existsSync(f)) && summary.render.新截快照.length === 6 &&
+    summary.steps[3].新截.length === summary.render.新截快照.length &&
+    summary.steps[1].问题 && summary.steps[1].汇总 && summary.steps[1].汇总.错误 === 0, JSON.stringify(summary.render));
+  check("第一次 verify：构建布局和快照都真跑了（不是跳过）", summary.steps[2].skipped !== true && summary.steps[3].skipped !== true,
+    JSON.stringify(summary.steps));
+
+  /* ⑥b 零改动再跑一次：布局产物还新、快照记录没变 → 不开浏览器，两步都是 skipped，结果照样 ok */
+  const ver2 = cli(["verify", project, "--json"]);
+  let summary2 = null;
+  try { summary2 = JSON.parse(ver2.stdout); } catch (err) { summary2 = null; }
+  check("零改动第二次 verify：构建与快照两步跳过（不开浏览器），仍通过",
+    ver2.status === 0 && summary2 && summary2.ok === true && summary2.steps[2].skipped === true && summary2.steps[3].skipped === true &&
+    summary2.steps[3].新截.length === 0 && summary2.render.新截快照.length === 0 && fs.existsSync(summary2.render.画布图) &&
+    fs.statSync(path.join(project, "快照/画布总览.jpg")).mtimeMs >= fs.statSync(path.join(project, "构建/布局.js")).mtimeMs,
+    ver2.stdout.slice(0, 1500) + ver2.stderr);
+  check("零改动第二次 verify 比第一次快（没开浏览器）", summary2 && summary2.ms < summary.ms,
+    summary2 && summary ? summary2.ms + "ms vs " + summary.ms + "ms" : "");
+  const verHuman = cli(["verify", project]);
+  check("verify 人读输出提醒先看图再交付", verHuman.status === 0 && verHuman.stdout.includes("先看图") && verHuman.stdout.includes("跳过"),
+    verHuman.text.slice(0, 400));
+  /* 改一个页面再 verify：页面指纹变了 → 只重截这一张，render.新截快照 只列它 */
+  const listPage = path.join(project, "原型/报销列表.html");
+  fs.writeFileSync(listPage, fs.readFileSync(listPage, "utf8").replace("<title>报销列表</title>", "<title>报销列表（改）</title>"), "utf8");
+  const ver3 = cli(["verify", project, "--json"]);
+  let summary3 = null;
+  try { summary3 = JSON.parse(ver3.stdout); } catch (err) { summary3 = null; }
+  check("改了一页再 verify：只重截这一页，其余跳过",
+    ver3.status === 0 && summary3 && summary3.ok === true && summary3.steps[3].新截.length === 1 &&
+    /报销列表\.webp$/.test(summary3.render.新截快照[0] || "") && summary3.steps[3].跳过 === 5,
+    ver3.stdout.slice(0, 600) + ver3.stderr);
+  const ver4 = cli(["verify", project, "--json"]);
+  let summary4 = null;
+  try { summary4 = JSON.parse(ver4.stdout); } catch (err) { summary4 = null; }
+  check("verify 结束时布局产物是新的、总览图不比它旧：紧跟着再跑一次仍然全跳过",
+    ver4.status === 0 && summary4 && summary4.ok === true && summary4.steps[2].skipped === true && summary4.steps[3].skipped === true &&
+    fs.statSync(path.join(project, "快照/画布总览.jpg")).mtimeMs >= fs.statSync(path.join(project, "构建/布局.js")).mtimeMs,
+    ver4.stdout.slice(0, 600));
+
+  /* ⑥c render：只出总览图 + 列快照路径，不重新截图 */
+  const shotBefore = fs.statSync(path.join(project, "快照/快照记录.json")).mtimeMs;
+  const ren = cli(["render", project, "--json"]);
+  let renderJson = null;
+  try { renderJson = JSON.parse(ren.stdout); } catch (err) { renderJson = null; }
+  check("render --json：布局沿用、总览图在、每张卡的快照路径齐、快照记录没被重写",
+    ren.status === 0 && renderJson && renderJson.ok === true && renderJson.布局 === "沿用 构建/布局.js" &&
+    renderJson.总览 && renderJson.总览.卡 === 6 && fs.existsSync(renderJson.画布图) && renderJson.快照.length === 6 &&
+    fs.statSync(path.join(project, "快照/快照记录.json")).mtimeMs === shotBefore,
+    ren.text.slice(0, 400) + JSON.stringify(renderJson && renderJson.总览));
+  const renHuman = cli(["render", project]);
+  check("render 人读输出（6 张卡 = 5 页 + 1 份标注）", renHuman.status === 0 && renHuman.stdout.includes("画布总览") && renHuman.stdout.includes("6 张卡"), renHuman.text);
+
+  /* ⑥d 只动了布局（挪了一页）：构建要重排，总览图在构建的会话里顺手出；页面没变，快照那一步不开浏览器 */
+  const mvTop = cli(["move-page", project, "--page", "填写完成", "--to-top", "--no-sync"]);
+  const overviewFile = path.join(project, "快照/画布总览.jpg");
+  const ovBefore = fs.statSync(overviewFile).mtimeMs;
+  const ver5 = cli(["verify", project, "--json"]);
+  let summary5 = null;
+  try { summary5 = JSON.parse(ver5.stdout); } catch (err) { summary5 = null; }
+  check("只动布局再 verify：构建重排并在同一个会话里出总览图，快照不开浏览器",
+    mvTop.status === 0 && ver5.status === 0 && summary5 && summary5.ok === true && summary5.steps[2].skipped !== true &&
+    summary5.steps[2].总览 && summary5.steps[2].总览.卡 === 6 && !summary5.steps[2].总览.失败 &&
+    summary5.steps[3].skipped === true && fs.statSync(overviewFile).mtimeMs > ovBefore &&
+    fs.statSync(overviewFile).mtimeMs >= fs.statSync(path.join(project, "构建/布局.js")).mtimeMs,
+    ver5.text.slice(0, 600));
+  cli(["move-page", project, "--page", "填写完成", "--after", "费用总览", "--no-sync"]);
+  const planOnly = cli(["snapshot", project, "--plan", "--no-sync"]);
+  check("截图脚本 --plan 只算不截：打一行快照计划", planOnly.status === 0 && planOnly.stdout.includes("快照计划 ") &&
+    /"可跳过":(true|false)/.test(planOnly.stdout) && !planOnly.stdout.includes("本次新截"), planOnly.text.slice(0, 300));
 
   const snapshotCmd = cli(["snapshot", project, "--only", "报销列表", "--no-sync"]);
   check("snapshot 子命令转发增量捕获参数", snapshotCmd.status === 0 && snapshotCmd.stdout.includes("报销列表"), snapshotCmd.text);
 
-  /* ⑦ 2.0 体检：声明页 schema / 未注册组件 / 同名双轨冲突 */
+  /* ⑦ 存量 .page.js 的体检：组件没登记报错（转不成 HTML，upgrade 会跳过）；.page.js 与同名 HTML 不能共存；剩下的 .page.js 记成提示 */
   const badPage = path.join(project, "原型/坏声明.page.js");
   const conflictJs = path.join(project, "原型/冲突页.page.js");
   const conflictHtml = path.join(project, "原型/冲突页.html");
@@ -181,12 +399,260 @@ function main() {
   let lintReport = null;
   try { lintReport = JSON.parse(badLint.stdout); } catch (err) { lintReport = null; }
   const lintMsgs = lintReport ? lintReport.问题.map((x) => x.信息).join("\n") : "";
-  check("2.0 体检拦截未注册组件与 HTML/JSON 同名冲突",
-    badLint.status !== 0 && lintReport && lintReport.版本 === 2 &&
-    lintMsgs.includes("未注册的组件") && lintMsgs.includes("不能共存"), badLint.text.slice(0, 500));
+  const broken = lintReport ? lintReport.问题.filter((p) => p.规则 === "page.pagejs-broken") : [];
+  check("体检拦住存量 .page.js 里没登记的组件（错误）和 .page.js/HTML 同名冲突（错误），剩下的 .page.js 记成提示",
+    badLint.status !== 0 && lintReport && lintReport.版本 === 3 && lintMsgs.includes("组件没登记：不存在组件") && lintMsgs.includes("不能共存") &&
+      broken.length === 1 && broken[0].文件 === "原型/坏声明.page.js" && broken[0].级别 === "错误" &&
+      lintReport.问题.some((p) => p.规则 === "page.dual-form" && p.级别 === "错误" && /冲突页\.page\.js$/.test(p.文件)) &&
+      lintReport.问题.some((p) => p.规则 === "page.pagejs" && p.级别 === "提示"),
+    badLint.text.slice(0, 500));
   for (const f of [badPage, conflictJs, conflictHtml]) { try { fs.unlinkSync(f); } catch (err) { /* 清理测试夹具 */ } }
   const cleanLint = cli(["lint", project, "--json"]);
-  check("2.0 体检清理夹具后通过", cleanLint.status === 0, cleanLint.text.slice(0, 300));
+  check("体检清理夹具后通过", cleanLint.status === 0, cleanLint.text.slice(0, 300));
+
+  /* ⑦b 体检的问题结构（2.3）：级别 / 类别 / 规则 / 文件 / 行 / 列 / 信息。
+     HTML 页上的笔误（补足清单第 3 条）都要报出来，行 / 列 指到源码里的位置：
+     套件参数拼错、不在可选值里、放错插槽（错误）；data-go 目标不存在（错误）；未知图标名、写死色值、非令牌字号（警告） */
+  const badField = path.join(project, "原型/坏字段.html");
+  fs.writeFileSync(badField, [
+    "<!DOCTYPE html>",
+    '<html lang="zh-CN" data-zcode-design data-page-name="坏字段" data-page-size="1440x900">',
+    '<head><meta charset="UTF-8">',
+    '<link rel="stylesheet" href="组件/公共/令牌.css">',
+    '<link rel="stylesheet" href="组件/公共/基础.css">',
+    '<link rel="stylesheet" href="../资源/套件/套件.css">',
+    '<script src="组件/公共/菜单.js"></script>',
+    "</head>",
+    "<body>",
+    '<x-shell active="首页" data-note="shell">',
+    '  <x-page-head titel="坏字段" data-note="page-head"></x-page-head>',
+    '  <x-card title="坏卡片" data-note="card">',
+    '    <x-row gap="7" data-note="row">',
+    '      <button class="btn" data-go="没有这个路由" data-icon="没有这个图标" style="color: #ff0000; font-size: 13px">x</button>',
+    "    </x-row>",
+    '    <span slot="nope">放错插槽</span>',
+    "  </x-card>",
+    "</x-shell>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n"), "utf8");
+  const lint2 = cli(["lint", project, "--json"]);
+  let rep2 = null;
+  try { rep2 = JSON.parse(lint2.stdout); } catch (err) { rep2 = null; }
+  const probs = rep2 ? rep2.问题 : [];
+  const byRule = (rule) => probs.filter((p) => p.规则 === rule);
+  const 指到源码 = (p, 行, 列) => p && p.文件 === "原型/坏字段.html" && p.行 === 行 && (列 === undefined || p.列 === 列);
+  check("体检问题带 级别/类别/规则/文件/行/列/信息；套件规则的问题 行/列 指到源码里的位置",
+    rep2 && probs.length >= 6 && probs.every((p) => ["错误", "警告", "提示"].includes(p.级别) && typeof p.类别 === "string" &&
+      typeof p.规则 === "string" && typeof p.文件 === "string" && typeof p.信息 === "string" && p.信息.length > 0) &&
+      probs.filter((p) => p.规则.indexOf("kit.") === 0).every((p) => (p.行 === null && p.列 === null) || (Number.isInteger(p.行) && Number.isInteger(p.列))) &&
+      probs.filter((p) => p.规则 === "死链与死路由").every((p) => Number.isInteger(p.行)) &&
+      byRule("kit.attr-unknown").length === 1 && 指到源码(byRule("kit.attr-unknown")[0], 11, 16) && byRule("kit.attr-unknown")[0].级别 === "错误" &&
+      byRule("kit.attr-unknown")[0].信息.includes("titel") && byRule("kit.attr-unknown")[0].信息.includes("title"),
+    lint2.text.slice(0, 900));
+  check("HTML 页的笔误（错误）：套件参数拼错、gap 不在档位里、放错插槽、data-go 目标不存在",
+    byRule("kit.attr-enum").length === 1 && 指到源码(byRule("kit.attr-enum")[0], 13) && byRule("kit.attr-enum")[0].信息.includes('gap="7"') &&
+      byRule("kit.slot-unknown").length === 1 && 指到源码(byRule("kit.slot-unknown")[0], 16) && byRule("kit.slot-unknown")[0].信息.includes("nope") &&
+      byRule("死链与死路由").length === 1 && 指到源码(byRule("死链与死路由")[0], 14) && byRule("死链与死路由")[0].信息.includes("没有这个路由") &&
+      [byRule("kit.attr-enum")[0], byRule("kit.slot-unknown")[0], byRule("死链与死路由")[0]].every((p) => p && p.级别 === "错误"),
+    JSON.stringify(probs));
+  check("未知图标名、写死色值、非令牌字号是警告（不拦交付，但每条都指到行列）",
+    byRule("icon.unknown").length === 1 && byRule("icon.unknown")[0].级别 === "警告" && 指到源码(byRule("icon.unknown")[0], 14) &&
+      byRule("style.color").length === 1 && byRule("style.color")[0].级别 === "警告" && byRule("style.color")[0].信息.includes("#ff0000") &&
+      byRule("style.font-size").length === 1 && byRule("style.font-size")[0].级别 === "警告" && byRule("style.font-size")[0].信息.includes("13px") &&
+      lint2.status !== 0 && rep2.汇总 && rep2.汇总.错误 === probs.filter((p) => p.级别 === "错误").length &&
+      rep2.汇总.警告 === probs.filter((p) => p.级别 === "警告").length,
+    JSON.stringify(probs));
+
+  /* ⑦b2 标签结构与数据块：自闭合 / 没闭合 / 多余的闭标签 / 标签没结束（错误）；数据块字段拼错、缺必填（错误，指到块里那一行） */
+  const badHtml = path.join(project, "原型/坏写法.html");
+  const badTag = path.join(project, "原型/坏标签.html");
+  fs.writeFileSync(badHtml, [
+    "<!DOCTYPE html>",
+    '<html lang="zh-CN" data-zcode-design data-page-name="坏写法" data-page-size="1440x900">',
+    '<head><meta charset="UTF-8"></head>',
+    "<body>",
+    '<x-col gap="2"/>',
+    "<div><span>没闭合",
+    "</div>",
+    "</span>",
+    '<x-table src="#成员数据" data-note="t"></x-table>',
+    '<script type="application/json" id="成员数据">',
+    '{ "columns": [ { "title": "成员", "keyy": "name" } ], "rowss": [] }',
+    "</script>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n"), "utf8");
+  fs.writeFileSync(badTag, '<!DOCTYPE html>\n<html data-page-size="1440x900">\n<head><meta charset="UTF-8"></head>\n<body>\n<div class="x>\n<p>标签没结束\n</body>\n</html>\n', "utf8");
+  const lint3 = cli(["lint", project, "--json"]);
+  let rep3 = null;
+  try { rep3 = JSON.parse(lint3.stdout); } catch (err) { rep3 = null; }
+  const probs3 = rep3 ? rep3.问题 : [];
+  const r3 = (rule) => probs3.filter((p) => p.规则 === rule);
+  const 结构 = ["html.self-closing", "html.unclosed", "html.stray-close", "html.tag-unterminated"];
+  check("标签结构的笔误是错误，指到行列：自闭合 <x-col/>、没闭合的 <span>、多余的 </span>、没结束的标签",
+    结构.every((k) => r3(k).length === 1 && r3(k)[0].级别 === "错误") &&
+      r3("html.self-closing")[0].行 === 5 && r3("html.self-closing")[0].列 === 1 && r3("html.self-closing")[0].文件 === "原型/坏写法.html" &&
+      r3("html.unclosed")[0].行 === 6 && r3("html.unclosed")[0].信息.includes("span") &&
+      r3("html.stray-close")[0].行 === 8 && r3("html.stray-close")[0].信息.includes("span") &&
+      r3("html.tag-unterminated")[0].行 === 5 && r3("html.tag-unterminated")[0].文件 === "原型/坏标签.html",
+    JSON.stringify(probs3.filter((p) => 结构.indexOf(p.规则) !== -1)));
+  check("数据块里字段拼错 / 缺必填字段是错误，位置落在数据块里",
+    r3("kit.data-field-unknown").length === 2 && r3("kit.data-field-required").length === 2 &&
+      r3("kit.data-field-unknown").every((p) => p.级别 === "错误" && p.行 === 11 && p.信息.includes("#成员数据")) &&
+      r3("kit.data-field-unknown").map((p) => p.信息).join("|").includes("keyy") && r3("kit.data-field-unknown").map((p) => p.信息).join("|").includes("rowss") &&
+      r3("kit.data-field-required").map((p) => p.信息).join("|").includes("rows") && r3("kit.data-field-required").every((p) => p.行 === 10),
+    JSON.stringify(probs3.filter((p) => p.规则.indexOf("kit.data") === 0)));
+  for (const f of [badField, badHtml, badTag]) { try { fs.unlinkSync(f); } catch (err) { /* 清理测试夹具 */ } }
+  const cleanLint2 = cli(["lint", project, "--json"]);
+  check("清掉 HTML 笔误夹具后体检通过", cleanLint2.status === 0, cleanLint2.text.slice(0, 300));
+
+  /* ⑦c 体检不通过时 verify：体检步骤带全部问题，后面的步骤记成没跑，退出码 1 */
+  fs.writeFileSync(badField, '<!DOCTYPE html>\n<html data-page-size="1440x900">\n<body>\n<x-card gap="7"></x-card>\n</body>\n</html>\n', "utf8");
+  const verBad = cli(["verify", project, "--json"]);
+  let summaryBad = null;
+  try { summaryBad = JSON.parse(verBad.stdout); } catch (err) { summaryBad = null; }
+  check("verify 遇到体检错误：退出码 1，体检步骤带完整问题数组，构建和快照记成没跑",
+    verBad.status === 1 && summaryBad && summaryBad.ok === false && summaryBad.steps[0].ok === true &&
+      summaryBad.steps[1].ok === false && Array.isArray(summaryBad.steps[1].问题) && summaryBad.steps[1].问题.length >= 1 &&
+      summaryBad.steps[1].问题.some((p) => p.规则 === "kit.attr-unknown" && p.行 === 4) && typeof summaryBad.steps[1].错误 === "string" &&
+      summaryBad.steps[1].错误.includes("坏字段.html:4") && summaryBad.steps[2].skipped === true && summaryBad.steps[2].ok === false &&
+      summaryBad.steps[3].skipped === true && summaryBad.steps[3].ok === false, verBad.text.slice(0, 700));
+  try { fs.unlinkSync(badField); } catch (err) { /* 清理测试夹具 */ }
+  const verOk = cli(["verify", project, "--json"]);
+  check("清掉坏文件后 verify 恢复通过", verOk.status === 0, verOk.text.slice(0, 300));
+
+  /* ⑦c2 体检错误很多时：--json 里一条不少，每条带文件和行（以前只留输出末 6 行） */
+  const dead = [];
+  for (let i = 1; i <= 10; i += 1) {
+    const f = under(project, "原型/坏链接" + i + ".html");
+    fs.writeFileSync(f, '<!DOCTYPE html><html data-page-size="1440x900"><body>\n<a href="不存在的页面' + i + '.html">x</a>\n</body></html>\n', "utf8");
+    dead.push(f);
+  }
+  const verMany = cli(["verify", project, "--json"]);
+  let summaryMany = null;
+  try { summaryMany = JSON.parse(verMany.stdout); } catch (err) { summaryMany = null; }
+  const linkProblems = summaryMany ? summaryMany.steps[1].问题.filter((p) => /坏链接\d+\.html$/.test(p.文件) && p.信息.includes("不存在的页面")) : [];
+  check("10 条体检错误在 verify --json 里一条不少，每条带文件和行号",
+    verMany.status === 1 && linkProblems.length === 10 && linkProblems.every((p) => p.行 === 2 && p.级别 === "错误" && p.列 === null) &&
+    summaryMany.steps[1].汇总.错误 >= 10 && /体检错误 \d+ 条/.test(summaryMany.steps[1].错误), JSON.stringify(linkProblems.slice(0, 3)));
+  for (const f of dead) { try { fs.unlinkSync(f); } catch (err) { /* 清理测试夹具 */ } }
+
+  /* ⑦d 缺 Playwright 的机器：同步、体检照常；构建和快照两步跳过并给出安装命令，verify 不算失败；
+         没有总览图时 render.画布图 是 null；render 命令给出原因、退出码 1 */
+  const plain = path.join(WORK, "没装浏览器");
+  const withNoPlaywright = (args) => {
+    const saved = process.env.NODE_OPTIONS;
+    process.env.NODE_OPTIONS = ((saved ? saved + " " : "") + NO_PLAYWRIGHT).trim();
+    try { return cli(args); } finally {
+      if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved;
+    }
+  };
+  const plainNew = cli(["new", plain, "--title", "无浏览器", "--no-sync"]);
+  const plainPage = cli(["new-page", plain, "--name", "设置", "--frame", "主流程", "--no-sync"]);
+  const noPw = withNoPlaywright(["verify", plain, "--json"]);
+  let noPwJson = null;
+  try { noPwJson = JSON.parse(noPw.stdout); } catch (err) { noPwJson = null; }
+  check("缺 Playwright 时 verify：同步和体检照常，构建与快照跳过并提示安装命令，仍算通过",
+    plainNew.status === 0 && plainPage.status === 0 && noPw.status === 0 && noPwJson && noPwJson.ok === true &&
+      noPwJson.steps[0].ok === true && noPwJson.steps[0].skipped !== true && noPwJson.steps[1].ok === true && noPwJson.steps[1].skipped !== true &&
+      noPwJson.steps[2].skipped === true && noPwJson.steps[2].ok === true && noPwJson.steps[2].原因.includes("Playwright") &&
+      noPwJson.steps[2].原因.includes("npx playwright install") && noPwJson.steps[3].skipped === true && noPwJson.steps[3].ok === true &&
+      !fs.existsSync(path.join(plain, "构建/布局.js")) && !fs.existsSync(path.join(plain, "快照")) &&
+      noPwJson.render.画布图 === null && noPwJson.render.快照.length === 0 && noPwJson.render.缺快照.length === 2,
+    plainNew.text.slice(0, 200) + plainPage.text.slice(0, 200) + noPw.text.slice(0, 700));
+  const noPwHuman = withNoPlaywright(["verify", plain]);
+  check("缺 Playwright 时人读输出写明跳过原因", noPwHuman.status === 0 && noPwHuman.stdout.includes("跳过") &&
+    noPwHuman.stdout.includes("npx playwright install"), noPwHuman.text.slice(0, 500));
+  const noPwRender = withNoPlaywright(["render", plain, "--json"]);
+  let noPwRenderJson = null;
+  try { noPwRenderJson = JSON.parse(noPwRender.stdout); } catch (err) { noPwRenderJson = null; }
+  check("缺 Playwright 时 render：退出码 1，--json 里 ok 为 false 并带原因",
+    noPwRender.status === 1 && noPwRenderJson && noPwRenderJson.ok === false && noPwRenderJson.原因.includes("Playwright"),
+    noPwRender.text.slice(0, 400));
+  const pwBack = cli(["verify", plain, "--json"]);
+  check("装了 Playwright 的同一个项目随后正常出图", pwBack.status === 0 && fs.existsSync(path.join(plain, "快照/画布总览.jpg")) &&
+    fs.existsSync(path.join(plain, "构建/布局.js")), pwBack.text.slice(0, 400));
+
+  /* ⑦e 用户改动日志（2.3）：拼页面每次保存记在项目根 页面改动.js；体检逐条核对——生效的不报、被覆盖是错误（user.edit-lost）、
+         元素 / 文件找不到是警告（user.edit-missing）、已放弃的不核；页面索引带每页还在生效的条数；changes 列出来、--drop 标成已放弃。
+         日志条目照拼页面保存时记的样子手写：#1 在页面上改了（生效）、#2 没落到页面上（被覆盖）、#3 元素没了、#4 文件没了、#5 已放弃 */
+  const 补丁 = require("../assets/template/资源/页面补丁.js");
+  const noneLog = cli(["changes", project]);
+  const homeFile = under(plain, "原型/首页.html");
+  fs.writeFileSync(homeFile, fs.readFileSync(homeFile, "utf8").replace(/title="[^"]*" data-note="page-head"/, 'title="报销首页" data-note="page-head"'), "utf8");
+  const 条 = [
+    { 编号: 1, 文件: "原型/首页.html", 标识: "data-note:page-head", 标签: "x-page-head", 行: 13, 字段: "属性:title", 原值: "无浏览器", 新值: "报销首页", 时间: "2026-12-17 10:00", 次数: 1, 状态: "生效" },
+    { 编号: 2, 文件: "原型/首页.html", 标识: "data-note:content", 标签: "x-card", 行: 14, 字段: "样式类", 原值: "", 新值: "x-card--plain", 时间: "2026-12-17 10:01", 次数: 1, 状态: "生效" },
+    { 编号: 3, 文件: "原型/首页.html", 标识: "data-note:nope", 标签: "x-card", 行: 14, 字段: "属性:title", 原值: "页面内容", 新值: "内容", 时间: "2026-12-17 10:02", 次数: 1, 状态: "生效" },
+    { 编号: 4, 文件: "原型/没有的页.html", 标识: "data-note:x", 标签: "div", 行: 1, 字段: "文本", 段: 0, 原值: "a", 新值: "b", 时间: "2026-12-17 10:03", 次数: 1, 状态: "生效" },
+    { 编号: 5, 文件: "原型/首页.html", 标识: "data-note:shell", 标签: "x-shell", 行: 12, 字段: "属性:active", 原值: "首页", 新值: "别的", 时间: "2026-12-17 10:04", 次数: 1, 状态: "已放弃" },
+  ];
+  fs.writeFileSync(under(plain, "页面改动.js"), 补丁.日志文本({ 改动: 条 }), "utf8");
+  const listChanges = cli(["changes", plain]);
+  const lintLog = cli(["lint", plain, "--json"]);
+  let repLog = null;
+  try { repLog = JSON.parse(lintLog.stdout); } catch (err) { repLog = null; }
+  const probsLog = repLog ? repLog.问题 : [];
+  const userProbs = probsLog.filter((p) => String(p.规则 || "").indexOf("user.") === 0);
+  const lost = userProbs.filter((p) => p.规则 === "user.edit-lost");
+  const missing = userProbs.filter((p) => p.规则 === "user.edit-missing");
+  check("没有 页面改动.js 的项目：changes 说还没有人在拼页面里改过",
+    noneLog.status === 0 && noneLog.stdout.includes("没有 页面改动.js"), noneLog.text.slice(0, 300));
+  check("changes 列出还在生效的改动（已放弃的不列），带文件、行、标识、字段、原值 → 新值",
+    listChanges.status === 0 && listChanges.stdout.includes("用户改动 4 条") && listChanges.stdout.includes("#1") && listChanges.stdout.includes("原型/首页.html:13") &&
+      listChanges.stdout.includes("data-note:page-head") && listChanges.stdout.includes("属性:title：无浏览器  →  报销首页") && listChanges.stdout.includes("#4") &&
+      !listChanges.stdout.includes("#5") && listChanges.stdout.includes("--drop"), listChanges.text.slice(0, 500));
+  check("体检逐条核对用户改动：被覆盖是错误（user.edit-lost，指到那一行）、元素 / 文件找不到是警告（user.edit-missing）、生效的和已放弃的不报",
+    lintLog.status !== 0 && lost.length === 1 && lost[0].文件 === "原型/首页.html" && lost[0].行 === 14 && lost[0].级别 === "错误" && lost[0].类别 === "用户改动" &&
+      lost[0].信息.includes("样式类") && lost[0].信息.includes("被覆盖") && lost[0].信息.includes("--drop 2") &&
+      missing.length === 2 && missing.every((p) => p.级别 === "警告") && missing.some((p) => p.文件 === "原型/首页.html" && p.行 === 14 && p.信息.includes("元素找不到了")) &&
+      missing.some((p) => p.文件 === "原型/没有的页.html" && p.信息.includes("文件不存在")) && userProbs.length === 3 &&
+      probsLog.filter((p) => p.类别 === "用户改动").length === 3,
+    JSON.stringify(userProbs));
+  const verLog = cli(["verify", plain, "--json"]);
+  let summaryLog = null;
+  try { summaryLog = JSON.parse(verLog.stdout); } catch (err) { summaryLog = null; }
+  const idxLog = indexOf(plain);
+  check("用户改动被覆盖时 verify 退出码 1：体检步骤带这条错误并指到文件行；页面索引里带上每页还在生效的改动数",
+    verLog.status === 1 && summaryLog && summaryLog.ok === false && summaryLog.steps[1].ok === false &&
+      summaryLog.steps[1].问题.some((p) => p.规则 === "user.edit-lost" && p.行 === 14) && summaryLog.steps[1].错误.includes("原型/首页.html:14") &&
+      summaryLog.steps[2].skipped === true && !!idxLog.改动 && idxLog.改动["原型/首页.html"] === 3 && idxLog.改动["原型/没有的页.html"] === 1,
+    verLog.text.slice(0, 700) + JSON.stringify(idxLog.改动));
+  const dropBad = cli(["changes", plain, "--drop", "999"]);
+  const 报错时日志没动 = fs.readFileSync(under(plain, "页面改动.js"), "utf8") === 补丁.日志文本({ 改动: 条 });
+  const dropSome = cli(["changes", plain, "--drop", "2,3,4"]);
+  const droppedLog = 补丁.读日志(fs.readFileSync(under(plain, "页面改动.js"), "utf8"));
+  const idxLog2 = indexOf(plain);
+  const lintAfter = cli(["lint", plain, "--json"]);
+  const listAfter = cli(["changes", plain]);
+  const 明细 = JSON.stringify({
+    报错: [dropBad.status, dropBad.text.includes("编号为 999"), 报错时日志没动], 放弃: [dropSome.status, dropSome.stdout.includes("已放弃 #2"), dropSome.stdout.includes("共放弃 3 条，还生效 1 条")],
+    日志: droppedLog.改动.map((e) => e.编号 + ":" + e.状态).join(" "), 索引: JSON.stringify(idxLog2.改动), 体检: [lintAfter.status, lintAfter.stdout.indexOf("user.edit")],
+    列表: [listAfter.status, listAfter.stdout.includes("用户改动 1 条"), listAfter.stdout.indexOf("#3")],
+  }) + dropSome.text.slice(-200) + lintAfter.text.slice(0, 200) + listAfter.text.slice(0, 200);
+  check("changes --drop 把指定几条标成已放弃并同步页面索引；没有的编号报错退出码 1、日志一个字节不动",
+    dropBad.status === 1 && dropBad.text.includes("编号为 999") && 报错时日志没动 &&
+      dropSome.status === 0 && dropSome.stdout.includes("已放弃 #2") && dropSome.stdout.includes("共放弃 3 条，还生效 1 条") &&
+      droppedLog.改动.filter((e) => e.状态 === "已放弃").map((e) => e.编号).join(",") === "2,3,4,5" && droppedLog.改动.length === 5 &&
+      droppedLog.改动[0].状态 === "生效" && droppedLog.改动[1].新值 === "x-card--plain" &&
+      idxLog2.改动["原型/首页.html"] === 1 && !("原型/没有的页.html" in idxLog2.改动) &&
+      lintAfter.status === 0 && !lintAfter.stdout.includes("user.edit") && listAfter.stdout.includes("用户改动 1 条") && !listAfter.stdout.includes("#3"),
+    明细);
+  if (results[results.length - 1].ok === false) console.log(明细);
+  const badLogFile = under(plain, "页面改动.js");
+  const logGood = fs.readFileSync(badLogFile, "utf8");
+  fs.writeFileSync(badLogFile, logGood.replace('"改动": [', '"改动": [{ 编号: 1, 文件: "x", '), "utf8");
+  const lintBadLog = cli(["lint", plain, "--json"]);
+  let repBadLog = null;
+  try { repBadLog = JSON.parse(lintBadLog.stdout); } catch (err) { repBadLog = null; }
+  fs.writeFileSync(badLogFile, logGood, "utf8");
+  const logProblems = repBadLog ? repBadLog.问题.filter((p) => p.规则 === "user.edit-log") : [];
+  check("改动日志本身读不出来：体检给一条警告（user.edit-log），不让同步和体检挂掉，也不算错误",
+    logProblems.length === 1 && logProblems[0].级别 === "警告" && logProblems[0].文件 === "页面改动.js" && lintBadLog.status === 0,
+    lintBadLog.text.slice(0, 400));
 
   /* ⑧ 标准任务指标脚本（T1 快速路径） */
   const bench = spawnSync(process.execPath, [path.join(__dirname, "benchmark-tasks.js"), path.join(WORK, "bench"), "--only", "T1", "--no-snapshot", "--json"], {

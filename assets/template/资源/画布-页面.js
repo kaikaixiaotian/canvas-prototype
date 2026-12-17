@@ -24,6 +24,24 @@
   let _pageNum = 0;
   const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  /* 2.3：用户在拼页面里改过的页打标记。页面索引.js 的「改动」记着每页还在生效的改动条数（拼页面保存时写进
+     页面改动.js，verify 同步进索引），改过的卡右上角挂一个「改过 N 处」的角标——agent 改这些页面时要保留
+     用户的改动，体检会核对（user.edit-lost） */
+  function 标用户改动(el, src) {
+    const 表 = (window.页面索引 && window.页面索引.改动) || {};
+    const n = Number(表[String(src === undefined || src === null ? '' : src).split('?')[0]]) || 0;
+    const 旧 = el.querySelector('.page-edited');
+    if (旧) 旧.remove();
+    el.classList.toggle('is-user-edited', n > 0);
+    if (n > 0) {
+      const b = document.createElement('span');
+      b.className = 'page-edited';
+      b.textContent = '改过 ' + n + ' 处';
+      b.title = '这一页有 ' + n + ' 处是用户在拼页面里改的：改这个页面时要保留，verify 会核对（见项目根 页面改动.js）';
+      el.appendChild(b);
+    }
+  }
+
   function addPageFrame(x, y, w, h, label, src, num, isAnnot, labelColor) {
     _pageNum++;
     const labelNum = num || String(_pageNum).padStart(2, '0');
@@ -36,7 +54,7 @@
     el.style.height = (h + 40) + 'px';
     el.dataset.file = src.split('?')[0];
     el.dataset.src = src;
-    if (isAnnot) el.dataset.annot = '1';    /* 标注卡的标记由调用方显式传入：原型卡的地址也带 canvas=1，不能再靠地址判断 */
+    if (isAnnot) el.dataset.annot = '1';      /* 标注卡的标记由调用方显式传入：原型卡的地址也带 canvas=1，不能再靠地址判断 */
     el.title = '双击放大：' + el.dataset.file;
     el._pageLabel = label;
     el._lazy = 'ph';                        /* 占位状态：进入视野后由懒加载换成 iframe */
@@ -44,6 +62,7 @@
       <div class="page-ph"><span class="page-ph-name">${esc(label)}</span></div>
     </div>
     <div class="page-label"><span class="label-num">${esc(labelNum)}</span>${esc(label)}</div>`;
+    if (!isAnnot) 标用户改动(el, src);        /* 要在 innerHTML 之后：角标是挂进卡片里的 */
     /* 标题色（页卡的 标题色、标注卡的 标注名称色）用属性赋值：写错的值被样式表忽略，按默认色显示 */
     if (labelColor) el.querySelector('.page-label').style.color = labelColor;
     world.appendChild(el);
@@ -79,6 +98,11 @@
     el._pageLabel = spec.label;
     const ph = el.querySelector('.page-ph-name');
     if (ph) ph.textContent = spec.label;
+    if (!el.dataset.annot && spec.src) {
+      el.dataset.file = String(spec.src).split('?')[0];
+      el.dataset.src = spec.src;
+      标用户改动(el, spec.src);
+    }
     return el;
   }
   E.addPageFrame = addPageFrame;

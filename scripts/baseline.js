@@ -2,7 +2,7 @@
    用法：node scripts/baseline.js [--only rules,large-84,deep-tree,notes-demo]
                                 [--rounds 3] [--skip-snapshots] [--skip-export] [--gpu]
    指标：打开到可交互（布局稳定）、热态重排、快照全量 / 增量墙钟、导出 JPG / HTML 墙钟与体积、
-   卡片数 / 连线数 / 控制台错误。另统计当前 2.0 文档量（SKILL + 页面 schema）。
+   卡片数 / 连线数 / 控制台错误。另统计 2.2 文档量（首载 SKILL + 它路由到的参考文档）。
    布局 JSON 同时导出到 baseline/layout/<项目>.json（三对照的旧引擎基准）。 */
 "use strict";
 const path = require("path");
@@ -16,17 +16,23 @@ const SKILL_ROOT = path.resolve(__dirname, "..");
 const OUT = path.resolve(__dirname, "../baseline");
 const median = (xs) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
-/* 文档量：首载 SKILL.md；做一页 = SKILL + 页面 schema / 拼装说明 */
+/* 文档量：首载 SKILL.md；按需读的参考文档不手写清单，从 SKILL.md 里提到的文件取——
+   以前这里手写文件名，文件挪走或删掉以后按 0 算，指标静默失真。现在读不到的在「缺失」里点名 */
 function docStats() {
   const kb = (f) => {
-    const p = path.join(SKILL_ROOT, f);
+    const p = path.resolve(SKILL_ROOT, f);
+    if (p !== SKILL_ROOT && !p.startsWith(SKILL_ROOT + path.sep)) return null;
     return fs.existsSync(p) ? Math.round(fs.statSync(p).size / 1024 * 10) / 10 : null;
   };
-  const perPage = ["SKILL.md", "docs/页面schema.md", "docs/P3-画布拼装.md"];
+  const skill = fs.readFileSync(path.join(SKILL_ROOT, "SKILL.md"), "utf8");
+  const refs = Array.from(new Set(Array.from(skill.matchAll(/(references\/[A-Za-z0-9_.\u4e00-\u9fa5\/-]+\.md)/g)).map((m) => m[1])));
+  const 按需参考 = refs.map((f) => ({ 文件: f, KB: kb(f) }));
   return {
     首载SKILL_KB: kb("SKILL.md"),
-    做一页文档_KB: perPage.map((f) => ({ 文件: f, KB: kb(f) })),
-    做一页合计_KB: Math.round(perPage.reduce((n, f) => n + (kb(f) || 0), 0) * 10) / 10,
+    按需参考,
+    /* 做一页最多读这些：SKILL 加它路由到的全部参考文档 */
+    做一页合计_KB: Math.round([kb("SKILL.md")].concat(按需参考.map((x) => x.KB)).reduce((n, v) => n + (v || 0), 0) * 10) / 10,
+    缺失: 按需参考.filter((x) => x.KB === null).map((x) => x.文件),
   };
 }
 
