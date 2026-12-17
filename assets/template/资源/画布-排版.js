@@ -134,8 +134,9 @@
           missing,
           arrow: page.箭头 || null,
           arrowColor: page.箭头文字色 || '',          /* 这一支箭头上文字的颜色；分支的文字颜色写在各支的 文字色 里 */
+          auto: !!page.自动,                          /* 自动流转（2.4）：到下一页的箭头是系统自动的，画虚线，页面上不要求有对应的跳转 */
           row: page.行, col: page.列, stack: page.叠放, anchor: page.锚,
-          branch: page.分支 ? [].concat(page.分支).filter((b) => b && typeof b === 'object').map((b) => ({ to: b.到, text: b.文字, color: b.文字色 || '' })) : [],   /* 单个对象或数组都认；到 可以写数字（页面序数）或字符串（画布编号/名称/文件名） */
+          branch: page.分支 ? [].concat(page.分支).filter((b) => b && typeof b === 'object').map((b) => ({ to: b.到, text: b.文字, color: b.文字色 || '', auto: !!b.自动 })) : [],   /* 单个对象或数组都认；到 可以写数字（页面序数）或字符串（画布编号/名称/文件名）；自动: true 画虚线 */
           annot: page.标注 ? {
             file: page.标注,
             label: page.标注名称 || ((page.名称 || E.annotFileBase(page.标注).replace(/\.(html|page\.js)$/i, '')).split(' · ')[0] + ' · 交互标注'),
@@ -709,13 +710,14 @@
       });
       /* 连线：arrow 指向流程里的下一张卡；branch 是从同一张卡再引出的箭头（to 是目标卡在 steps 里的序号）。
          目标不存在就不画这一支：流程框最后一页写的箭头（没有下一页）、分支的「到」超出范围。
+         自动（auto，2.4）：清单里声明为系统自动的流转，画成虚线。
          走线、交汇点、文字都在 drawFlowArrows 里（v1.12） */
       const arrows = [];
       placed.forEach((card, i) => {
         if (!card) return;
         const step = frame.steps[i];
         /* 目标不存在就不画这一支：流程框最后一页写的箭头（没有下一页）、分支的「到」超出范围 */
-        if (step.arrow && placed[i + 1]) arrows.push({ from: card, to: placed[i + 1], text: step.arrow, color: step.arrowColor, main: true });
+        if (step.arrow && placed[i + 1]) arrows.push({ from: card, to: placed[i + 1], text: step.arrow, color: step.arrowColor, main: true, auto: step.auto });
         /* 分支的「到」：数字按页面序数（本框内）；字符串按 画布编号/名称/文件名 先本框、再到全画布；
            跨框的目标登记到 deferredLinks，全部框排完后再画 */
         (step.branch || []).forEach((b) => {
@@ -725,10 +727,10 @@
             return;
           }
           if (target.kind === 'same') {
-            if (placed[target.step]) arrows.push({ from: card, to: placed[target.step], text: b.text, color: b.color });
+            if (placed[target.step]) arrows.push({ from: card, to: placed[target.step], text: b.text, color: b.color, auto: b.auto });
           } else {
             /* 前面框的目标已经排好，直接用它的位置；后面框的（kind later）排完再解析 */
-            deferredLinks.push({ from: card, fromFrame: frameIdx, text: b.text, color: b.color, target: target.kind === 'earlier' ? framePlaced[target.frame][target.step] : target });
+            deferredLinks.push({ from: card, fromFrame: frameIdx, text: b.text, color: b.color, auto: b.auto, target: target.kind === 'earlier' ? framePlaced[target.frame][target.step] : target });
           }
         });
       });
@@ -833,7 +835,7 @@
       deferredLinks.forEach((l) => {
         if (!l.to) return;
         if (!byFrame.has(l.fromFrame)) byFrame.set(l.fromFrame, []);
-        byFrame.get(l.fromFrame).push({ from: l.from, to: l.to, text: l.text, color: l.color });
+        byFrame.get(l.fromFrame).push({ from: l.from, to: l.to, text: l.text, color: l.color, auto: l.auto });
       });
       const units = laidUnits.slice();
       world.querySelectorAll('.group-frame').forEach((el) => {

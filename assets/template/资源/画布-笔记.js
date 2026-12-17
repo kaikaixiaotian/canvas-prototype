@@ -100,7 +100,10 @@
     editorUploading: '正在上传附件…',
     pasteFail: '粘贴处理失败：{原因}。这次没有插入。',
     pasteBadImage: '不支持的图片类型：只支持 png、jpg、jpeg、gif、webp、svg。',
+    /* —— 状态（2.4 笔记即任务）：清单条目带 状态: "已处理" 的，角标画成绿色 ✓、面板头部显示这一行 —— */
+    stateResolved: '✓ 已处理',
   };
+  const RESOLVED = '已处理';
 
   const PANEL_W = 400;               /* 面板宽（画布坐标 px） */
   const PANEL_GAP = 0;               /* 面板与卡的间距：紧贴（方案 10-②），中间只用面板的深灰左边线区分 */
@@ -123,6 +126,8 @@
 
   let panel = null, panelCrumb = null, panelName = null, panelKeyEl = null, panelBody = null, panelFoot = null;
   let panelSave = null, panelClear = null;   /* 头部右侧：保存状态文字 + 「清空」（画布-笔记编辑.js 用） */
+  let panelState = null;                      /* 头部右侧：「✓ 已处理」（清单条目带 状态 的笔记才显示，2.4 笔记即任务） */
+  const resolvedByCard = new Map();   /* 卡 → { ts, set }：已处理笔记的组件标识；清单换了（生成时间变）才重算 */
   let decor = null, frameEl = null;  /* 装饰层（蓝框 + 角标，画布渲染、可出原型范围） */
 
   function esc(s) {
@@ -143,6 +148,7 @@
         '<div class="note-panel-name"></div>' +
         '<div class="note-panel-key"></div>' +
         '<div class="note-panel-headside">' +
+          '<span class="note-panel-state" hidden></span>' +
           '<span class="note-panel-savestate" hidden></span>' +
           '<button type="button" class="note-panel-clear" hidden></button>' +
         '</div>' +
@@ -152,6 +158,7 @@
     panelCrumb = panel.querySelector('.note-panel-crumb');
     panelName = panel.querySelector('.note-panel-name');
     panelKeyEl = panel.querySelector('.note-panel-key');
+    panelState = panel.querySelector('.note-panel-state');
     panelSave = panel.querySelector('.note-panel-savestate');
     panelClear = panel.querySelector('.note-panel-clear');
     panelBody = panel.querySelector('.note-panel-body');
@@ -190,6 +197,20 @@
     const list = manifestEntries(card);
     for (const en of list) if (en && en.组件 === key) return en;
     return null;
+  }
+  /* 这张卡上已处理的笔记（清单条目 状态 === "已处理"）的组件标识集合。清单没换（生成时间相同）
+     就用上次算的：几何上报是每帧节奏，角标逐个查它。清单内容一变 生成时间 就变
+     （再生成清单时内容没变才沿用旧时间），所以按时间缓存不会漏掉状态变化 */
+  function resolvedKeysOf(card) {
+    const m = window.画布笔记清单;
+    const ts = (m && m.生成时间) || '';
+    let hit = resolvedByCard.get(card);
+    if (!hit || hit.ts !== ts) {
+      const set = new Set(manifestEntries(card).filter((en) => en && en.状态 === RESOLVED).map((en) => en.组件));
+      hit = { ts: ts, set: set };
+      resolvedByCard.set(card, hit);
+    }
+    return hit.set;
   }
   /* 页面名：页面文件名去掉扩展名（dataset.file 是去掉 ? 参数的地址） */
   function pageNameOf(card) {
@@ -249,6 +270,10 @@
     panelCrumb.textContent = sel.path;
     panelName.textContent = sel.name;
     panelKeyEl.textContent = NOTES_STRINGS.keyLine.split('{key}').join(sel.key);
+    /* 状态（2.4 笔记即任务）：清单里标了已处理的才显示「✓ 已处理」；待处理 / 没有清单 = 不占位 */
+    const stateEntry = entryFor(card, sel.key);
+    panelState.textContent = NOTES_STRINGS.stateResolved;
+    panelState.hidden = !(stateEntry && stateEntry.状态 === RESOLVED);
     /* 正文（约定 12.2）：渲染整篇（带单元标记），末尾常驻蓝框（新内容的入口）；
        能编辑时蓝框才出现。正文的取值 / 编辑中的重建守卫都由 画布-笔记编辑.js 的
        渲染前 钩子负责（返回 true = 同层编辑态，正文不重建、保住编辑器）。
@@ -353,14 +378,18 @@
       m.set(key, w);
     }
     const v = w.querySelector('.note-badge');
-    const text = String(n == null ? '' : n);
+    /* 已处理的笔记（2.4 笔记即任务）：角标写 ✓、加 is-resolved（绿色），不带数字 */
+    const done = resolvedKeysOf(card).has(key);
+    const text = done ? '✓' : String(n == null ? '' : n);
     if (v.textContent !== text) v.textContent = text;
+    w.classList.toggle('is-resolved', done);
     return w;
   }
   /* 清掉一张卡的角标（iframe 被卸载 / 卡片没了：页面没了，几何作废） */
   function removeCardDecor(card) {
     const m = badgeWraps.get(card);
     if (m) { m.forEach((w) => w.remove()); badgeWraps.delete(card); }
+    resolvedByCard.delete(card);
   }
   /* 离屏幕坐标最近的可见角标（任意卡）：命中判定用「就近 + 阈值」，不用 DOM 命中区——
      命中区反向缩放保持屏幕尺寸，缩放低于 ~25% 时它们互相重叠，按 DOM 目标取会取错
@@ -393,8 +422,11 @@
     const px = parseFloat(card.style.left) || 0;
     const py = parseFloat(card.style.top) || 0;
     const cardW = card.offsetWidth, cardH = card.offsetHeight;   /* 先读：写样式会强制排版 */
-    /* 角标：集合变了先摘掉多余的，再逐个摆位置（变了才写） */
-    const m = badgeWraps.get(card) || new Map();
+    /* 角标：集合变了先摘掉多余的，再逐个摆位置（变了才写）。
+       这张卡的登记表必须先放进 badgeWraps 再调 badgeWrapOf：它往 badgeWraps 里这张卡的表上登记角标，
+       事后再 set 一张别的表会把登记好的角标丢掉——角标画在画布上却不在表里，点不中（2.4 修） */
+    let m = badgeWraps.get(card);
+    if (!m) { m = new Map(); badgeWraps.set(card, m); }
     const want = new Set((d.badges || []).map((b) => b.key));
     m.forEach((w, key) => { if (!want.has(key)) { w.remove(); m.delete(key); } });
     (d.badges || []).forEach((b) => {
@@ -404,7 +436,6 @@
       if (w.style.top !== ty) w.style.top = ty;
       if (w.style.display) w.style.display = '';
     });
-    badgeWraps.set(card, m);
     refreshFrame(card, px, py, cardW, cardH - CARD_LABEL_H);
   }
   /* 蓝框：只画选中卡的。框画在选中矩形外侧 3px；看得见的部分 = 框落在裁剪范围里的那段

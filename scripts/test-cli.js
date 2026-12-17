@@ -50,8 +50,8 @@ function main() {
 
   /* ① help 与 new */
   const help = cli(["help"]);
-  check("help 输出命令路由（new/new-component/new-page/add-page/edit-page/remove-page/move-page/new-annotation/upgrade/render/lint/snapshot/verify/changes）",
-    help.status === 0 && ["new-component", "new-page", "add-page", "edit-page", "remove-page", "move-page", "new-annotation", "upgrade", "render", "lint", "snapshot", "verify", "changes"]
+  check("help 输出命令路由（new/new-component/new-page/add-page/edit-page/remove-page/move-page/new-annotation/upgrade/plan/notes/render/lint/snapshot/verify/changes）",
+    help.status === 0 && ["new-component", "new-page", "add-page", "edit-page", "remove-page", "move-page", "new-annotation", "upgrade", "plan", "notes", "render", "lint", "snapshot", "verify", "changes"]
       .every((k) => help.stdout.includes(k)) && !help.stdout.includes("docs/"), help.text);
 
   const created = cli(["new", project, "--title", "费用报销", "--name", "费用报销系统", "--export-name", "费用报销-画布"]);
@@ -70,35 +70,32 @@ function main() {
     /技能:\s*"2\./.test(fs.readFileSync(path.join(project, "引擎版本.js"), "utf8")) &&
     JSON.stringify(upgradeLib.readStamp(project).迁移) === JSON.stringify(upgradeLib.allMigrationIds()),
     fs.existsSync(path.join(project, "引擎版本.js")) ? fs.readFileSync(path.join(project, "引擎版本.js"), "utf8") : "没有 引擎版本.js");
-  const route0 = evalJs(path.join(project, "原型/组件/公共/路由.js"), "路由");
-  check("new 把示例路由换成新项目的首页路由（home → 原型/首页.html），示例的死路由不留",
-    Object.keys(route0).join(",") === "home" && route0.home.到 === "../原型/首页.html", JSON.stringify(route0));
-  /* 文件头写着「照这一行的格式登记」：表里得留一行注释掉的样例给 agent 照（HTML 页的写法），而且不能被当成真条目 */
-  const routeText0 = fs.readFileSync(path.join(project, "原型/组件/公共/路由.js"), "utf8");
-  check("new 后的路由表里留一行注释掉的登记样例（HTML 页的写法），不算条目",
-    /\/\/\s*"[\w.-]+":\s*\{\s*到:\s*"\.\.\/原型\/[^"]+\.html"/.test(routeText0) && !routeText0.includes("声明页"),
-    routeText0.split(/\r?\n/).slice(7, 12).join(" / "));
+  /* 2.4：跳转只写目标页名、由 页面清单.js 解析——新项目不再有路由表，带进来的是 组件/公共/跳转.js */
+  check("new 的项目带 跳转.js（跳转写目标页名、按 页面清单.js 解析），不再有路由表",
+    fs.existsSync(path.join(project, "原型/组件/公共/跳转.js")) && !fs.existsSync(path.join(project, "原型/组件/公共/路由.js")),
+    fs.readdirSync(path.join(project, "原型/组件/公共")).join(","));
   /* 2.3（补足清单第 9 条）：新项目的外壳菜单按标题生成，不是示例的那两项；换菜单只改 菜单.js，不动组件代码 */
   const menuFile = path.join(project, "原型/组件/公共/菜单.js");
   const menu0 = evalJs(menuFile, "外壳");
   const menuText = fs.readFileSync(menuFile, "utf8");
   const homeText = fs.readFileSync(path.join(project, "原型/首页.html"), "utf8");
-  check("new 自带中性的外壳菜单（标题取 --title，只有首页一项）和占位首页；套件随模板带进项目",
-    !!menu0 && menu0.title === "费用报销" && JSON.stringify(menu0.menu) === JSON.stringify([{ icon: "home", title: "首页", go: "home" }]) &&
+  check("new 自带中性的外壳菜单（标题取 --title，只有首页一项，go 写页名）和占位首页；套件随模板带进项目",
+    !!menu0 && menu0.title === "费用报销" && JSON.stringify(menu0.menu) === JSON.stringify([{ icon: "home", title: "首页", go: "首页" }]) &&
       !homeText.includes("成员管理") && !homeText.includes("member.list") &&
       /<x-shell active="首页" data-note="shell">/.test(homeText) && homeText.includes('<x-page-head title="费用报销"') &&
-      homeText.includes('<script src="组件/公共/菜单.js"></script>') && homeText.includes("../资源/套件/套件.css") &&
+      homeText.includes('<script src="组件/公共/菜单.js"></script>') && homeText.includes('<script src="组件/公共/跳转.js"></script>') &&
+      homeText.includes("../资源/套件/套件.css") &&
       homeText.includes("../资源/套件/套件.js") && fs.existsSync(path.join(project, "资源/套件/套件.json")),
     homeText.slice(0, 600));
   /* 后面的流程从「没有流程框」起步：删掉占位首页（连文件），空框随之删掉；
-     路由表里的 home 指向的文件没了，体检要把它报成死路由 —— 清掉这一行再往下 */
+     外壳菜单里还指着它的 go 成了死目标，体检要报出来 —— 先把菜单清空再往下 */
   const rmHome = cli(["remove-page", project, "--page", "首页", "--delete-file", "--no-sync"]);
   const deadHome = cli(["lint", project, "--json"]);
-  check("删掉占位首页：空掉的流程框一起删；路由表里留着指向它的 home，体检报成死路由",
+  check("删掉占位首页：空掉的流程框一起删；外壳菜单里还指着它的 go，体检报成死目标（指到 菜单.js 那一行）",
     rmHome.status === 0 && manifestOf(project).流程框.length === 0 && !fs.existsSync(path.join(project, "原型/首页.html")) &&
-      deadHome.status !== 0 && deadHome.text.includes("原型/首页.html") && deadHome.text.includes("路由.js"),
+      deadHome.status !== 0 && deadHome.text.includes("原型/组件/公共/菜单.js") && deadHome.text.includes("外壳菜单的 go「首页」"),
     rmHome.text + deadHome.text.slice(0, 400));
-  fs.writeFileSync(path.join(project, "原型/组件/公共/路由.js"), "window.路由 = {};\n", "utf8");
+  fs.writeFileSync(menuFile, "window.外壳 = {\n  title: \"费用报销\",\n  menu: [],\n};\n", "utf8");
 
   const keep = path.join(WORK, "保留示例项目");
   const kept = cli(["new", keep, "--title", "保留示例", "--keep-examples", "--no-sync"]);
@@ -401,7 +398,7 @@ function main() {
   const lintMsgs = lintReport ? lintReport.问题.map((x) => x.信息).join("\n") : "";
   const broken = lintReport ? lintReport.问题.filter((p) => p.规则 === "page.pagejs-broken") : [];
   check("体检拦住存量 .page.js 里没登记的组件（错误）和 .page.js/HTML 同名冲突（错误），剩下的 .page.js 记成提示",
-    badLint.status !== 0 && lintReport && lintReport.版本 === 3 && lintMsgs.includes("组件没登记：不存在组件") && lintMsgs.includes("不能共存") &&
+    badLint.status !== 0 && lintReport && lintReport.版本 === 4 && lintMsgs.includes("组件没登记：不存在组件") && lintMsgs.includes("不能共存") &&
       broken.length === 1 && broken[0].文件 === "原型/坏声明.page.js" && broken[0].级别 === "错误" &&
       lintReport.问题.some((p) => p.规则 === "page.dual-form" && p.级别 === "错误" && /冲突页\.page\.js$/.test(p.文件)) &&
       lintReport.问题.some((p) => p.规则 === "page.pagejs" && p.级别 === "提示"),
@@ -447,15 +444,16 @@ function main() {
     rep2 && probs.length >= 6 && probs.every((p) => ["错误", "警告", "提示"].includes(p.级别) && typeof p.类别 === "string" &&
       typeof p.规则 === "string" && typeof p.文件 === "string" && typeof p.信息 === "string" && p.信息.length > 0) &&
       probs.filter((p) => p.规则.indexOf("kit.") === 0).every((p) => (p.行 === null && p.列 === null) || (Number.isInteger(p.行) && Number.isInteger(p.列))) &&
-      probs.filter((p) => p.规则 === "死链与死路由").every((p) => Number.isInteger(p.行)) &&
+      probs.filter((p) => p.类别 === "死链与死路由").every((p) => Number.isInteger(p.行)) &&
       byRule("kit.attr-unknown").length === 1 && 指到源码(byRule("kit.attr-unknown")[0], 11, 16) && byRule("kit.attr-unknown")[0].级别 === "错误" &&
       byRule("kit.attr-unknown")[0].信息.includes("titel") && byRule("kit.attr-unknown")[0].信息.includes("title"),
     lint2.text.slice(0, 900));
-  check("HTML 页的笔误（错误）：套件参数拼错、gap 不在档位里、放错插槽、data-go 目标不存在",
+  check("HTML 页的笔误（错误）：套件参数拼错、gap 不在档位里、放错插槽、data-go 目标不存在（page.data-go）、用了 data-go 没引入 跳转.js（page.go-script）",
     byRule("kit.attr-enum").length === 1 && 指到源码(byRule("kit.attr-enum")[0], 13) && byRule("kit.attr-enum")[0].信息.includes('gap="7"') &&
       byRule("kit.slot-unknown").length === 1 && 指到源码(byRule("kit.slot-unknown")[0], 16) && byRule("kit.slot-unknown")[0].信息.includes("nope") &&
-      byRule("死链与死路由").length === 1 && 指到源码(byRule("死链与死路由")[0], 14) && byRule("死链与死路由")[0].信息.includes("没有这个路由") &&
-      [byRule("kit.attr-enum")[0], byRule("kit.slot-unknown")[0], byRule("死链与死路由")[0]].every((p) => p && p.级别 === "错误"),
+      byRule("page.data-go").length === 1 && 指到源码(byRule("page.data-go")[0], 14) && byRule("page.data-go")[0].信息.includes("没有这个路由") &&
+      byRule("page.data-go")[0].类别 === "死链与死路由" && byRule("page.go-script").length === 1 && byRule("page.go-script")[0].级别 === "错误" &&
+      [byRule("kit.attr-enum")[0], byRule("kit.slot-unknown")[0], byRule("page.data-go")[0]].every((p) => p && p.级别 === "错误"),
     JSON.stringify(probs));
   check("未知图标名、写死色值、非令牌字号是警告（不拦交付，但每条都指到行列）",
     byRule("icon.unknown").length === 1 && byRule("icon.unknown")[0].级别 === "警告" && 指到源码(byRule("icon.unknown")[0], 14) &&

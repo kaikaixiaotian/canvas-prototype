@@ -491,24 +491,60 @@ function writeComponentCatalog(root, 页面记录, generated, notes) {
     lines.push("（令牌.css 的 :root 里没有解析到令牌。）");
   }
   lines.push("");
-  lines.push("## 路由（组件/公共/路由.js 的 window.路由）");
-  lines.push("");
-  if (routes.存在 && routes.ok && routes.条目.length) {
-    lines.push("| 路由 id | 到 |");
-    lines.push("|---|---|");
-    for (const r of routes.条目) {
-      lines.push("| " + [mdCell(r.键), mdCell(r.到 || "（未写 到）")].join(" | ") + " |");
+  /* 2.4（图即事实）：项目带了 组件/公共/跳转.js（或根本没有路由表）就是按页名跳转——组件清单里列的是能当跳转目标的页面；
+     还没迁移、仍靠路由表的项目照旧列路由 */
+  const 按页名 = fs.existsSync(path.join(root, "原型", "组件", "公共", "跳转.js")) || !routes.存在;
+  const 页们 = 按页名 ? 清单页表(root) : [];
+  if (!按页名) {
+    lines.push("## 路由（组件/公共/路由.js 的 window.路由）");
+    lines.push("");
+    if (routes.ok && routes.条目.length) {
+      lines.push("| 路由 id | 到 |");
+      lines.push("|---|---|");
+      for (const r of routes.条目) {
+        lines.push("| " + [mdCell(r.键), mdCell(r.到 || "（未写 到）")].join(" | ") + " |");
+      }
+    } else {
+      notes.push("组件/公共/路由.js 里没有解析出 window.路由 的条目，路由表是空的，请人工确认。");
+      lines.push("（没能从 组件/公共/路由.js 解析出路由条目，请人工确认。）");
     }
-  } else if (!routes.存在) {
-    lines.push("（没有 组件/公共/路由.js。）");
   } else {
-    notes.push("组件/公共/路由.js 里没有解析出 window.路由 的条目，路由表是空的，请人工确认。");
-    lines.push("（没能从 组件/公共/路由.js 解析出路由条目，请人工确认。）");
+    lines.push("## 跳转（data-go 写目标页名，由 页面清单.js 解析；2.4 起不再有路由表）");
+    lines.push("");
+    lines.push("页面里的跳转写页名——页面文件名去掉扩展名（原型/成员.html → `data-go=\"成员\"`），要进某个状态再加 `data-params=\"scene=状态名\"`。");
+    lines.push("图上从这一页到目标页要有连线（箭头 / 分支），体检会核对。下面是清单里能当跳转目标的页面：");
+    lines.push("");
+    lines.push("| 页名 | 卡片名称 | 状态 |");
+    lines.push("|---|---|---|");
+    if (页们.length) {
+      for (const p of 页们) lines.push("| " + [mdCell(p.页名), mdCell(p.名称), mdCell(p.状态)].join(" | ") + " |");
+    } else {
+      lines.push("（页面清单.js 里还没有页面。）");
+    }
   }
   lines.push("");
   const target = path.join(compRoot, "公共", "组件清单.md");
   const wrote = core.writeIfChanged(target, lines.join("\n"));
-  generated.push((wrote ? "生成" : "确认") + " 原型/组件/公共/组件清单.md（组件 " + rows.length + " 个、令牌 " + tokens.令牌.length + " 个、路由 " + (routes.ok ? routes.条目.length : 0) + " 条）");
+  generated.push((wrote ? "生成" : "确认") + " 原型/组件/公共/组件清单.md（组件 " + rows.length + " 个、令牌 " + tokens.令牌.length + " 个、" +
+    (按页名 ? "跳转目标 " + 页们.length + " 页" : "路由 " + (routes.ok ? routes.条目.length : 0) + " 条") + "）");
+}
+
+/* 页面清单.js 里的每一页：页名（文件名去扩展名）、卡片名称、状态参数。静态读对象字面量（不执行），读不出来按没有页面 */
+function 清单页表(root) {
+  const raw = core.readText(path.join(root, "页面清单.js"));
+  if (raw === null) return [];
+  const got = jsObject.读取(raw, "画布清单");
+  if (!got.ok) return [];
+  const out = [];
+  for (const f of (got.值 && got.值.流程框) || []) {
+    for (const p of (f && f.页面) || []) {
+      if (!p || !p.文件) continue;
+      const q = String(p.文件).split("?");
+      const 状态 = (q[1] || "").split("&").map((kv) => kv.split("=")).filter((kv) => kv[0] === "scene").map((kv) => kv.slice(1).join("="))[0] || "";
+      out.push({ 页名: q[0].split("/").pop().replace(/\.(html|page\.js)$/i, ""), 名称: String(p.名称 || ""), 状态 });
+    }
+  }
+  return out;
 }
 
 main();

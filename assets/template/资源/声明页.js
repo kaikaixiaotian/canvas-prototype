@@ -1,6 +1,6 @@
 /* 声明式页面渲染器（2.0 P2）：组件树 JSON → 真实 DOM。
    地址：资源/声明页.html?页=<../原型/xx.page.js>[&scene=…]&canvas=1]
-   步骤：页面定义 → 组件登记表 → 组件 js/css → data-page-name/size → 渲染 → 图标 / 路由 / 基础.js → 画布桥 → 上报尺寸。
+   步骤：页面定义 → 组件登记表 → 组件 js/css → data-page-name/size → 渲染 → 图标 / 跳转 / 基础.js → 画布桥 → 上报尺寸。
    只用经典 script 动态加载（无 fetch、无 ES module），file:// 双击可用。
 
    三项扩展（2.0 收口）：
@@ -217,11 +217,13 @@
     await loadScript("../原型/组件/公共/登记表.js", true);    /* window.组件登记（可选） */
     var registry = window.组件登记 || {};
 
-    /* 图标 / 路由 / 基础 要在组件脚本之前就位（和 HTML 逃生页同一顺序）：
+    /* 图标 / 跳转 / 路由 / 基础 要在组件脚本之前就位（和 HTML 页同一顺序）：
        组件脚本一加载就可能 customElements.define + 立刻构建，组件里调 window.基础.fillIcons
-       时基础.js 必须已在；排在后面的话组件自己生成的图标（菜单、空状态……）只能靠事后兜底。 */
+       时基础.js 必须已在；排在后面的话组件自己生成的图标（菜单、空状态……）只能靠事后兜底。
+       跳转.js（2.4）按 页面清单.js 解析页名；路由.js 只有没有迁移的老项目才有，有就压在前者上面（声明页还写动作名） */
     await loadScript("../原型/组件/公共/图标.js", true);        /* 图标登记表：基础.js 填图标要用 */
-    await loadScript("../原型/组件/公共/路由.js", true);        /* data-go 跳转表 */
+    await loadScript("../原型/组件/公共/跳转.js", true);        /* 按清单把页名换成地址 */
+    await loadScript("../原型/组件/公共/路由.js", true);        /* 老项目的动作名路由表（可选） */
     await loadScript("../原型/组件/公共/基础.js");            /* 图标、data-go / data-open / data-close 委托 */
 
     var used = new Set();

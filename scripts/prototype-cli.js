@@ -1,4 +1,4 @@
-/* canvas-prototype agent CLI（2.0 P4 建立，2.2 补齐，2.3 页面换成 HTML）：小改动直达命令 + 统一 verify。
+/* canvas-prototype agent CLI（2.0 P4 建立，2.2 补齐，2.3 页面换成 HTML，2.4 图即事实 + 骨架先行 + 笔记即任务）：小改动直达命令 + 统一 verify。
    用法：node scripts/prototype-cli.js <命令> ...；帮助：... help
    命令：
      new <目录> [--title 标题] [--name 画布标题] [--export-name 文件名前缀] [--keep-examples] [--no-sync]
@@ -12,11 +12,14 @@
      move-page <项目根> --page 页面名 (--after 页面名 | --frame 流程框 | --to-top) [--no-sync]
      new-annotation <项目根> --name 标注名 [--page 页面名] [--no-sync]
      upgrade <项目根> [--dry-run] [--json] [--no-sync]
+     plan <项目根> --from 方案.json [--dry-run] [--no-sync] [--json]
      render <项目根> [--json]
      snapshot <项目根> [捕获脚本参数，如 --only A,B / --all / --png]
      verify <项目根> [--no-snapshot] [--no-build] [--no-lint] [--json]
      changes <项目根> [--drop 编号[,编号]]
                列出拼页面记下的用户改动（项目根 页面改动.js）；--drop 把某几条标成已放弃（verify 不再核对），并同步页面索引
+     notes <项目根> [--open] [--json] / notes resolve <项目根> <编号> --reply "…" [--no-sync] / notes reopen <项目根> <编号> [--no-sync]
+               笔记即任务：评审写在画布上的笔记是工作队列（待处理 / 已处理）
    约定：清单改动一律走项目里的 资源/清单写回.js（保注释 / 保格式 / 一行一页）；
         new-page 写一页套件占位页（原型/<页面名>.html），原子写，并自动登记清单 + 同步页面索引；报错退出码 1。
         流程框（2.2）：--frame 写的框不存在就自动建；--new-frame 要求必须不存在；不写框名时，项目里只有一个流程框就放进去，
@@ -35,13 +38,16 @@ const 补丁 = require("../assets/template/资源/页面补丁.js");
 const { findPlaywright } = require("./lib/playwright-avail.js");
 const { renderPaths } = require("./render.js");
 const buildLayout = require("./build-layout.js").build;
+const planLib = require("./lib/plan.js");
+const notesLib = require("../assets/template/资源/笔记库.js");
+const notesTasks = require("./lib/notes-tasks.js");
 
 const HERE = __dirname;
 const WORKSPACE = path.resolve(HERE, "..");
 const TEMPLATE = path.join(WORKSPACE, "assets/template");
 /* 布尔开关（不带值）。snapshot 命令原样转发给截图脚本，所以它的开关也要认得，才不会被当成缺值的选项 */
 const BOOL_FLAGS = new Set(["help", "json", "keep-examples", "no-sync", "no-snapshot", "no-build", "no-lint", "clear-branch", "dry-run", "delete-file", "to-top",
-  "overview", "plan", "all", "png"]);
+  "overview", "plan", "all", "png", "open"]);
 
 function parseArgs(argv) {
   const pos = [], flags = {};
@@ -236,6 +242,8 @@ function commandNew(argv) {
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error("目标目录已存在且非空，不会覆盖：" + dest);
   fs.mkdirSync(dest, { recursive: true });
   copyTree(TEMPLATE, dest);
+  /* 模板自己的 页面改动.js（有人在模板上用过拼页面时会有）不带进新项目：里面的条目指向模板的示例页 */
+  fs.rmSync(path.join(dest, "页面改动.js"), { force: true });
   const base = path.basename(dest);
   const title = flags.title || base;
   const name = flags.name || title;
@@ -277,14 +285,8 @@ function commandNew(argv) {
     }));
     fs.rmSync(path.join(dest, "笔记"), { recursive: true, force: true });   /* 模板示例笔记与附件随示例页一起清掉 */
     fs.mkdirSync(path.join(dest, "笔记"), { recursive: true });
-    const routeFile = path.join(dest, "原型/组件/公共/路由.js");
-    if (fs.existsSync(routeFile)) {       /* 示例页已删，示例路由表换成新项目的首页路由，后面留一行注释掉的样例：文件头说「照下面格式登记一条」 */
-      const oldText = fs.readFileSync(routeFile, "utf8");
-      const eol = oldText.indexOf("\r\n") !== -1 ? "\r\n" : "\n";
-      const sample = pageTemplate.路由文件(eol);
-      fs.writeFileSync(routeFile, oldText.replace(/window\.路由 = \{[\s\S]*?\};/, () => sample), "utf8");
-    }
-    /* 2.3：新项目自带中性的外壳菜单（原型/组件/公共/菜单.js，按标题生成，不是示例的那两项）和一页占位首页 */
+    /* 2.3：新项目自带中性的外壳菜单（原型/组件/公共/菜单.js，按标题生成，不是示例的那两项）和一页占位首页。
+       2.4 起跳转写目标页名、由 页面清单.js 解析（原型/组件/公共/跳转.js 随模板带进来），不再生成路由表 */
     const wMenu = writeAtomic(path.join(dest, "原型/组件/公共/菜单.js"), pageTemplate.菜单文件(title));
     if (!wMenu.ok) throw new Error("菜单文件写入失败：" + wMenu.error);
     const wHome = writeAtomic(path.join(dest, "原型/首页.html"), pageTemplate.首页(title));
@@ -615,10 +617,18 @@ function optInt(flags, key) {
   if (!/^-?\d+$/.test(s)) throw new Error("--" + key + " 必须是整数：" + s);
   return Number(s);
 }
+/* 开关型的选项（--auto / --branch-auto）：true / false；空值 = 删掉这个字段；没写 = 不动 */
+function optBool(flags, key) {
+  if (!has(flags, key)) return undefined;
+  const s = String(flags[key]).trim().toLowerCase();
+  if (s === "") return null;
+  if (s !== "true" && s !== "false") throw new Error("--" + key + " 要写 true 或 false：" + flags[key]);
+  return s === "true";
+}
 function commandEditPage(argv) {
   const { pos, flags } = parseArgs(argv);
   ensureFlags(flags, ["page", "arrow", "arrow-color", "title-color", "annotation", "annotation-name", "annotation-color",
-    "row", "col", "stack", "anchor", "branch-to", "branch-text", "clear-branch"]);
+    "row", "col", "stack", "anchor", "branch-to", "branch-text", "clear-branch", "auto", "branch-auto"]);
   const root = requireProject(pos[0]);
   const key = flags.page;
   if (!key) throw new Error("缺 --page 页面名称");
@@ -657,6 +667,16 @@ function commandEditPage(argv) {
       p.分支 = [{ 到: parseTarget(raw, "分支目标"), 文字: has(flags, "branch-text") ? String(flags["branch-text"]) : "" }];
     } else if (has(flags, "branch-text") && !flags["clear-branch"]) {
       throw new Error("--branch-text 需与 --branch-to 一起使用");
+    }
+    /* 2.4 图即事实：系统自动的流转（提交后进完成态这类）标成 自动，画布上画虚线、体检不要求页面上有跳转。
+       --auto 管箭头那条线；--branch-auto 配 --branch-to 管那一条分支，单独写管这一页的全部分支 */
+    const 自动 = optBool(flags, "auto");
+    if (自动 === null) delete p.自动; else if (自动 !== undefined) p.自动 = 自动;
+    const 分支自动 = optBool(flags, "branch-auto");
+    if (分支自动 !== undefined) {
+      const 们 = p.分支 === undefined ? [] : Array.isArray(p.分支) ? p.分支 : [p.分支];
+      if (!们.length) throw new Error("--branch-auto：这一页没有分支（先用 --branch-to 建一条）");
+      们.forEach((b) => { if (分支自动 === null) delete b.自动; else b.自动 = 分支自动; });
     }
     return p.名称;
   });
@@ -707,6 +727,147 @@ function commandChanges(argv) {
   放弃的.forEach((e) => console.log("已放弃 #" + e.编号 + "  " + e.文件 + "  " + e.字段 + "：" + 截(e.新值)));
   syncProject(root, false);
   console.log("共放弃 " + 放弃的.length + " 条，还生效 " + (生效.length - 放弃的.length) + " 条；页面索引已同步。");
+  return 0;
+}
+
+/* ---------- plan：骨架先行（2.4，预设 D4）----------
+   plan <项目根> --from 方案.json [--dry-run] [--no-sync] [--json]
+   按流程方案出骨架：清单 + 每页的灰盒（意图、内容块、去向按钮）+「待确认」红色标注，写法见 references/骨架方案.md。
+   目标目录还不是项目（没有 index.html / 页面清单.js）时先按 new 建一个再出骨架：new 自带的那页占位首页删掉，
+   外壳菜单按方案（方案没写 菜单 就给一条指到第一页的）。new 建好还没人动过的项目（占位首页、外壳菜单都还是 new 写的）同样对待。
+   重跑 = 改流程一条命令：清单按方案重写，还是骨架的页面跟着重新生成，填过内容的不动（规则见 lib/plan.js 文件头） */
+/* 占位首页、外壳菜单是不是还和 new 写的一模一样：按清单里的标题重新生成一遍来比。读不出来、比不上的都算动过 */
+function 占位没动过(root) {
+  try {
+    const 标题 = readManifest(root).manifest.标题;
+    const 首页 = fs.readFileSync(path.join(root, "原型/首页.html"), "utf8");
+    const 菜单 = fs.readFileSync(path.join(root, "原型/组件/公共/菜单.js"), "utf8");
+    return 首页 === pageTemplate.首页(标题) && 菜单 === pageTemplate.菜单文件(标题);
+  } catch (err) { return false; }
+}
+function commandPlan(argv) {
+  const { pos, flags } = parseArgs(argv);
+  ensureFlags(flags, ["from", "dry-run", "no-sync", "json"]);
+  if (!pos[0]) throw new Error("用法：plan <项目根> --from 方案.json [--dry-run] [--no-sync] [--json]");
+  if (!flags.from) throw new Error("缺 --from 方案文件（JSON，写法见 references/骨架方案.md）");
+  const root = path.resolve(pos[0]);
+  const 方案文件 = path.resolve(String(flags.from));
+  if (!fs.existsSync(方案文件)) throw new Error("方案文件不存在：" + 方案文件);
+  const got = planLib.读方案(fs.readFileSync(方案文件, "utf8"));
+  if (!got.ok) throw new Error("方案有问题：" + got.错误);
+  const 方案 = got.方案;
+  const 新项目 = !(fs.existsSync(path.join(root, "index.html")) && fs.existsSync(path.join(root, "页面清单.js")));
+  if (新项目) {
+    if (fs.existsSync(root) && fs.readdirSync(root).length) {
+      throw new Error("不是画布项目根（缺 index.html 或 页面清单.js），目录又不是空的，不会覆盖：" + root);
+    }
+    const 建参 = [root, "--title", 方案.标题 || path.basename(root), "--no-sync"];
+    if (方案.名称) 建参.push("--name", 方案.名称);
+    if (方案.导出文件名) 建参.push("--export-name", 方案.导出文件名);
+    /* --json 时 new 的那行「已创建项目」不能混进 JSON 输出：先收起来 */
+    const 收 = [];
+    const 原log = console.log;
+    if (flags.json) console.log = (...a) => 收.push(a.join(" "));
+    try { commandNew(建参); } finally { console.log = 原log; }
+    fs.rmSync(path.join(root, "原型/首页.html"), { force: true });   /* 占位首页让位给方案的骨架（方案里有「首页」这页时会重新生成） */
+  }
+  /* new 建好还没人动过的项目同样对待：占位首页让位、菜单按方案（没写 菜单 就指到第一页）。
+     不然首页被注销成清单外的孤儿页，菜单那条「首页」也跟着指空 */
+  const 没动过 = !新项目 && 占位没动过(root);
+  const r = planLib.应用(root, 方案, {
+    dryRun: !!flags["dry-run"], 菜单: 新项目 || 没动过 || !!方案.菜单, 方案, 让位: 没动过 ? ["原型/首页.html"] : [],
+  });
+  if (新项目) r.注销 = r.注销.filter((x) => x.文件 !== "原型/首页.html");   /* 占位首页不算「注销」 */
+  const 页数 = 方案.流程框.reduce((n, f) => n + f.页面.length, 0);
+  if (flags.json) {
+    console.log(JSON.stringify({
+      项目: root, 新建项目: 新项目, 预演: !!flags["dry-run"], 方案: 方案文件, 标题: r.标题,
+      流程: 方案.流程框.length, 页面: 页数, 待确认: r.待确认,
+      新建页面: r.新建页面.map((x) => x.文件), 重建骨架: r.重建骨架.map((x) => x.文件), 已填: r.已填,
+      注销: r.注销.map((x) => x.文件), 删除页面: r.删除页面.map((x) => x.文件),
+      写标注: r.写标注.map((x) => x.文件), 删标注: r.删标注, 保留标注: r.保留标注,
+      清单: "页面清单.js", 菜单: 新项目 || 方案.菜单 ? "原型/组件/公共/菜单.js" : "", 改了: r.改了,
+    }, null, 2));
+  } else {
+    const 列 = (a) => a.join("、");
+    console.log("方案：" + 方案文件 + "（" + 方案.流程框.length + " 条流程、" + 页数 + " 页；待确认 " + r.待确认 + " 条）" + (flags["dry-run"] ? "——预演，不写盘" : ""));
+    console.log("项目：" + root + (新项目 ? "（新建）" : ""));
+    console.log((flags["dry-run"] ? "将重写" : "已重写") + " 页面清单.js；外壳菜单：" + (r.改了.some((x) => x === "原型/组件/公共/菜单.js") ? "按方案重写" : "没动"));
+    if (r.新建页面.length) console.log("  新建骨架 " + r.新建页面.length + " 页：" + 列(r.新建页面.map((x) => x.文件)));
+    if (r.重建骨架.length) console.log("  重建骨架 " + r.重建骨架.length + " 页：" + 列(r.重建骨架.map((x) => x.文件)));
+    if (r.已填.length) console.log("  已填内容、没动 " + r.已填.length + " 页：" + 列(r.已填));
+    if (r.注销.length) console.log("  从清单注销 " + r.注销.length + " 页（文件保留）：" + 列(r.注销.map((x) => x.文件)));
+    if (r.删除页面.length) console.log("  删除骨架 " + r.删除页面.length + " 页：" + 列(r.删除页面.map((x) => x.文件 + (x.标注 ? "（连同 " + x.标注 + "）" : ""))));
+    if (r.让位.length) console.log("  new 的占位首页让位给方案的骨架" + (r.新建页面.some((x) => x.文件 === "原型/首页.html") ? "（方案里有「首页」，重新生成）" : "：" + (flags["dry-run"] ? "将删除" : "已删除") + " 原型/首页.html"));
+    if (r.写标注.length) console.log("  待确认标注 " + r.写标注.length + " 份：" + 列(r.写标注.map((x) => x.文件)));
+    if (r.删标注.length) console.log("  问题都确认了、删掉标注：" + 列(r.删标注));
+    r.保留标注.forEach((x) => console.log("  注意 " + x.文件 + " 没写：" + x.原因));
+    if (!flags["dry-run"]) {
+      console.log("下一步：先让用户确认流程——出一张总览图给用户看：node scripts/prototype-cli.js render " + root +
+        "（待确认的问题是红色标注）；要改就改方案再跑一次 plan。确认后逐页填内容：填的时候删掉页面里的「骨架页」注释，plan 重跑就不会再动它。");
+    }
+  }
+  if (!flags["dry-run"] && r.改了.length && !flags["no-sync"]) syncProject(root, !!flags.json);
+  return 0;
+}
+
+/* ---------- notes：笔记即任务（2.4，预设 D6）----------
+     notes <根> [--open] [--json]                       列出队列：待处理在前，每条带编号和页面 / 组件锚点；--open 只列待处理的
+     notes resolve <根> <编号> --reply "…" [--no-sync]  办完了回写：回复追加在正文末尾、状态写成已处理
+     notes reopen <根> <编号> [--reason "…"] [--no-sync]  处理错了 / 又要改：重新变成待处理
+   编号 = 页面/文件名（如 示例-首页/btn-detail；卡片上的笔记是 页面/组件@参数）。写回后先再生成 笔记/笔记清单.js
+   （画布刷新后角标就是绿色 ✓），再按 --no-sync 决定要不要整项目同步 */
+function commandNotes(argv) {
+  const { pos, flags } = parseArgs(argv);
+  const 子 = pos[0] === "resolve" || pos[0] === "reopen" ? pos[0] : "";
+  const root = requireProject(pos[子 ? 1 : 0]);
+  if (!子) {
+    ensureFlags(flags, ["open", "json"]);
+    const { 任务, 问题 } = notesTasks.列出(root);
+    const 待 = 任务.filter((t) => !t.已处理);
+    const 办 = 任务.filter((t) => t.已处理);
+    const 示 = 任务.filter((t) => !flags.open || !t.已处理);
+    if (flags.json) {
+      console.log(JSON.stringify({ 项目: root, 待处理: 待.length, 已处理: 办.length, 只列待处理: !!flags.open, 笔记: 示, 问题 }, null, 2));
+      return 0;
+    }
+    if (!任务.length) {
+      console.log("项目里还没有笔记（" + root + "）：评审的人在画布上点进页面右侧的笔记区写，写完这里就是工作队列。");
+      return 0;
+    }
+    console.log("笔记队列（" + root + "）：待处理 " + 待.length + " 条" + (flags.open ? "" : "，已处理 " + 办.length + " 条（加 --open 只列待处理）"));
+    示.forEach((t) => {
+      const 锚 = t.组件 === "@page" ? "整页" : t.组件.startsWith("/") ? "自动路径 " + t.组件 : 'data-note="' + t.组件 + '" 或 id="' + t.组件 + '"';
+      const 卡 = t.卡片 && t.卡片.indexOf("?") >= 0 ? "，卡片 " + t.卡片.slice(t.卡片.indexOf("?")) : "";
+      console.log("  [" + t.状态 + "] " + t.编号);
+      console.log("      页面 " + t.页面 + 卡 + " ｜ 锚点 " + 锚 + (t.名称 && t.名称 !== t.组件 ? " ｜ " + t.名称 : "") +
+        " ｜ 修订 " + t.修订 + " · " + t.修改 + (t.路径 && t.路径 !== t.名称 ? " ｜ " + t.路径 : ""));
+      String(t.正文).split("\n").forEach((行) => console.log("      " + 行));
+    });
+    if (待.length && !flags.json) {
+      console.log("办完一条：node scripts/prototype-cli.js notes resolve <项目根> <编号> --reply \"改了什么、怎么看\"；处理错了：notes reopen <项目根> <编号>");
+    }
+    if (问题.length) console.log("另有 " + 问题.length + " 处笔记读不进来（头部坏掉、指向不存在的页面、重复…），不在队列里：lint 会报。");
+    return 0;
+  }
+  if (!pos[2]) throw new Error("缺笔记编号（页面/文件名，先不带参数列出来看）：" + 子 + " <项目根> <编号>");
+  let out;
+  if (子 === "resolve") {
+    ensureFlags(flags, ["reply", "no-sync", "json"]);
+    out = notesTasks.处理(root, pos[2], flags.reply);
+  } else {
+    ensureFlags(flags, ["reason", "no-sync", "json"]);
+    out = notesTasks.重开(root, pos[2], flags.reason);
+  }
+  notesLib.regenManifest(root, path.join(root, "笔记"));
+  const { 任务 } = notesTasks.列出(root);
+  const 待 = 任务.filter((t) => !t.已处理);
+  if (flags.json) console.log(JSON.stringify(Object.assign({ 项目: root, 动作: 子, 剩余待处理: 待.length }, out), null, 2));
+  else {
+    console.log((子 === "resolve" ? "已处理 " : "已重新打开 ") + out.编号 + "（修订 " + out.修订 + "）" +
+      (子 === "resolve" ? "；回复已追加在正文末尾" : "") + "；还剩 " + 待.length + " 条待处理" + (待.length ? "，下一条 " + 待[0].编号 : ""));
+  }
+  if (!flags["no-sync"]) syncProject(root, !!flags.json);
   return 0;
 }
 
@@ -872,14 +1033,16 @@ const HELP = `canvas-prototype CLI
       生成一份标注文件（标注/<名>.html，只含数据块）；带 --page 顺手挂到这一页下面
   edit-page <根> --page 页面名 [--arrow 文字] [--arrow-color 色] [--title-color 色] [--annotation 标注]
             [--annotation-name 名称] [--annotation-color 色] [--row N] [--col N] [--stack N] [--anchor 目标]
-            [--branch-to 目标] [--branch-text 文字] [--clear-branch]
-      改卡片字段（空字符串删除对应字段；数字字段按整数校验）
+            [--branch-to 目标] [--branch-text 文字] [--clear-branch] [--auto true|false] [--branch-auto true|false]
+      改卡片字段（空字符串删除对应字段；数字字段按整数校验）。--auto：箭头这条线是系统自动的流转（虚线，页面上不用有跳转）；
+      --branch-auto：分支线同理，配 --branch-to 指定那一条，单独写是这一页的全部分支
   upgrade <根> [--dry-run] [--json] [--no-sync]
       把技能里的引擎（资源/、index.html）更新到存量项目，并执行还没跑过的迁移；覆盖前备份到 _升级备份/
   render <根> [--json]
       出一张整画布总览图 快照/画布总览.jpg，并列出各卡快照的路径（布局旧了会先重新构建；不重新截图）
   lint <根> [--json]
-      体检：旧版体检（死链与死路由、颜色、组件、页面写法、清单、笔记、体积…）+ HTML 体检
+      体检：旧版体检（死链、颜色、组件、页面写法、清单、笔记、体积…）+ 图文一致（清单里每条箭头 / 分支在页面上有跳转、
+      页面上每个跳转都画在图上）+ HTML 体检
       （套件词汇——未知的参数、插槽、数据块字段；内联样式里的色值和字号；图标名、类名、状态标记、标签结构）/ 同名 .page.js 冲突
   snapshot <根> [--only 页名,页名 | --all | --png | --overview | --json | --no-sync]
       复用增量截图脚本
@@ -892,8 +1055,22 @@ const HELP = `canvas-prototype CLI
       列出拼页面记下的用户改动（项目根 页面改动.js；改这些页面时要保留，verify 逐条核对，被覆盖报 user.edit-lost）；
       --drop 把某几条标成已放弃（用户确认这条改动不要了才用），并同步页面索引
 
-流程框：--frame 写的框不存在会自动建；--new-frame 要求必须不存在；不写框名时项目里只有一个流程框就放进去，
+从讨论到页面（2.4）：
+  plan <根> --from 方案.json [--dry-run] [--no-sync] [--json]
+      骨架先行：按流程方案出骨架——清单 + 每页的灰盒（意图、内容块、去向按钮）+「待确认」红色标注；目录还不是项目就先建。
+      先让用户在画布上确认流程，改流程 = 改方案再跑一次（只动还是骨架的页面，填过内容的不动），确认后再逐页填。
+      方案写法见 references/骨架方案.md
+  notes <根> [--open] [--json]
+      笔记即任务：列出画布上的笔记，待处理在前，每条带编号和页面 / 组件锚点；--open 只列待处理的队列
+  notes resolve <根> <编号> --reply "改了什么" [--no-sync]
+      办完一条：回复追加在笔记末尾、状态写成已处理（画布角标变绿色 ✓）；评审的人又改了正文，这条自动重新打开
+  notes reopen <根> <编号> [--reason "…"] [--no-sync]
+      把已处理的重新变成待处理
+
+流程框：--frame 写的框不存在会自动建；--new-frame 要求必须不存在；不写框名时，项目里只有一个流程框就放进去，
         没有框或有多个框会报错。批量建页每条都加 --no-sync，最后一次 verify 会同步。
+跳转（2.4）：页面里只写目标页名（data-go="页面名"，进某个状态再加 data-params="scene=状态名"），由 原型/组件/公共/跳转.js
+        按 页面清单.js 换成地址，不再有路由表；清单里的每条箭头 / 分支在页面上要有对应的跳转，体检会核对。
 
 帮助：node scripts/prototype-cli.js help
 文档：技能按需读——改清单字段看 资源/拼装台.html 或 资源/清单写回.js 顶部注释；写页面前先读 references/套件目录.md 和项目里的 组件清单.md。`;
@@ -955,6 +1132,8 @@ function main(args) {
     case "edit-page": commandEditPage(rest); return 0;
     case "upgrade": return commandUpgrade(rest);
     case "changes": return commandChanges(rest);
+    case "plan": return commandPlan(rest);
+    case "notes": return commandNotes(rest);
     case "snapshot": commandSnapshot(rest); return 0;
     case "lint": {
       const { pos, flags } = parseArgs(rest);

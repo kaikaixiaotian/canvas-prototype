@@ -13,6 +13,7 @@ const { spawnSync } = require("child_process");
 const TEMPLATE = path.resolve(__dirname, "../assets/template"); /* 2.0 模板（引擎 / 组件 / 标注骨架来源） */
 const ENGINE_2 = TEMPLATE;                                      /* 语料引擎统一来自 2.0 模板 */
 const CORPUS = path.resolve(__dirname, "../corpus");
+const flow = require("./lib/flow-rules.js");                     /* 连线表：给语料页面补跳转按钮时和体检用同一套解析 */
 
 /* ---------------- 基础工具 ---------------- */
 function ensure(dir) { fs.mkdirSync(dir, { recursive: true }); }
@@ -39,13 +40,21 @@ function copyEngine(root) {
 
 /* 极简原型页：声明尺寸（可关）、确定性内容、画布桥。
    opts.declare=false 时不写 data-page-size（测清单兜底 / 默认尺寸）；
-   opts.notes=true 时带 shell / btn-new / member-list / done-dialog 等笔记锚点。 */
+   opts.notes=true 时带 shell / btn-new / member-list / done-dialog 等笔记锚点；
+   opts.jumps 是这一页在清单里引出的连线的目标页名（2.4 图即事实：每条线在页面上要有出处）→ 渲染成一排跳转按钮，
+   固定在右上角、不占文档流的高度（语料页面的内容是按声明尺寸配好的，多出一行就会「内容超出卡片」）。 */
 function pageHtml(name, title, w, h, opts) {
   const o = opts || {};
   const declare = o.declare === false ? "" : ' data-page-size="' + w + "x" + h + '"';
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
   const hue = hash;
+  const 跳转按钮 = (t) => {
+    const q = String(t).split("?scene=");
+    return `<button data-go="${q[0]}"${q[1] ? ` data-params="scene=${q[1]}"` : ""} style="padding:2px 10px;margin-left:6px">去 ${q[0]}${q[1] ? "（" + q[1] + "）" : ""}</button>`;
+  };
+  const jumps = o.jumps && o.jumps.length ? `
+<nav style="position:absolute;top:8px;right:12px;z-index:9;opacity:.85">${o.jumps.map(跳转按钮).join("")}</nav>` : "";
   const notesBody = o.notes ? `
 <header data-note="shell" style="padding:16px 24px;background:hsl(${hue},45%,92%)">系统外壳 · ${name}</header>
 <main style="padding:24px;min-height:calc(100vh - 58px)">
@@ -79,11 +88,27 @@ function pageHtml(name, title, w, h, opts) {
 <title>${title}</title>
 <style>*{margin:0;box-sizing:border-box}body{font-family:"Microsoft YaHei",sans-serif}</style>
 </head>
-<body>${notesBody}
+<body>${jumps}${notesBody}
+${jumps ? '<script src="组件/公共/跳转.js"></script>' : ""}
 <script src="../资源/画布桥.js"></script>
 </body>
 </html>
 `;
+}
+
+/* 2.4 图即事实：清单里的每条连线（箭头 = 到同框下一页；分支 = 到，数字 / 卡片名称 / 页名 / 编号都按画布的同一套解析）
+   在出发页的源码里要有对应的 data-go。语料页面是生成的，按清单给每页补上跳转按钮：返回 Map<页名, [目标…]>，
+   目标是状态卡时写成 "页名?scene=状态"。解析直接用体检那份连线表（lib/flow-rules.js），两边永远对得上 */
+function 出边(frames) {
+  const out = new Map();
+  flow.连线表({ 流程框: frames }).线.forEach((e) => {
+    if (e.自动) return;                              /* 自动的线页面上不用有跳转 */
+    if (!out.has(e.from.文件名)) out.set(e.from.文件名, []);
+    const list = out.get(e.from.文件名);
+    const to = e.to.状态 ? e.to.文件名 + "?scene=" + e.to.状态 : e.to.文件名;
+    if (!list.includes(to)) list.push(to);
+  });
+  return out;
 }
 
 /* 标注：以技能包里的标注模板为底，只换 title 和顶部数据区 */
@@ -117,13 +142,15 @@ function manifest(title, exportName, frames) {
     "  标题: '" + title + "',\n  导出文件名: '" + exportName + "',\n  流程框: [\n" + body + "\n  ],\n};\n";
 }
 
-/* 一个语料项目：收集页面 / 标注 / 笔记，最后统一写盘 */
+/* 一个语料项目：收集页面 / 标注 / 笔记，最后统一写盘。
+   页面先记规格、done() 时按清单补好跳转再写（跳转要知道清单里的连线，见 出边） */
 function project(name, title) {
   const root = path.join(CORPUS, name);
   const frames = [];
+  const pages = [];
   return {
     root,
-    page(file, ptitle, w, h, opts) { write(root, "原型/" + file + ".html", pageHtml(file, ptitle, w, h, opts)); },
+    page(file, ptitle, w, h, opts) { pages.push({ file, ptitle, w, h, opts }); },
     annot(file, atitle, lines) {
       write(root, "标注/" + file + ".html", annotHtml(atitle, lines || [
         "{ 标题: '一、交互说明', 字号: 18 }",
@@ -132,7 +159,7 @@ function project(name, title) {
       ]));
       return "标注/" + file + ".html";
     },
-    frame(fname, pages) { frames.push({ 名称: fname, 页面: pages }); },
+    frame(fname, pagesOfFrame) { frames.push({ 名称: fname, 页面: pagesOfFrame }); },
     note(pageName, file, content) { write(root, "笔记/" + pageName + "/" + file, content); },
     attachment(file, buf) { write(root, "笔记/_附件/" + file, buf); },
     /* 携带 2.0 模板的组件库与图标，并生成固定示例页 A/B（拼装台与笔记回归的夹具）：
@@ -140,6 +167,17 @@ function project(name, title) {
     examples() {
       copyTree(path.join(TEMPLATE, "原型/组件"), path.join(root, "原型/组件"));
       copyTree(path.join(TEMPLATE, "原型/图标"), path.join(root, "原型/图标"));
+      /* 外壳菜单改成指语料自己的示例页（模板的菜单指着模板的示例页，语料里没有，体检会报死目标） */
+      write(root, "原型/组件/公共/菜单.js", [
+        "/* 黄金语料的外壳菜单（build-corpus.js 生成，勿手改） */",
+        "window.外壳 = {",
+        '  title: "示例系统",',
+        "  menu: [",
+        '    { icon: "home", title: "示例页A", go: "示例页A" },',
+        "  ],",
+        "};",
+        "",
+      ].join("\n"));
       const examplePage = (name, title, extra, script) => `<!DOCTYPE html>
 <html lang="zh-CN" data-page-name="${name}" data-page-size="1440x900">
 <head>
@@ -152,20 +190,19 @@ function project(name, title) {
 <body>
 <div data-note="shell">${title}</div>
 ${extra}
+<script src="组件/公共/跳转.js"></script>
 <script src="组件/公共/基础.js"></script>
 <script src="../资源/画布桥.js"></script>
 ${script ? "<script>" + script + "</script>" : ""}
 </body>
 </html>
 `;
+      /* 示例页A 在清单里用箭头连到示例页B：页面上要有对应的跳转（2.4 起模板不再带路由表，也不用再复制模板的示例页） */
       write(root, "原型/示例页A.html", examplePage("示例页A", "示例页A · 首页",
-        '<div data-note="member-list">成员列表 · 示例页A</div>\n<button data-note="btn-new">新建成员</button>'));
+        '<div data-note="member-list">成员列表 · 示例页A</div>\n<button data-note="btn-new">新建成员</button>\n<button data-go="示例页B">点击进入下一页</button>'));
       write(root, "原型/示例页B.html", examplePage("示例页B", "示例页B · 详情",
         '<div id="done-dialog" data-note="done-dialog" hidden>已完成弹窗 · 示例页B</div>',
         "if (new URLSearchParams(location.search).get('scene') === 'done') document.getElementById('done-dialog').hidden = false;"));
-      /* 模板路由.js 登记了 home / member.list → 原型/示例-首页.html、member.detail → 原型/示例-详情.html；
-         示例项目保留这两个 HTML 页（首页是套件搭的，资源/套件 随 资源/ 一起复制），体检路由不报死链 */
-      ["示例-首页.html", "示例-详情.html"].forEach((f) => write(root, "原型/" + f, fs.readFileSync(path.join(TEMPLATE, "原型/" + f), "utf8")));
       this.annot("示例页A-标注", "示例页A 标注");
       const noteHead = (page, comp, name) => "---\n页面: " + page + "\n组件: " + comp + "\n名称: " + name + "\n路径: " + page + " › " + name + "\n---\n\n";
       this.note("示例页A", "member-list.md", noteHead("示例页A", "member-list", "成员列表") + "成员列表评审笔记（语料夹具）。\n");
@@ -184,6 +221,21 @@ ${script ? "<script>" + script + "</script>" : ""}
     },
     done() {
       copyEngine(root);
+      /* 页面里的跳转脚本（2.4）：没带模板组件库的语料也放一份，页面引用得到 */
+      if (!fs.existsSync(path.join(root, "原型/组件/公共/跳转.js"))) {
+        write(root, "原型/组件/公共/跳转.js", fs.readFileSync(path.join(TEMPLATE, "原型/组件/公共/跳转.js"), "utf8"));
+      }
+      /* 2.4 起模板不带路由表：语料目录不重建、旧构建残留的 路由.js 清掉（留着会被体检当成死路由） */
+      try { fs.unlinkSync(path.join(root, "原型/组件/公共/路由.js")); } catch (err) { /* 本来就没有 */ }
+      /* 故意留了没升级的 .page.js 的语料（双轨对等用）：老项目的路由表跟着留一份空的、合法的——
+         声明页壳按老顺序加载它，没有这个文件浏览器会报一条 404 */
+      if (frames.some((f) => (f.页面 || []).some((p) => /\.page\.js$/i.test(String(p.文件 || ""))))) {
+        write(root, "原型/组件/公共/路由.js",
+          "/* 黄金语料的路由表（build-corpus.js 生成，勿手改）：模拟没升级的存量项目；2.4 起跳转写页名、不用它 */\nwindow.路由 = {};\n");
+      }
+      const jumps = 出边(frames);
+      pages.forEach((p) => write(root, "原型/" + p.file + ".html",
+        pageHtml(p.file, p.ptitle, p.w, p.h, Object.assign({}, p.opts, { jumps: jumps.get(p.file) || [] }))));
       write(root, "页面清单.js", manifest(title, name + "-画布", frames));
       return root;
     },

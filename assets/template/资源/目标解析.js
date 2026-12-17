@@ -3,7 +3,9 @@
      - 数字：本框内页面序数（从 0 起算）；
      - 字符串：画布编号（手写「编号」或自动「行-列[.叠放]」，如 1-2.2）、页面名称、文件名（不含扩展名）。
    自动编号与 画布-排版.js 的 flowGrid / seqByRow 保持同一算法：行号 = 行 + 1、列序号按行内实际列从左到右、
-   同一列上下叠放多张时按 叠放 次序追加 .1 / .2。 */
+   同一列上下叠放多张时按 叠放 次序追加 .1 / .2。
+   2.4（图即事实）：页面里的跳转 data-go 也写目标页名，由 跳转目标 按同一张清单解析——只认字符串键
+   （页名 = 文件名去扩展名，或卡片名称），数字 / 画布编号不认。 */
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -20,6 +22,13 @@
     var s = String(文件 || "");
     s = s.slice(s.lastIndexOf("/") + 1).split("?")[0];
     return s.replace(/\.(html|page\.js)$/i, "");
+  }
+  /* 清单里 文件 带的 scene 参数：原型/审批.html?scene=done → "done"；没有 → "" */
+  function 状态参数(文件) {
+    var m = String(文件 || "").split("?")[1];
+    if (!m) return "";
+    var hit = m.split("&").filter(function (kv) { return kv.split("=")[0] === "scene"; })[0];
+    return hit ? hit.split("=").slice(1).join("=") : "";
   }
   function 页面名称(p) {
     return (p && p.名称) || 文件基名(p && p.文件);
@@ -105,6 +114,8 @@
           手写编号: typeof s.编号 === "string" && s.编号 ? s.编号 : "",
           文件名: 文件基名(s.文件),
           文件: String(s.文件 || ""),
+          状态: 状态参数(s.文件),
+          条目: s,
           行: s.行, 列: s.列, 叠放: s.叠放,
         });
       });
@@ -114,6 +125,21 @@
 
   function 匹配项(entry, key) {
     return entry.编号 === key || entry.手写编号 === key || entry.名称 === key || entry.文件名 === key;
+  }
+
+  /* 跳转目标（2.4）：data-go 写的键 → 清单里的页面。先按页名（文件名去扩展名）、都找不到再按卡片名称；
+     都是从前往后的第一张——底页排在状态卡前面时，页名指到底页。数字、画布编号不认。
+     返回 { 框序, 页序, 条目 } 或 null。 */
+  function 跳转目标(清单, 键) {
+    var key = String(键 === undefined || 键 === null ? "" : 键).trim();
+    if (!key) return null;
+    var all = 页面表(清单);
+    var 按名称 = null;
+    for (var i = 0; i < all.length; i += 1) {
+      if (all[i].文件名 === key) return { 框序: all[i].框序, 页序: all[i].页序, 条目: all[i] };
+      if (!按名称 && all[i].名称 === key) 按名称 = all[i];
+    }
+    return 按名称 ? { 框序: 按名称.框序, 页序: 按名称.页序, 条目: 按名称 } : null;
   }
 
   /* 解析目标：与画布一致，先本框、再从前往后找其他框（重名取第一张）。
@@ -186,9 +212,11 @@
     计算自动编号: 计算自动编号,
     页面表: 页面表,
     解析目标: 解析目标,
+    跳转目标: 跳转目标,
     可解析: 可解析,
     候选目标: 候选目标,
     候选文本: 候选文本,
     文件基名: 文件基名,
+    状态参数: 状态参数,
   };
 });

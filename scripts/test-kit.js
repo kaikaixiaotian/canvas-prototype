@@ -18,21 +18,13 @@ function check(name, ok, detail) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MENU = [
-  "/* 套件测试用的菜单 */",
+  "/* 套件测试用的菜单（go 写目标页名：首页 在 页面清单.js 里；套件冒烟 是这一页自己） */",
   "window.外壳 = {",
   '  title: "套件测试系统",',
   "  menu: [",
-  '    { icon: "home", title: "首页", go: "home" },',
-  '    { icon: "user", title: "成员管理", go: "member.list" },',
+  '    { icon: "home", title: "首页", go: "首页" },',
+  '    { icon: "user", title: "成员管理", go: "套件冒烟" },',
   "  ],",
-  "};",
-  "",
-].join("\n");
-
-const ROUTES = [
-  "window.路由 = {",
-  '  home: { 到: "首页.html", 文字: "首页" },',
-  '  "member.list": { 到: "成员管理.html", 文字: "成员管理" },',
   "};",
   "",
 ].join("\n");
@@ -52,7 +44,7 @@ const PAGE = `<!DOCTYPE html>
   <span slot="top"><i data-icon="user"></i></span>
   <x-col gap="4">
     <x-page-head id="head" title="套件冒烟" desc="19 个组件都在这一页">
-      <button slot="actions" class="btn btn--primary" data-go="home" id="head-btn">新建</button>
+      <button slot="actions" class="btn btn--primary" data-go="首页" id="head-btn">新建</button>
     </x-page-head>
     <x-grid id="stats" cols="4" gap="4">
       <x-stat id="stat" label="待审批" value="12" tone="warning" data-note="待审批"></x-stat>
@@ -135,15 +127,15 @@ const PAGE = `<!DOCTYPE html>
 <script type="application/json" id="tab-data">
 [
   { "title": "全部" },
-  { "title": "待审批", "value": "a", "go": "home" },
-  { "title": "已通过", "value": "b", "go": "member.list" }
+  { "title": "待审批", "value": "a", "go": "首页" },
+  { "title": "已通过", "value": "b", "go": "套件冒烟" }
 ]
 </script>
 <script type="application/json" id="bad-data">
 { "columns": [], "rows": [] }
 </script>
 <script src="组件/公共/图标.js"></script>
-<script src="组件/公共/路由.js"></script>
+<script src="组件/公共/跳转.js"></script>
 <script src="组件/公共/基础.js"></script>
 <script src="../资源/套件/套件.js"></script>
 </body>
@@ -239,7 +231,6 @@ async function main() {
   fs.mkdirSync(out, { recursive: true });
   cli.main(["new", project, "--title", "套件测试", "--no-sync"]);
   fs.writeFileSync(path.join(project, "原型/组件/公共/菜单.js"), MENU, "utf8");
-  fs.writeFileSync(path.join(project, "原型/组件/公共/路由.js"), ROUTES, "utf8");
   fs.writeFileSync(path.join(project, "原型/套件冒烟.html"), PAGE, "utf8");
 
   const server = createStaticServer(project);
@@ -266,7 +257,7 @@ async function main() {
     check("x-stat：数值、强调色", r.statValue === "12" && r.statTone === "warning");
     check("x-grid：cols=4 出 4 列", r.statsCols === 4, r.statsCols);
     check("x-row：gap=3 → var(--space-3)，justify=between", r.rowGap === "12px" && r.rowJustify === "space-between", JSON.stringify([r.rowGap, r.rowJustify]));
-    check("x-tabs：按数据出 3 项，active=b 高亮，go 写成 data-go", r.tabsCount === 3 && r.tabsActive === "已通过" && r.tabsGo.join() === "home,member.list", JSON.stringify([r.tabsCount, r.tabsActive, r.tabsGo]));
+    check("x-tabs：按数据出 3 项，active=b 高亮，go 写成 data-go", r.tabsCount === 3 && r.tabsActive === "已通过" && r.tabsGo.join() === "首页,套件冒烟", JSON.stringify([r.tabsCount, r.tabsActive, r.tabsGo]));
     check("x-pager：128 条 / 每页 20 → 第 3 / 7 页", r.pager === "第 3 / 7 页" && r.pagerInfo === "共 128 条" && r.pagerDisabled.join() === "false,false", JSON.stringify([r.pager, r.pagerInfo, r.pagerDisabled]));
     check("x-toolbar：默认插槽在左、actions 在右", r.toolbarInput && r.toolbarBtn);
     check("x-card：compact 生效，actions 在标题栏", r.cardCompact && r.cardMore, JSON.stringify([r.cardCompact, r.cardMore, r.cardHead]));
@@ -335,7 +326,7 @@ async function main() {
     check("?scene=页面里没有的名字：浮层都不显示", await page.evaluate(() => !document.querySelector("[data-state-on]")));
 
     /* 手机档外壳 + x-nav */
-    const mobilePage = `<!DOCTYPE html><html data-page-name="手机" data-page-size="390x844"><head><meta charset="utf-8"><link rel="stylesheet" href="组件/公共/令牌.css"><link rel="stylesheet" href="组件/公共/基础.css"><link rel="stylesheet" href="../资源/套件/套件.css"><script src="组件/公共/菜单.js"></script></head><body><x-shell size="mobile" active="首页"><x-nav title="购物车" data-note="nav"><button slot="right" class="btn btn--ghost btn--sm" id="edit">编辑</button></x-nav><x-card title="商品"><p>内容</p></x-card></x-shell><script src="组件/公共/图标.js"></script><script src="组件/公共/路由.js"></script><script src="组件/公共/基础.js"></script><script src="../资源/套件/套件.js"></script></body></html>`;
+    const mobilePage = `<!DOCTYPE html><html data-page-name="手机" data-page-size="390x844"><head><meta charset="utf-8"><link rel="stylesheet" href="组件/公共/令牌.css"><link rel="stylesheet" href="组件/公共/基础.css"><link rel="stylesheet" href="../资源/套件/套件.css"><script src="组件/公共/菜单.js"></script></head><body><x-shell size="mobile" active="首页"><x-nav title="购物车" data-note="nav"><button slot="right" class="btn btn--ghost btn--sm" id="edit">编辑</button></x-nav><x-card title="商品"><p>内容</p></x-card></x-shell><script src="组件/公共/图标.js"></script><script src="组件/公共/跳转.js"></script><script src="组件/公共/基础.js"></script><script src="../资源/套件/套件.js"></script></body></html>`;
     fs.writeFileSync(path.join(project, "原型/套件手机.html"), mobilePage, "utf8");
     await page.setViewportSize({ width: 390, height: 844 });
     errors.length = 0;

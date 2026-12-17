@@ -6,6 +6,8 @@
      - 同名 HTML 与 .page.js 双形态冲突；项目里还剩的 .page.js 提示去 upgrade；
      - 用户改动核对（2.3）：项目根 页面改动.js 里拼页面记下的每条改动还在不在——被覆盖是错误（user.edit-lost），
        元素 / 文件找不到是警告（user.edit-missing）。
+   - 图文一致（2.4）：清单的连线和页面的跳转逐条核对（flow.arrow-without-jump / flow.jump-without-arrow 警告），
+       data-go 的目标存不存在（page.data-go：不存在是错误、清单外是警告）、分支目标、跳转脚本（scripts/lib/flow-rules.js）。
    2.2 给 .page.js 做的 JSON 校验（未知字段、data-go、data-icon）是一次性的，随 .page.js 轨道在这里删除，
    由 HTML 体检接管（2.2补足清单 第 3 条）。
    错误非 0 时退出码 1；--json 输出合并后的机器可读报告。
@@ -138,9 +140,18 @@ function main() {
     }
   }
 
+  /* ④ 图文一致（2.4，D3）：清单的连线和页面的跳转是同一份数据——每条线在页面上有出处、每个跳转都画在图上；
+     外壳菜单、x-tabs 这类导航的目标、分支 / 锚 的目标解析得到吗、页面有没有引入跳转脚本也在这里查。
+     还在用路由表的项目（没迁移）这里不查，旧体检按路由表查（scripts/lib/flow-rules.js） */
+  let flowError = "";
+  let flow = null;
+  try { flow = require("./lib/flow-rules.js").检查(root); } catch (err) { flowError = (err && err.message) || String(err); }
+  if (flowError) push("警告", "图文一致", "页面清单.js", "图文一致核对失败：" + flowError, null, "flow.error");
+  else flow.问题.forEach((p) => issues.push(p));
+
   const counts = { 错误: 0, 警告: 0, 提示: 0 };
   issues.forEach((v) => { if (counts[v.级别] !== undefined) counts[v.级别] += 1; });
-  const report = { 项目: root, 版本: 3, 汇总: counts, 问题: issues };
+  const report = { 项目: root, 版本: 4, 汇总: counts, 问题: issues };
   if (AS_JSON) {
     console.log(JSON.stringify(report, null, 2));
   } else {

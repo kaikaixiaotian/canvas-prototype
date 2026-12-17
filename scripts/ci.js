@@ -1,4 +1,4 @@
-/* CI 一键回归（2.0）：确定性语料 → 构建期布局 → 体检 → 规则 / 渲染 / 笔记 / 拼装台 / CLI / 模板验收 → 套件 → 引用检查 → agent 级评测。
+/* CI 一键回归（2.0）：确定性语料 → 构建期布局 → 体检 → 规则 / 渲染 / 笔记 / 拼装台 / CLI（含骨架先行、笔记即任务）/ 模板验收 → 套件 → 引用检查 → agent 级评测。
    用法：node scripts/ci.js [--skip-build] [--skip-legacy]
      --skip-build   复用已有 corpus/（不重建语料）
      --skip-legacy  保留参数兼容（2.0 已不含 1.x 回归，传不传都一样）
@@ -46,10 +46,14 @@ function main() {
   run("线上同步：笔记三方合并 / 站点文件 / 部署包 / 线上模式起服务", path.join(HERE, "test-notes-merge.js"), [runOut("test-notes-merge-ci")]);
   run("P3 拼装台端到端验收", path.join(HERE, "test-editor.js"), [runOut("test-editor-ci")]);
   run("页面补丁单元验收（建模 / 最小编辑 / 结构改动 / 预览 / 改动日志核对，2.3–2.4）", path.join(HERE, "test-page-patch.js"), []);
+  run("图文一致与 3 号迁移验收（线 ↔ 跳转 / 自动流转 / 状态 / 路由表换页名，2.4）", path.join(HERE, "test-flow-rules.js"), [runOut("test-flow-rules-ci")]);
   run("P3 拼页面端到端验收（HTML 轨道：轻改 + 拼装 + 保存 + 改动日志，2.3–2.4）", path.join(HERE, "test-page-builder.js"), [runOut("test-page-builder-ci")]);
   run("P4 CLI 端到端验收", path.join(HERE, "test-cli.js"), [runOut("test-cli-ci")]);
+  run("骨架先行验收（plan 出骨架 / 重跑 / 改方案 / 浏览器点去向，2.4）", path.join(HERE, "test-plan.js"), [runOut("test-plan-ci")]);
+  run("笔记即任务验收（状态 / notes 队列 / resolve / reopen / 画布角标，2.4）", path.join(HERE, "test-notes-tasks.js"), [runOut("test-notes-tasks-ci")]);
   run("upgrade 与迁移验收（2.2 / 2.3）", path.join(HERE, "test-upgrade.js"), [runOut("test-upgrade-ci")]);
   run("套件目录与元数据同步（build-kit-docs --check，2.3）", path.join(HERE, "build-kit-docs.js"), ["--check"]);
+  run("骨架方案文档同步（build-plan-docs --check，2.4）", path.join(HERE, "build-plan-docs.js"), ["--check"]);
   run("套件浏览器验收（19 个组件，2.3）", path.join(HERE, "test-kit.js"), []);
   run("声明页转 HTML 与 2 号迁移验收（截图逐字节相同，2.3）", path.join(HERE, "test-migrate.js"), []);
   run("2.0 模板验收", path.join(HERE, "test-template.js"), []);

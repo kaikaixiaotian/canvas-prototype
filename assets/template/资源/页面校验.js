@@ -3,9 +3,10 @@
    错误 / 警告 是给人和拼页面界面看的文字；问题 是给体检用的机器可读结构
    （{ 级别, 规则, 路径, 信息 }），verify --json 里的问题对象和它同一套字段含义。
    选项.组件登记：{ 标签名: true }（不传就不查组件登记）。
-   选项.路由键 / 选项.图标名：两个 Set（lint-2 传），传了才查 data-go 的目标 和 data-icon 的名字。
+   选项.页面名 / 选项.图标名：两个 Set，传了才查 data-go 的目标（页名 = 页面文件名去扩展名，或清单里卡片的名称）和 data-icon 的名字。
    查的是：节点结构、未知字段、组件登记与参数、备注唯一、跳转目标、图标名。
-   2.3：拼页面打开 HTML 页时用 资源/页面补丁.js 的 建模 得到同一形状的 def（节点多一个 源），保存前用它查一遍。 */
+   2.3：拼页面打开 HTML 页时用 资源/页面补丁.js 的 建模 得到同一形状的 def（节点多一个 源），保存前用它查一遍。
+   2.4（图即事实）：跳转写目标页名，由 页面清单.js 解析，路由表取消——data-go 的目标按清单查，不再按路由表。 */
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -52,8 +53,8 @@
     const opts = 选项 || {};
     const 错误 = [], 警告 = [], 问题 = [];
     const 备注集 = new Set();
-    /* 可选的查表：路由键 = 组件/公共/路由.js 里登记过的动作名；图标名 = 原型/图标/ 下有的 svg 名 */
-    const 路由键 = opts.路由键 instanceof Set ? opts.路由键 : null;
+    /* 可选的查表：页面名 = 页面清单.js 里每一页的页名和卡片名称；图标名 = 原型/图标/ 下有的 svg 名 */
+    const 页面名 = opts.页面名 instanceof Set ? opts.页面名 : null;
     const 图标名 = opts.图标名 instanceof Set ? opts.图标名 : null;
     /* 文字列表和机器可读列表一起记：路径只在有的时候拼在前面（页面级的错误没有路径） */
     const 报 = (级别, 规则, 路径, 信息) => {
@@ -102,11 +103,11 @@
         });
       }
       if (有属性) {
-        /* data-go 的目标必须是路由表里登记过的动作名，否则点了没反应；
+        /* data-go 的目标必须是 页面清单.js 里的页面，否则点了没反应；
            data-icon 写了原型/图标/ 下没有的名字，页面上这个图标不显示 */
         const go = node.属性["data-go"];
-        if (路由键 && typeof go === "string" && go.trim() && !路由键.has(go.trim())) {
-          错("page.data-go", path, "data-go「" + go + "」不在 组件/公共/路由.js 里（点击后跳转没反应）");
+        if (页面名 && typeof go === "string" && go.trim() && !页面名.has(go.trim())) {
+          错("page.data-go", path, "data-go「" + go + "」不是 页面清单.js 里的页面（点击后跳转没反应）");
         }
         const icon = node.属性["data-icon"];
         if (图标名 && typeof icon === "string" && icon.trim() && !图标名.has(icon.trim())) {

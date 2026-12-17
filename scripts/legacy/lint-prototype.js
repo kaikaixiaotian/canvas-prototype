@@ -79,8 +79,12 @@ function htmlExists(root, ref, fromDir) {
 }
 
 /* ---------- 1. 死链与死路由 ---------- */
+/* 2.4（图即事实）：项目里有 原型/组件/公共/跳转.js 说明已经迁移——HTML 页的 data-go 写目标页名、由 页面清单.js 解析，
+   不再查路由表（目标存不存在、图上有线没线由 lint-2 的图文一致体检管）。还没迁移的项目（只有路由.js）照旧查；
+   没转成 HTML 的 .page.js 仍靠路由表，也照旧查 */
 function checkLinks(root, pages, routes) {
   const routeKeys = routes.ok ? new Set(routes.条目.map((r) => r.键)) : null;
+  const 按页名跳转 = fs.existsSync(path.join(root, "原型", "组件", "公共", "跳转.js"));
   for (const page of pages) {
     const raw = core.readText(page.绝对路径) || "";
     const src = core.blankHtmlComments(raw);
@@ -111,6 +115,8 @@ function checkLinks(root, pages, routes) {
       err("死链与死路由", page.文件, core.lineAt(src, fm.index), "写死的本地绝对路径（file:///…）");
     }
 
+    /* 已迁移项目的 HTML 页按页名跳转，这一段跳过（见函数头） */
+    if (!(按页名跳转 && !/\.page\.js$/i.test(page.文件))) {
     RE_DATA_GO.lastIndex = 0;
     let dm;
     while ((dm = RE_DATA_GO.exec(src))) {
@@ -123,6 +129,7 @@ function checkLinks(root, pages, routes) {
         err("死链与死路由", page.文件, core.lineAt(src, dm.index),
           'data-go "' + id + '" 不在 原型/组件/公共/路由.js 里');
       }
+    }
     }
   }
 

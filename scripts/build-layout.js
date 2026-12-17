@@ -49,14 +49,14 @@ const HARVEST = () => {
     html: el.outerHTML,
     /* el._arrow 是 JS 属性（outerHTML 不含）：导出 collectScene 依赖它，必须随产物带 */
     arrow: el._arrow ? {
-      path: el._arrow.path, dashed: el._arrow.dashed,
+      path: el._arrow.path, dashed: el._arrow.dashed, auto: el._arrow.auto,
       marks: el._arrow.marks, head: el._arrow.head, label: el._arrow.label,
     } : null,
   }));
   const mt = world.querySelector('.canvas-maintitle');
   const raw = window.画布连线 || [];
   const links = raw.map((a) => ({
-    from: a.from, to: a.to, text: a.text, main: a.main,
+    from: a.from, to: a.to, text: a.text, main: a.main, auto: !!a.auto,
     pts: a.pts, bends: a.bends, exit: a.exit, entry: a.entry,
     cross: a.cross, fallback: a.fallback, marks: a.marks, events: a.events,
     label: a.label, merge: a.merge, nameHits: a.nameHits,

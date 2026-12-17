@@ -5,7 +5,7 @@
  *        title="品牌位显示的系统名"
  *        size="desktop|wide|mobile 预设档位（宽屏加宽侧栏；手机档收起侧栏），不写按 desktop"
  *  变体：无
- *  依赖：组件/公共/令牌.css、组件/公共/基础.css、组件/公共/图标.js、组件/公共/基础.js、组件/公共/路由.js
+ *  依赖：组件/公共/令牌.css、组件/公共/基础.css、组件/公共/图标.js、组件/公共/基础.js、组件/公共/跳转.js
  *  用法：<demo-shell active="首页" title="示例系统">
  *          …页面内容直接写在这里，会被挪进内容区…
  *          <span slot="top">…顶栏右侧的少量控件（搜索框、头像）…</span>
@@ -15,10 +15,10 @@
 (function () {
   "use strict";
 
-  /* —— 菜单数据：只改这里。动作名到 组件/公共/路由.js 里换算成页面 —— */
+  /* —— 菜单数据：只改这里。go 写目标页名（页面文件名去掉扩展名），由 组件/公共/跳转.js 换成页面 —— */
   var 菜单 = [
-    { 图标: "home", 名称: "首页",    动作: "home" },
-    { 图标: "user", 名称: "成员管理", 动作: "member.list" },
+    { 图标: "home", 名称: "首页",    go: "示例-首页" },
+    { 图标: "user", 名称: "成员管理", go: "示例-首页" },
   ];
 
   class DemoShell extends HTMLElement {
@@ -45,7 +45,7 @@
       var incoming = Array.prototype.slice.call(this.childNodes);
 
       var items = 菜单.map(function (m) {
-        return '<button type="button" class="demo-shell__item' + (m.名称 === active ? ' is-active' : '') + '" data-go="' + m.动作 + '"' + (m.名称 === active ? ' aria-current="page"' : '') + '>' +
+        return '<button type="button" class="demo-shell__item' + (m.名称 === active ? ' is-active' : '') + '" data-go="' + m.go + '"' + (m.名称 === active ? ' aria-current="page"' : '') + '>' +
           '<i data-icon="' + m.图标 + '"></i><span class="demo-shell__label ellipsis">' + m.名称 + '</span></button>';
       }).join("");
 

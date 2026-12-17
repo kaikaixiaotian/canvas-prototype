@@ -21,6 +21,9 @@
    导航垫片：垫片在所有页面脚本之后重定义 window.跳转，改为向父页
    postMessage（canvas-nav），查看器收到后换卡；页面自己写死 location.href
    的跳转不受垫片管，交互版里不生效。
+   跳转表（2.4，图即事实）：页面里 data-go 写的是目标页名，按 页面清单.js 解析成卡地址。
+   打包时生成一张小表（页名 / 卡片名称 → 文件 + 参数）随垫片注入（window.__画布跳转），
+   srcdoc 里的页面不用再读清单。还没迁移、仍在用动作名和 window.路由 的老项目照样认。
    只依赖浏览器 API；错误一律经 hooks.提示(文字, 是否错误) 上报，不碰界面。
    ═══════════════════════════════════════════════════════════ */
 (() => {
@@ -350,8 +353,8 @@
       }
     }
 
-    /* 公共脚本：图标 / 路由 / 基础 / 画布桥 */
-    const 公共 = ['原型/组件/公共/图标.js', '原型/组件/公共/路由.js', '原型/组件/公共/基础.js'];
+    /* 公共脚本：图标 / 跳转 / 路由（还没迁移的老项目才有）/ 基础 / 画布桥 */
+    const 公共 = ['原型/组件/公共/图标.js', '原型/组件/公共/跳转.js', '原型/组件/公共/路由.js', '原型/组件/公共/基础.js'];
     for (const 路径 of 公共) {
       try {
         const got = 改写查询(await 取文本(路径));
@@ -371,16 +374,35 @@
     return { ok: true, 模板, 页面改写, 桥改写, 带桥: 桥改写 > 0, 外链 };
   }
 
-  /* ── 垫片：head 最前面注入参数定义（+ 内嵌资源表），body 末尾注入导航垫片 ──
+  /* ── 垫片：head 最前面注入参数定义（+ 内嵌资源表 + 导出标记与跳转表），body 末尾注入导航垫片 ──
      参数垫片必须在所有页面脚本之前执行（页面脚本第一件事就是读参数串），
-     导航垫片必须在所有页面脚本之后执行（要压住 路由.js 的定义） */
+     导航垫片必须在所有页面脚本之后执行（要压住 跳转.js / 路由.js 的定义） */
+  /* 跳转表：页面清单.js 里的每一页，按页名（文件名去扩展名）和卡片名称都能查到 → { 文件（不带参数）, 参数 }。
+     从前往后建表，重名时先登记的优先（底页排在状态卡前面）。每打包一页现算一次，清单改了再导出就是新表 */
+  function 跳转表() {
+    const 表 = {};
+    const 框们 = (window.画布清单 && window.画布清单.流程框) || [];
+    框们.forEach((f) => {
+      ((f && f.页面) || []).forEach((p) => {
+        if (!p || !p.文件) return;
+        const q = String(p.文件).split('?');
+        const path = q[0];
+        const 页名 = path.slice(path.lastIndexOf('/') + 1).replace(/\.(html|page\.js)$/i, '');
+        const 条 = { 文件: path, 参数: q[1] || '' };
+        [页名, String(p.名称 || '').trim()].forEach((k) => { if (k && !表[k]) 表[k] = 条; });
+      });
+    });
+    return 表;
+  }
   function 注入垫片(doc, 声明页) {
     const head = doc.head || doc.documentElement;
     const headWait = doc.createElement('script');
     const 参数串 = 声明页
       ? 参数占位符 + '&页=' + encodeURIComponent(声明页.页路径)
       : 参数占位符;
-    headWait.textContent = 'window.__画布参数串 = ' + JSON.stringify(参数串) + ';';
+    headWait.textContent = 'window.__画布参数串 = ' + JSON.stringify(参数串) + ';' +
+      /* 导出标记：页面里的 跳转.js 看到它就不再去读 页面清单.js（srcdoc 里读不到，换卡由导航垫片接管） */
+      'window.__画布导出 = true;window.__画布跳转 = ' + JSON.stringify(跳转表()) + ';';
     head.insertBefore(headWait, head.firstChild);
     if (声明页 && 声明页.资源表) {
       const 表 = doc.createElement('script');
@@ -397,9 +419,10 @@
      比在字符串里拼 JS 可靠。职责：
      · 捕获阶段处理 data-go / data-open / data-close —— 画布桥把点击全拦了，
        但 stopPropagation 不拦同一目标的后续监听，垫片注册在桥之后、照样跑到；
-     · 接管 window.跳转：登记过的动作换卡（postMessage canvas-nav），没登记走原跳转。
-     路由表里的「到」两种写法都要认：HTML 页的相对路径、声明页的
-     「资源/声明页.html?页=../原型/X.page.js[&scene=…]」。 */
+     · 接管 window.跳转：查得到目标的换卡（postMessage canvas-nav），查不到走原跳转。
+     目标先查跳转表（window.__画布跳转：页名 / 卡片名称 → 文件 + 参数）；
+     还没迁移的老项目没有表，再查页面里的 window.路由，「到」的两种写法都要认：
+     HTML 页的相对路径、声明页的「资源/声明页.html?页=../原型/X.page.js[&scene=…]」。 */
   function 导航垫片函数() {
     if (window.parent === window) return;
     function 解析到(到) {
@@ -423,12 +446,21 @@
       return { file: file.replace(/^(\.\.\/)+/, ""), params: params.join("&") };
     }
     function 换卡跳转(id, 参数) {
-      var r = (window.路由 || {})[id];
-      if (!r) return false;
-      var to = 解析到(r.到);
-      var p = to.params;
+      var key = String(id === undefined || id === null ? "" : id).trim();
+      var t = (window.__画布跳转 || {})[key];
+      var file = "", p = "";
+      if (t) {
+        file = t.文件.replace(/^(\.\.\/)+/, "");
+        p = t.参数;
+      } else {
+        var r = (window.路由 || {})[id];
+        if (!r) return false;
+        var to = 解析到(r.到);
+        file = to.file;
+        p = to.params;
+      }
       if (参数) p = p ? p + "&" + 参数 : String(参数);
-      try { parent.postMessage({ type: "canvas-nav", file: to.file, params: p }, "*"); } catch (err) {}
+      try { parent.postMessage({ type: "canvas-nav", file: file, params: p }, "*"); } catch (err) {}
       return true;
     }
     window.addEventListener("click", function (e) {

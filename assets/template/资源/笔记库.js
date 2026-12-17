@@ -11,7 +11,10 @@
    - 笔记文件是 笔记/<页面名>/<文件名>.md，UTF-8 无 BOM、LF；页面名 = 页面文件名去扩展名。
    - 第一行必须是单独成行的 ---，到下一个单独成行的 --- 之间是头部；头部每行「键: 值」，
      值取到行尾（不套引号、去前后空白），空行和以 # 开头的行忽略；头部之后是正文（Markdown）。
-   - 头部必填 页面（页面名）、组件（组件标识）；选填 卡片、名称、路径、位置、创建、修改、修订。
+   - 头部必填 页面（页面名）、组件（组件标识）；选填 卡片、名称、路径、位置、创建、修改、修订、状态。
+   - 状态（2.4，笔记即任务）：已处理 = 这条评审意见办完了（notes resolve --reply 回写时写上，回复追加在正文末尾）；
+     不写 = 待处理。正文在画布上又被改动（评审的人补了意见）时状态自动清掉，重新变成待处理；
+     只改名 / 改位置、正文没变的不动状态。清单条目里只有已处理的才带 状态 这一项（待处理的笔记清单逐字节不变）。
    - 组件标识：@page = 整页；/1/0/2 这类 / 开头 = 自动路径；普通字符串 = 页面里 data-note
      或 id 等于它的元素。匹配以头部为准，不以文件名为准；文件名由组件标识生成（keyToFileName）。
    - 卡片（2.0）：笔记按**画布卡片**隔离——同一份页面文件的不同卡片（底页 / ?scene= 状态卡）
@@ -19,6 +22,7 @@
      不写 = 底页卡（不带参数的那张）。同一页面同一组件在不同卡片上的笔记文件名用
      「组件文件名@参数」区分（卡片文件名）。旧笔记没有这一行，按底页卡处理。
    - 正文去首尾空白后为空 = 没有笔记：文件保留，但不进清单、不显示角标。
+   - 条目多一项 状态：已处理 才是 "已处理"，否则 ""（待处理）。
    - 附件按内容编号：<笔记根>/_附件/<标识>.<扩展名>，标识 = 内容 SHA-256 前 16 个十六进制
      字符（小写）；类型 / 扩展名白名单：png、jpg、jpeg、gif、webp、svg、html；内容相同复用。
    - 同步基线和备份放 <笔记根>/_同步/，以 _ 开头，清单扫描和导出都静默跳过。
@@ -27,7 +31,7 @@
             keyToFileName(组件标识)、formatPosition({x,y,w,h})
      清单   scanPages(项目根)、readNotes(项目根, 页面, 笔记根?)、buildNotesManifest(清单, 生成时间)、
             regenManifest(项目根, 笔记根) → { 清单, 写了 }
-     读写   saveNote(笔记根, {页面, 组件, 正文, 名称?, 路径?, 位置?}) → {页面, 文件名, 修订, 修改, 创建}、
+     读写   saveNote(笔记根, {页面, 组件, 正文, 名称?, 路径?, 位置?, 状态?}) → {页面, 文件名, 修订, 修改, 创建, 状态}、
             saveAttachment(笔记根, 类型, 内容Buffer) → { 标识, 文件 }、exportNotes(笔记根) → { 笔记, 附件 }
      附件   ATTACH_TYPES、attachmentMatchesType(类型, Buffer) */
 "use strict";
@@ -36,9 +40,11 @@ const path = require("path");
 const crypto = require("crypto");
 
 /* 头部约定里认识的键。不认识的键不报错，只进 parseNote 的警告（sync/lint 不展示） */
-const KNOWN_KEYS = new Set(["页面", "组件", "卡片", "名称", "路径", "位置", "创建", "修改", "修订"]);
-/* 清单条目里带的键（顺序就是清单里的书写顺序；位置/创建 留在文件头部，不进清单） */
-const ENTRY_KEYS = ["组件", "卡片", "文件", "名称", "路径", "修订", "修改", "正文"];
+const KNOWN_KEYS = new Set(["页面", "组件", "卡片", "名称", "路径", "位置", "创建", "修改", "修订", "状态"]);
+/* 清单条目里带的键（顺序就是清单里的书写顺序；位置/创建 留在文件头部，不进清单）。
+   状态 只有已处理才写（entryLine 里空值跳过）：待处理的笔记写出来的清单和 2.4 之前逐字节相同 */
+const ENTRY_KEYS = ["组件", "卡片", "文件", "名称", "路径", "修订", "修改", "正文", "状态"];
+const 已处理 = "已处理";
 /* 附件的类型 / 扩展名白名单（键 = 接口里的「类型」，也是存盘扩展名） */
 const ATTACH_TYPES = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "html"]);
 
@@ -160,7 +166,7 @@ function parseNote(text) {
     头部[key] = value;
     头部行号[key] = i + 1;
     if (!KNOWN_KEYS.has(key)) {
-      警告.push({ 行: i + 1, 信息: "头部键「" + key + "」不是约定的键（约定：页面、组件、名称、路径、位置、创建、修改、修订）" });
+      警告.push({ 行: i + 1, 信息: "头部键「" + key + "」不是约定的键（约定：页面、组件、卡片、名称、路径、位置、创建、修改、修订、状态）" });
     }
   }
   const 正文 = lines.slice(end + 1).join("\n").trim();
@@ -209,11 +215,16 @@ function formatPosition(pos) {
   return r(pos.x) + ", " + r(pos.y) + " · " + r(pos.w) + "×" + r(pos.h);
 }
 
+/* 正文写进文件前的归一：CRLF / CR 换成 LF、去首尾空白（文件里统一存 LF；比较正文有没有变也按这个算） */
+function 归一正文(正文) {
+  return String(正文 === undefined || 正文 === null ? "" : 正文).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+}
+
 /* ---------- 按头部生成文件文本 ----------
 
    noteFileText(头部, 正文, 额外键?) → 整篇 .md 文本（UTF-8 无 BOM、LF、末尾一个换行）。
-   头部 = { 页面, 组件, 名称, 路径, 位置?, 创建, 修改, 修订 }；位置是头部写法
-   （formatPosition 的产物或旧文件里保留下来的原串），空 / falsy 就不写这一行。
+   头部 = { 页面, 组件, 名称, 路径, 位置?, 创建, 修改, 修订, 状态? }；位置是头部写法
+   （formatPosition 的产物或旧文件里保留下来的原串），空 / falsy 就不写这一行；状态同（已处理 才写）。
    额外键 = [[键, 值], …]（可选）：用户手加的未知键，按原顺序跟在修订后面——
    一保存就丢会吃掉用户写在头部的自定义信息。
    正文先把 CRLF / CR 归一成 LF（画布发来的换行不统一，文件里统一存 LF），
@@ -229,6 +240,7 @@ function noteFileText(头部, 正文, 额外键) {
   lines.push("创建: " + 头部.创建);
   lines.push("修改: " + 头部.修改);
   lines.push("修订: " + 头部.修订);
+  if (头部.状态) lines.push("状态: " + 头部.状态);
   for (const pair of 额外键 || []) {
     const k = pair && pair[0];
     if (!k || KNOWN_KEYS.has(k)) continue;
@@ -237,7 +249,7 @@ function noteFileText(头部, 正文, 额外键) {
   }
   lines.push("---");
   lines.push("");
-  const body = String(正文 === undefined || 正文 === null ? "" : 正文).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  const body = 归一正文(正文);
   if (body) lines.push(body);
   return lines.join("\n") + "\n";
 }
@@ -437,6 +449,7 @@ function readNotes(root, pages, notesDir) {
       修订: /^\d+$/.test(头.修订 || "") ? Number(头.修订) : 1,
       修改: 头.修改 || mtimeText(entry.abs),
       正文: parsed.正文,
+      状态: 头.状态 === 已处理 ? 已处理 : "",
     };
     if (!清单[页面]) 清单[页面] = [];
     清单[页面].push(条目);
@@ -464,6 +477,7 @@ function entryLine(e) {
   const parts = [];
   for (const key of ENTRY_KEYS) {
     const v = e[key];
+    if (key === "状态" && !v) continue;   /* 待处理不写这一项：清单和 2.4 之前逐字节相同 */
     parts.push(JSON.stringify(key) + ": " + (key === "修订" ? String(v) : JSON.stringify(v)));
   }
   return "      { " + parts.join(", ") + " },";
@@ -522,12 +536,14 @@ function regenManifest(root, notesDir) {
 
 /* ---------- 保存一篇笔记 ----------
 
-   saveNote(笔记根, f) → { 页面, 文件名（不带 .md）, 修订, 修改, 创建 }
-   f = { 页面, 组件, 正文, 名称?, 路径?, 位置? }，字段由调用方按接口约定校验过
+   saveNote(笔记根, f) → { 页面, 文件名（不带 .md）, 修订, 修改, 创建, 状态 }
+   f = { 页面, 组件, 正文, 名称?, 路径?, 位置?, 状态? }，字段由调用方按接口约定校验过
    （页面 / 组件必填；名称 / 路径 / 位置 undefined = 没给，保留旧值或缺省）。
    - 新文件：创建 = 现在、修订 = 1；已有文件：创建保留、修订 = 旧值 + 1、修改 = 现在。
    - 名称 / 路径 / 位置：给了就更新；没给保留旧文件里的（旧文件也没有时：
      名称缺省取组件标识、路径缺省同名称；位置缺省不写这一行）。
+   - 状态（2.4）：给了就按给的写（"已处理" 以外的值一律当待处理、不写这一行）；没给时沿用旧文件里的——
+     但正文变了（评审的人在画布上又补了意见）就清掉，重新变成待处理。
    - 用户手加的未知键按原顺序保留在修订后面，一保存就丢会吃掉用户的自定义信息。
    - 正文 CRLF / CR 归一成 LF 后写入；空正文也照样写文件（文件保留 = 有这个挂点，
      只是没有笔记）。
@@ -551,6 +567,7 @@ function saveNote(notesRoot, f) {
   let 名称 = f.名称 === undefined ? null : String(f.名称);
   let 路径 = f.路径 === undefined ? null : String(f.路径);
   let 位置 = f.位置 === undefined ? null : formatPosition(f.位置);
+  let 状态 = f.状态 === undefined ? null : (String(f.状态).trim() === 已处理 ? 已处理 : "");
   let 额外键;
   const oldText = readText(file);
   if (oldText !== null) {
@@ -565,6 +582,8 @@ function saveNote(notesRoot, f) {
     if (名称 === null) 名称 = 头.名称 || 组件;
     if (路径 === null) 路径 = 头.路径 || 名称;
     if (位置 === null) 位置 = 头.位置 || "";
+    /* 状态没给：正文没变就沿用旧的；正文变了重新变成待处理 */
+    if (状态 === null) 状态 = 归一正文(f.正文) === parsed.正文 && 头.状态 === 已处理 ? 已处理 : "";
     /* 未知键按头部里的出现顺序跟在约定键后面（行号是各键第一次出现的行） */
     const 行号 = parsed.头部行号 || {};
     额外键 = Object.keys(行号)
@@ -574,9 +593,10 @@ function saveNote(notesRoot, f) {
   }
   if (名称 === null) 名称 = 组件;
   if (路径 === null) 路径 = 名称;
-  const text = noteFileText({ 页面, 组件, 卡片, 名称, 路径, 位置, 创建, 修改: now, 修订 }, f.正文, 额外键);
+  if (状态 === null) 状态 = "";
+  const text = noteFileText({ 页面, 组件, 卡片, 名称, 路径, 位置, 创建, 修改: now, 修订, 状态 }, f.正文, 额外键);
   writeAtomic(file, text, "utf8");
-  return { 页面, 卡片, 文件名: fileName, 修订, 修改: now, 创建 };
+  return { 页面, 卡片, 文件名: fileName, 修订, 修改: now, 创建, 状态 };
 }
 
 /* ---------- 附件 ---------- */

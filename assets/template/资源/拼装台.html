@@ -125,9 +125,14 @@
         <label class="wb-field">
           <span class="wb-field__label">连线上写的字 <span class="raw">箭头</span></span>
           <input id="fArrow" placeholder="例如：点击提交" maxlength="60" autocomplete="off">
-          <small class="wb-help">不写也可以，连线照样会画出来。</small>
+          <small class="wb-help">写了才画这一步到下一步的线；不写就不画。页面上要有对应的跳转按钮（data-go="下一步的页名"），体检会核对。</small>
         </label>
         <div class="chips" id="arrowChips"></div>
+        <div class="wb-field">
+          <span class="wb-field__label">系统自动的流转 <span class="raw">自动</span></span>
+          <div id="fAuto"></div>
+          <small class="wb-help">这条线不是用户点出来的（提交后自动进入、超时自动跳转……）时打开：画成虚线，页面上不用有对应的跳转。</small>
+        </div>
         <div class="wb-subhead"><b>其他去向（分支）</b><button id="btnAddBranch" class="text-btn" type="button">＋ 添加一条</button></div>
         <p class="wb-help" style="margin-top:0">一页可以走到好几个结果，例如「审核通过」和「审核驳回」。每加一条，画布上就多一根分支连线；去向从当前流程（虚线框）里的页面里选。</p>
         <div id="branchList" class="branch-list"></div>

@@ -8,7 +8,7 @@
      示例首页：页面是普通 HTML，结构用套件组件搭（资源/套件/，参数见技能的 references/套件目录.md）。
      - 外壳 x-shell 的菜单在 组件/公共/菜单.js，所有页面共用，换菜单只改那一处；
      - 重复的数据（表格的行）放数据块 <script type="application/json">，组件写 src="#id" 引用；
-     - 跳转写路由动作名：data-go="member.detail"，登记在 组件/公共/路由.js；
+     - 跳转写目标页名：data-go="示例-详情"（页面文件名去掉扩展名），由 页面清单.js 解析；页面上每个跳转都要画在画布上；
      - 状态浮层用 data-state 标出，清单里登记 原型/示例-首页.html?scene=done，地址带 scene 时显示。
      ============================================================ -->
 <link rel="stylesheet" href="组件/公共/令牌.css">
@@ -22,7 +22,7 @@
   <span slot="top"><span class="tag tag--brand">HTML + 套件</span></span>
 
   <x-page-head title="示例首页" desc="用套件组件搭的页面：外壳、页头、统计卡、表格都来自 资源/套件/。" data-note="page-head">
-    <button slot="actions" class="btn btn--primary" data-go="member.detail" data-note="btn-detail"><i data-icon="arrow-right"></i>查看详情</button>
+    <button slot="actions" class="btn btn--primary" data-go="示例-详情" data-note="btn-detail"><i data-icon="arrow-right"></i>查看详情</button>
   </x-page-head>
 
   <x-grid cols="3" gap="4">
@@ -44,7 +44,7 @@
     <p>这是 ?scene=done 状态浮层：同一份页面，按地址参数显示。</p>
     <p>清单里登记 <code>原型/示例-首页.html?scene=done</code>，画布上多一张状态卡，不复制页面文件。</p>
   </x-col>
-  <div slot="foot"><button class="btn btn--primary" data-go="home">返回首页</button></div>
+  <div slot="foot"><button class="btn btn--primary" data-go="示例-首页">返回首页</button></div>
 </x-dialog>
 
 <script type="application/json" id="成员数据">
@@ -60,13 +60,13 @@
       "name": "<span class=\"avatar avatar--sm\">林</span> 林晓",
       "dept": "产品设计部 · 产品经理",
       "state": "<span class=\"tag tag--success\">在职</span>",
-      "action": "<button class=\"btn btn--ghost btn--sm\" data-go=\"member.detail\">查看详情</button>"
+      "action": "<button class=\"btn btn--ghost btn--sm\" data-go=\"示例-详情\">查看详情</button>"
     },
     {
       "name": "<span class=\"avatar avatar--sm\">周</span> 周远",
       "dept": "研发部 · 后端工程师",
       "state": "<span class=\"tag tag--success\">在职</span>",
-      "action": "<button class=\"btn btn--ghost btn--sm\" data-go=\"member.detail\">查看详情</button>"
+      "action": "<button class=\"btn btn--ghost btn--sm\" data-go=\"示例-详情\">查看详情</button>"
     }
   ]
 }
@@ -74,7 +74,7 @@
 
 <!-- 组件脚本在前、页面脚本在后；套件（资源/套件/套件.js）放在 基础.js 之后 -->
 <script src="组件/公共/图标.js"></script>
-<script src="组件/公共/路由.js"></script>
+<script src="组件/公共/跳转.js"></script>
 <script src="组件/公共/基础.js"></script>
 <script src="../资源/套件/套件.js"></script>
 <script src="../资源/画布桥.js"></script>

@@ -319,6 +319,31 @@ async function main() {
     check("导出文件断网打开：全程没有网络请求、没有页面错误", netRequests.length === 0 && viewErrors.length === 0,
       JSON.stringify({ netRequests, viewErrors }));
 
+    /* 2.4（图即事实）：跳转写目标页名，跳转.js 按 页面清单.js 把页名换成地址——页面单独打开（http 和 file:// 双击）都点得到 */
+    const 单页 = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    单页.on("pageerror", (e) => errors.push("单页：" + String(e).slice(0, 160)));
+    单页.on("console", (m) => { if (m.type() === "error") errors.push("单页：" + m.text().slice(0, 160)); });
+    const 走一遍 = async (base) => {
+      const out = [];
+      await 单页.goto(base + "原型/示例-首页.html", { waitUntil: "load" });
+      await 单页.click('[data-note="btn-detail"]');
+      await 单页.waitForURL((u) => decodeURIComponent(u.pathname).endsWith("示例-详情.html"), { timeout: 10000 });
+      out.push(await 单页.evaluate(() => document.documentElement.getAttribute("data-page-name")));
+      await 单页.click('[data-note="btn-back"]');
+      await 单页.waitForURL((u) => decodeURIComponent(u.pathname).endsWith("示例-首页.html"), { timeout: 10000 });
+      out.push(await 单页.evaluate(() => document.documentElement.getAttribute("data-page-name")));
+      await 单页.goto(base + "原型/示例-首页.html?scene=done", { waitUntil: "load" });
+      const 浮层在 = await 单页.evaluate(() => !!document.querySelector("#done-dialog[data-state-on]"));
+      await 单页.evaluate(() => document.querySelector("#done-dialog [data-go]").click());
+      await 单页.waitForFunction(() => !location.search, null, { timeout: 10000 });
+      out.push(浮层在 && !(await 单页.evaluate(() => !!document.querySelector("#done-dialog[data-state-on]"))));
+      return out.join("|");
+    };
+    const 经http = await 走一遍(origin + "/");
+    const 经文件 = await 走一遍("file:///" + ROOT.replace(/\\/g, "/") + "/");
+    check("页面单独打开也点得到：data-go 的页名由 跳转.js 按清单换成地址（http 与 file:// 双击都行；完成态里的按钮回到底页）",
+      经http === "示例-详情|示例-首页|true" && 经文件 === "示例-详情|示例-首页|true", 经http + " / " + 经文件);
+
     check("模板全程无控制台错误", errors.length === 0, errors.slice(0, 3).join("；"));
   } finally {
     await browser.close().catch(() => {});

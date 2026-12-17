@@ -1,16 +1,20 @@
-/* upgrade 与迁移验收（2.2 第 1 步；2.3 起有两个迁移）。用法：node scripts/test-upgrade.js [输出目录]
+/* upgrade 与迁移验收（2.2 第 1 步；2.3 起有两个迁移，2.4 加了 3 号「跳转写页名」）。用法：node scripts/test-upgrade.js [输出目录]
    ① 纯函数（lib/migrations.js 的 改写标注），不动磁盘：
       - 2.2 之前的模板标注（fixtures/标注-旧版示例.html，和当时模板里的文件逐字节相同）→ 新格式：
         样式段换成一行 <link>、程序段换成一行 <script>、数据块原样、BOM 和 CRLF 保留；
       - 已迁移的不动；样式段或程序段被改过一个字的不动并说明原因（宁可漏迁，不冲掉项目自己改过的东西）。
    ② 端到端（CLI 的 upgrade / verify），用旧版标注 + 旧引擎搭一个「存量项目」（没有版本戳 = 一个迁移都没跑过）：
       - upgrade --dry-run 只列计划，不写任何文件；
-      - upgrade：替换 / 新增引擎文件、index.html 以模板为准并保留项目自己的标题和自定义脚本、依次跑 1、2 号迁移、
+      - upgrade：替换 / 新增引擎文件、index.html 以模板为准并保留项目自己的标题和自定义脚本、依次跑 1、2、3 号迁移、
         被覆盖的旧文件进备份目录、写入 引擎版本.js、同步页面索引；
       - 再跑一次：已是新引擎，无需升级，不新建备份目录；
       - verify 通过，标注的快照因为指纹变了被重新截过。
    ③ 2.2 的存量项目（页面还是 .page.js，迁移只记到 [1]）：upgrade 跑 2 号迁移把页面转成 HTML，清单跟着改，
-      删掉的 .page.js 先进备份目录，版本戳记到 [1,2]，verify 通过。转换本身的验收（截图逐字节相同）在 test-migrate.js。
+      删掉的 .page.js 先进备份目录；3 号把转出来的页面里引用的路由脚本换成 跳转.js；版本戳记到 [1,2,3]，verify 通过。
+      转换本身的验收（截图逐字节相同）在 test-migrate.js。
+   ④ 2.3 的存量项目（HTML 页 + 路由表，data-go 写动作名，迁移记到 [1,2]）：upgrade 跑 3 号迁移——动作名按路由表换成页名、
+      菜单.js 的 go 跟着换、路由脚本换成 跳转.js、路由表先进备份目录再删；之后体检的图文一致 0 条、verify 通过；
+      再 upgrade 无需升级。
    CLI 不起子进程，直接在本进程里调 prototype-cli.js 导出的 main(参数数组)，输出临时接过来。
    每次在唯一子目录工作，不清理旧输出；全部通过退出码 0，任一失败退出码 1。 */
 "use strict";
@@ -20,6 +24,7 @@ const crypto = require("crypto");
 const migrations = require("./lib/migrations.js");
 const upgradeLib = require("./lib/upgrade.js");
 const cliMain = require("./prototype-cli.js").main;
+const lintReport = require("./prototype-cli.js").lintReport;
 
 const WORKSPACE = path.resolve(__dirname, "..");
 const TEMPLATE = path.join(WORKSPACE, "assets/template");
@@ -168,10 +173,10 @@ async function testUpgradeCli() {
   const dry = await cli(["upgrade", project, "--dry-run", "--json"]);
   const dryJson = parseJson(dry.stdout);
   const dryChanges = diffFiles(before, snapshotTree(project));
-  check("upgrade --dry-run：列出计划（新增 2、替换 1、index 替换、1、2 号迁移），不写任何文件",
+  check("upgrade --dry-run：列出计划（新增 2、替换 1、index 替换、1、2、3 号迁移），不写任何文件",
     dry.status === 0 && dryJson && dryJson.预演 === true && dryJson.引擎.新增 === 2 && dryJson.引擎.替换 === 1 && dryJson.index === "替换" &&
-      dryJson.迁移.length === 2 && dryJson.迁移[0].编号 === 1 && dryJson.迁移[0].文件.join() === annotRel &&
-      dryJson.迁移[1].编号 === 2 && dryJson.迁移[1].文件.length === 0 &&
+      dryJson.迁移.length === 3 && dryJson.迁移[0].编号 === 1 && dryJson.迁移[0].文件.join() === annotRel &&
+      dryJson.迁移[1].编号 === 2 && dryJson.迁移[1].文件.length === 0 && dryJson.迁移[2].编号 === 3 && dryJson.迁移[2].文件.length === 0 &&
       dryJson.保留标题 === "存量项目自己的标题" && dryJson.自定义脚本 === 1 && dryJson.备份目录 === null &&
       Object.keys(dryChanges).length === 0 && !fs.existsSync(under(project, "_升级备份")) && !fs.existsSync(under(project, "引擎版本.js")),
     dry.text.slice(0, 600) + JSON.stringify(dryChanges));
@@ -191,9 +196,10 @@ async function testUpgradeCli() {
     sameAsTemplate("资源/构建渲染.js") && sameAsTemplate("资源/标注渲染.js") && sameAsTemplate("资源/标注样式.css"), up.text.slice(0, 600));
   check("upgrade：index.html 以模板为准，保留项目标题和自定义脚本，自定义脚本文件没被动",
     newIndex === expectIndex && fs.readFileSync(under(project, customRel), "utf8").includes("项目自定义"), newIndex.slice(-400));
-  check("upgrade：依次跑 1、2 号迁移 —— 1 号把标注文件改成只剩数据块（数据块原样），2 号在没有 .page.js 的项目里什么都不动",
-    upJson && upJson.迁移结果.length === 2 && upJson.迁移结果[0].编号 === 1 && upJson.迁移结果[0].改了.join() === annotRel &&
+  check("upgrade：依次跑 1、2、3 号迁移 —— 1 号把标注文件改成只剩数据块（数据块原样），2 号（没有 .page.js）和 3 号（已是新写法）什么都不动",
+    upJson && upJson.迁移结果.length === 3 && upJson.迁移结果[0].编号 === 1 && upJson.迁移结果[0].改了.join() === annotRel &&
       upJson.迁移结果[1].编号 === 2 && upJson.迁移结果[1].改了.length === 0 && upJson.迁移结果[1].跳过.length === 0 &&
+      upJson.迁移结果[2].编号 === 3 && upJson.迁移结果[2].改了.length === 0 && upJson.迁移结果[2].跳过.length === 0 &&
       annotNow.includes('<script src="../资源/标注渲染.js"></script>') && !annotNow.includes("<style>") &&
       dataBlock(annotNow) === dataBlock(fs.readFileSync(OLD_ANNOT, "utf8")), JSON.stringify(upJson && upJson.迁移结果));
   check("upgrade：被覆盖的旧文件进了备份目录（旧标注、旧 index、旧引擎），新增的文件不备份",
@@ -201,8 +207,8 @@ async function testUpgradeCli() {
     fs.readFileSync(under(backupDir, annotRel), "utf8").includes("<style>") &&
     fs.readFileSync(under(backupDir, "资源/构建渲染.js"), "utf8").includes("存量项目里的旧版引擎") &&
     fs.readFileSync(under(backupDir, "index.html"), "utf8").includes("存量项目自己的标题"), backedUp.join("|"));
-  check("upgrade：写入 引擎版本.js（技能版本 + 迁移 [1,2]）",
-    stamp && stamp.技能 === upgradeLib.skillVersion() && stamp.迁移.join() === "1,2" && stamp.技能.indexOf("2.") === 0,
+  check("upgrade：写入 引擎版本.js（技能版本 + 迁移 [1,2,3]）",
+    stamp && stamp.技能 === upgradeLib.skillVersion() && stamp.迁移.join() === "1,2,3" && stamp.技能.indexOf("2.") === 0,
     fs.existsSync(under(project, "引擎版本.js")) ? fs.readFileSync(under(project, "引擎版本.js"), "utf8") : "没有 引擎版本.js");
   const changed = diffFiles(before, snapshotTree(project));
   const newIndexText = fs.readFileSync(under(project, "页面索引.js"), "utf8");
@@ -246,19 +252,21 @@ async function testUpgradeCli() {
   const up2 = await cli(["upgrade", legacy, "--json"]);
   const up2Json = parseJson(up2.stdout);
   const m2 = up2Json && Array.isArray(up2Json.迁移结果) ? up2Json.迁移结果.find((m) => m.编号 === 2) : null;
+  const m3 = up2Json && Array.isArray(up2Json.迁移结果) ? up2Json.迁移结果.find((m) => m.编号 === 3) : null;
   const legacyManifest = fs.readFileSync(under(legacy, "页面清单.js"), "utf8");
   const legacyHtmlText = fs.existsSync(under(legacy, legacyHtml)) ? fs.readFileSync(under(legacy, legacyHtml), "utf8") : "";
-  check("2.2 存量项目 upgrade：引擎都相同，只跑 2 号迁移 —— .page.js 转成同名 .html、清单里的路径跟着改、没有跳过",
+  check("2.2 存量项目 upgrade：引擎都相同，跑 2、3 号迁移 —— .page.js 转成同名 .html、清单里的路径跟着改，转出来的页面里引用的路由脚本换成 跳转.js、没有跳过",
     added.status === 0 && up2.status === 0 && up2Json && up2Json.说明 === "升级完成" && up2Json.引擎.替换 === 0 && up2Json.引擎.新增 === 0 &&
-      up2Json.迁移.length === 1 && up2Json.迁移[0].编号 === 2 && !!m2 && m2.改了.indexOf(legacyHtml) !== -1 && m2.改了.indexOf(legacyJs) !== -1 &&
-      m2.改了.indexOf("页面清单.js") !== -1 && m2.跳过.length === 0 &&
+      up2Json.迁移.length === 2 && up2Json.迁移[0].编号 === 2 && up2Json.迁移[1].编号 === 3 && !!m2 && m2.改了.indexOf(legacyHtml) !== -1 && m2.改了.indexOf(legacyJs) !== -1 &&
+      m2.改了.indexOf("页面清单.js") !== -1 && m2.跳过.length === 0 && !!m3 && m3.改了.join() === legacyHtml && m3.跳过.length === 0 &&
       !fs.existsSync(under(legacy, legacyJs)) && /data-page-size="1440x900"/.test(legacyHtmlText) && legacyHtmlText.indexOf("<demo-shell") !== -1 &&
+      legacyHtmlText.indexOf('src="组件/公共/跳转.js"') !== -1 && legacyHtmlText.indexOf("路由.js") === -1 &&
       legacyManifest.indexOf("'原型/旧首页.html'") !== -1 && legacyManifest.indexOf("旧首页.page.js") === -1,
-    up2.text.slice(0, 600) + JSON.stringify(m2));
+    up2.text.slice(0, 600) + JSON.stringify([m2, m3]));
   const legacyBackup = up2Json && up2Json.备份目录;
-  check("2.2 存量项目 upgrade：被删的 .page.js 和被改的清单先进了备份目录（新增的 .html 不备份）；版本戳记到 [1,2]",
+  check("2.2 存量项目 upgrade：被删的 .page.js 和被改的清单先进了备份目录（新增的 .html、3 号改的也是它，都不备份）；版本戳记到 [1,2,3]",
     !!legacyBackup && fs.existsSync(under(legacyBackup, legacyJs)) && fs.existsSync(under(legacyBackup, "页面清单.js")) &&
-      !fs.existsSync(under(legacyBackup, legacyHtml)) && upgradeLib.readStamp(legacy).迁移.join() === "1,2",
+      !fs.existsSync(under(legacyBackup, legacyHtml)) && upgradeLib.readStamp(legacy).迁移.join() === "1,2,3",
     String(legacyBackup) + " " + (legacyBackup && fs.existsSync(legacyBackup) ? listFiles(legacyBackup).join("|") : "没有备份目录"));
   const legacyAgain = await cli(["upgrade", legacy, "--json"]);
   const legacyVer = await cli(["verify", legacy, "--json"]);
@@ -267,6 +275,77 @@ async function testUpgradeCli() {
     legacyAgain.status === 0 && /无需升级/.test(legacyAgain.stdout) && legacyVer.status === 0 && legacySummary && legacySummary.ok === true &&
       legacySummary.render.快照.some((f) => /旧首页\.webp$/.test(f)),
     legacyAgain.text.slice(0, 300) + legacyVer.text.slice(0, 600));
+
+  /* ④ 2.3 的存量项目：HTML 页 + 路由表（动作名），迁移记到 [1,2]——upgrade 跑 3 号迁移换成页名 */
+  const r23 = under(WORK, "存量项目-路由表");
+  copyDir(TEMPLATE, r23);
+  ["原型/组件/公共/跳转.js", "原型/示例-首页.html", "原型/示例-详情.html", "标注/示例-首页-标注.html", "笔记/笔记清单.js"].forEach((rel) => fs.rmSync(under(r23, rel), { force: true }));
+  for (const e of fs.readdirSync(under(r23, "笔记"), { withFileTypes: true })) if (e.isDirectory()) fs.rmSync(under(r23, "笔记/" + e.name), { recursive: true, force: true });
+  fs.writeFileSync(under(r23, "引擎版本.js"), 'window.引擎版本 = { 技能: "2.3.0", 迁移: [1, 2] };\n', "utf8");
+  const 路由表 = [
+    "window.路由 = {",
+    '  "home": { 到: "../原型/申请列表.html", 文字: "返回列表" },',
+    '  "request.new": { 到: "../原型/新建申请.html", 文字: "新建申请" },',
+    '  "request.done": { 到: "../原型/新建申请.html?scene=done", 文字: "提交完成" },',
+    "};",
+    "window.跳转 = function (id) { var item = window.路由[id]; if (item) location.href = item.到; };",
+    "",
+  ].join("\n");
+  fs.writeFileSync(under(r23, "原型/组件/公共/路由.js"), 路由表, "utf8");
+  const 旧页 = (名, 正文) => "<!DOCTYPE html>\n<html lang=\"zh-CN\" data-page-name=\"" + 名 + "\" data-page-size=\"1440x900\">\n<head><meta charset=\"UTF-8\"></head>\n<body>\n" +
+    正文 + "\n<script src=\"组件/公共/路由.js\"></script>\n<script src=\"组件/公共/基础.js\"></script>\n</body>\n</html>\n";
+  fs.writeFileSync(under(r23, "原型/申请列表.html"), 旧页("申请列表",
+    '<button data-go="request.new">新建申请</button>\n<script type="application/json" id="行">{ "action": "<button data-go=\\"request.new\\">查看</button>" }</script>'), "utf8");
+  fs.writeFileSync(under(r23, "原型/新建申请.html"), 旧页("新建申请",
+    '<button data-go="home">返回列表</button>\n<button data-go="request.done">看完成态</button>\n<div data-state="done" id="done" data-note="done" hidden><p>提交完成</p></div>'), "utf8");
+  fs.writeFileSync(under(r23, "原型/组件/公共/菜单.js"), 'window.外壳 = { title: "报销", menu: [{ icon: "home", title: "首页", go: "home" }] };\n', "utf8");
+  fs.writeFileSync(under(r23, "页面清单.js"), [
+    "window.画布清单 = {",
+    "  标题: '报销',",
+    "  流程框: [{ 名称: '报销流程', 页面: [",
+    "    { 文件: '原型/申请列表.html', 名称: '申请列表', 箭头: '新建申请' },",
+    "    { 文件: '原型/新建申请.html', 名称: '新建申请', 分支: [{ 到: '申请列表', 文字: '返回列表' }, { 到: '新建申请 · done', 文字: '提交后自动进入', 自动: true }] },",
+    "    { 文件: '原型/新建申请.html?scene=done', 名称: '新建申请 · done', 叠放: 1 },",
+    "  ] }],",
+    "};",
+    "",
+  ].join("\n"), "utf8");
+  const dry3 = await cli(["upgrade", r23, "--dry-run", "--json"]);
+  const dry3Json = parseJson(dry3.stdout);
+  const 计划文件 = dry3Json && dry3Json.迁移.length === 1 ? dry3Json.迁移[0].文件 : [];
+  const 要改 = ["原型/申请列表.html", "原型/新建申请.html", "原型/组件/公共/菜单.js", "原型/组件/公共/跳转.js", "原型/组件/公共/路由.js"];
+  check("2.3 存量项目 upgrade --dry-run：3 号迁移的计划列出两页、菜单.js、新建的 跳转.js 和要删的 路由.js",
+    dry3.status === 0 && dry3Json && dry3Json.迁移.length === 1 && dry3Json.迁移[0].编号 === 3 && 要改.every((f) => 计划文件.indexOf(f) !== -1) &&
+      计划文件.length === 要改.length, dry3.text.slice(0, 500));
+  const up3 = await cli(["upgrade", r23, "--json"]);
+  const up3Json = parseJson(up3.stdout);
+  const m3b = up3Json && Array.isArray(up3Json.迁移结果) ? up3Json.迁移结果.find((m) => m.编号 === 3) : null;
+  const 列表 = fs.readFileSync(under(r23, "原型/申请列表.html"), "utf8");
+  const 新建 = fs.readFileSync(under(r23, "原型/新建申请.html"), "utf8");
+  const 菜单 = fs.readFileSync(under(r23, "原型/组件/公共/菜单.js"), "utf8");
+  check("2.3 存量项目 upgrade：data-go 的动作名按路由表换成页名（标签里的、数据块里的），路由带 ?scene= 的补 data-params，脚本换成 跳转.js，菜单的 go 跟着换，路由表删掉",
+    up3.status === 0 && !!m3b && m3b.跳过.length === 0 && 要改.every((f) => m3b.改了.indexOf(f) !== -1) &&
+      列表.indexOf('<button data-go="新建申请">新建申请</button>') !== -1 && 列表.indexOf('data-go=\\"新建申请\\"') !== -1 &&
+      列表.indexOf('src="组件/公共/跳转.js"') !== -1 && 列表.indexOf("路由.js") === -1 &&
+      新建.indexOf('<button data-go="申请列表">返回列表</button>') !== -1 && 新建.indexOf('data-go="新建申请" data-params="scene=done"') !== -1 &&
+      新建.indexOf('src="组件/公共/跳转.js"') !== -1 && 菜单.indexOf('go: "申请列表"') !== -1 &&
+      !fs.existsSync(under(r23, "原型/组件/公共/路由.js")) && fs.existsSync(under(r23, "原型/组件/公共/跳转.js")) &&
+      upgradeLib.readStamp(r23).迁移.join() === "1,2,3",
+    up3.text.slice(0, 600) + JSON.stringify(m3b) + 列表.slice(0, 500) + 新建.slice(0, 500));
+  const backup3 = up3Json && up3Json.备份目录;
+  check("2.3 存量项目 upgrade：被删的路由表和被改的页面先进了备份目录（新建的 跳转.js 不备份）",
+    !!backup3 && fs.readFileSync(under(backup3, "原型/组件/公共/路由.js"), "utf8") === 路由表 &&
+      fs.existsSync(under(backup3, "原型/申请列表.html")) && fs.existsSync(under(backup3, "原型/组件/公共/菜单.js")) &&
+      !fs.existsSync(under(backup3, "原型/组件/公共/跳转.js")),
+    String(backup3) + " " + (backup3 && fs.existsSync(backup3) ? listFiles(backup3).join("|") : "没有备份目录"));
+  const lint3 = lintReport(r23);
+  const ver3 = await cli(["verify", r23, "--json"]);
+  const ver3Json = parseJson(ver3.stdout);
+  const again3 = await cli(["upgrade", r23, "--json"]);
+  check("2.3 存量项目升级后：体检通过且图文一致 0 条（换过来的页名和清单里的连线对得上）、verify 通过、再 upgrade 无需升级",
+    lint3.ok === true && lint3.汇总.错误 === 0 && !lint3.问题.some((p) => /^(flow\.|page\.data-go|page\.go-script)/.test(p.规则)) &&
+      ver3.status === 0 && ver3Json && ver3Json.ok === true && ver3Json.render.快照.length === 3 && again3.status === 0 && /无需升级/.test(again3.stdout),
+    JSON.stringify(lint3.汇总) + JSON.stringify(lint3.问题.slice(0, 6)) + ver3.text.slice(0, 500) + again3.text.slice(0, 200));
 }
 
 async function main() {

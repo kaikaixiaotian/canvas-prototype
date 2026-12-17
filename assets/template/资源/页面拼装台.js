@@ -1248,7 +1248,7 @@
     if (!tag) return list;
     function add(key, cn, type, extra) { var f = { key: key, 中文: cn, 类型: type }; if (extra) Object.keys(extra).forEach(function (k) { f[k] = extra[k]; }); list.push(f); }
     if (tag === "button" || tag === "a") {
-      add("data-go", "点击后去哪一页", "route", { 说明: "从项目的跳转表里选一个页面动作；留空就不跳转。写进文件的是 data-go 里的动作名。" });
+      add("data-go", "点击后去哪一页", "route", { 说明: "从 页面清单.js 里选一个目标页；留空就不跳转。写进文件的是 data-go 里的目标页名（页面文件名去扩展名）。" });
       add("data-params", "跳转时附带的参数", "text", { 占位: "例如：scene=done", 说明: "接在目标地址后面的参数，一般不用填。" });
       add("data-open", "点击后打开浮层", "open", { 说明: "选页面上某个元素的编号（id），点了就打开它。浮层一般带 data-state。" });
       add("data-close", "点击后关闭浮层", "close", { 说明: "选页面上某个元素的编号（id），点了就关掉它。" });
@@ -1269,12 +1269,32 @@
     return list;
   }
   function 上下文键集合(node) { return 上下文字段(node).map(function (f) { return f.key; }); }
-  function 路由选项() {
-    var routes = window.路由 && typeof window.路由 === "object" ? window.路由 : {};
-    return [T.下拉选项("", "不跳转")].concat(Object.keys(routes).map(function (k) {
-      var r = routes[k] || {};
-      return T.下拉选项(k, r.文字 || k, k);
-    }));
+  /* 跳转目标（2.4）：页面清单.js 里的每一页。写进文件的是页名（文件名去扩展名），下拉里显示卡片上的名称。
+     清单外的页名（手写进文件的）由 填下拉 补一条「文件里现在写着的值」，不至于一打开就被改掉。
+     还没升级、仍在用路由表的老项目（window.路由 有条目）：照旧列动作名，运行 upgrade 后换成页名 */
+  function 跳转目标表() {
+    var list = [], 见过 = {};
+    var routes = window.路由 && typeof window.路由 === "object" ? window.路由 : null;
+    if (routes && Object.keys(routes).length) {
+      Object.keys(routes).forEach(function (k) { list.push({ 页名: k, 名称: String((routes[k] && routes[k].文字) || k), 文件: String((routes[k] && routes[k].到) || ""), 按名称: false }); });
+      return list;
+    }
+    var 框们 = (window.画布清单 && window.画布清单.流程框) || [];
+    框们.forEach(function (f) {
+      ((f && f.页面) || []).forEach(function (p) {
+        if (!p || !p.文件) return;
+        var 页名 = T.文件基名(p.文件);
+        if (见过[页名]) return;
+        见过[页名] = true;
+        list.push({ 页名: 页名, 名称: String(p.名称 || "").trim(), 文件: String(p.文件), 按名称: true });
+      });
+    });
+    return list;
+  }
+  function 跳转目标集合() {
+    var set = new Set();
+    跳转目标表().forEach(function (x) { set.add(x.页名); if (x.按名称 && x.名称) set.add(x.名称); });
+    return set;
   }
   function 浮层选项() {
     var ids = [], seen = {};
@@ -1301,7 +1321,9 @@
     return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
   }
   function 控件下拉选项(field) {
-    if (field.类型 === "route") return 路由选项();
+    if (field.类型 === "route") return [T.下拉选项("", "不跳转")].concat(跳转目标表().map(function (x) {
+      return T.下拉选项(x.页名, x.名称 && x.名称 !== x.页名 ? x.名称 + " · " + x.页名 : x.页名, x.页名, x.文件);
+    }));
     if (field.类型 === "open" || field.类型 === "close") return 浮层选项();
     return (field.选项 || []).map(function (o) { return T.下拉选项(o[0], o[1], o[0]); });
   }
@@ -1450,7 +1472,7 @@
     if (node && node.类 && !seen[trim(node.类)]) push(trim(node.类), 类组合中文(node.类));
     return out;
   }
-  var 公共属性中文 = { role: "无障碍角色", "aria-label": "读屏名称", "aria-hidden": "读屏是否跳过", tabindex: "Tab 键顺序", title: "鼠标停留提示", id: "元素编号", "data-go": "点击后去哪一页（动作名）", "data-params": "跳转附带参数", "data-open": "点击后打开浮层（id）", "data-close": "点击后关闭浮层（id）", "data-icon": "图标名称", "data-note": "笔记标识", "data-testid": "测试标识", "data-id": "数据编号", "data-index": "数据序号", "data-type": "数据类型", "data-value": "数据值", "data-state": "状态浮层的名字（?scene=）", "data-scroll": "内容超长时在这里滚动", slot: "放进具名插槽", for: "关联的表单元素", target: "链接打开方式", rel: "链接关系", name: "表单字段名", value: "默认值", placeholder: "输入提示文字", disabled: "是否禁用", readonly: "是否只读", required: "是否必填", checked: "是否选中（勾选）", selected: "是否选中（下拉）", multiple: "是否多选", rows: "文本行数", cols: "文本列数", min: "最小值", max: "最大值", step: "步长", maxlength: "最大长度", href: "链接网址", src: "图片地址", alt: "图片说明", width: "宽度", height: "高度", loading: "图片加载方式", type: "类型", accept: "可接受的文件类型", autofocus: "自动聚焦", hidden: "是否隐藏", style: "内联样式" };
+  var 公共属性中文 = { role: "无障碍角色", "aria-label": "读屏名称", "aria-hidden": "读屏是否跳过", tabindex: "Tab 键顺序", title: "鼠标停留提示", id: "元素编号", "data-go": "点击后去哪一页（目标页名）", "data-params": "跳转附带参数", "data-open": "点击后打开浮层（id）", "data-close": "点击后关闭浮层（id）", "data-icon": "图标名称", "data-note": "笔记标识", "data-testid": "测试标识", "data-id": "数据编号", "data-index": "数据序号", "data-type": "数据类型", "data-value": "数据值", "data-state": "状态浮层的名字（?scene=）", "data-scroll": "内容超长时在这里滚动", slot: "放进具名插槽", for: "关联的表单元素", target: "链接打开方式", rel: "链接关系", name: "表单字段名", value: "默认值", placeholder: "输入提示文字", disabled: "是否禁用", readonly: "是否只读", required: "是否必填", checked: "是否选中（勾选）", selected: "是否选中（下拉）", multiple: "是否多选", rows: "文本行数", cols: "文本列数", min: "最小值", max: "最大值", step: "步长", maxlength: "最大长度", href: "链接网址", src: "图片地址", alt: "图片说明", width: "宽度", height: "高度", loading: "图片加载方式", type: "类型", accept: "可接受的文件类型", autofocus: "自动聚焦", hidden: "是否隐藏", style: "内联样式" };
   var 布尔属性集 = { disabled: 1, readonly: 1, required: 1, checked: 1, selected: 1, multiple: 1, autofocus: 1, hidden: 1, open: 1 };
   function 规则候选(entry) {
     var rules = entry.属性规则 || {};
@@ -1750,7 +1772,7 @@
   }
 
   /* ---------- 页面检查 ---------- */
-  function 页面检查() { return window.页面校验 ? window.页面校验.校验页面(def, { 组件登记: window.组件登记 }) : { 错误: [], 警告: [] }; }
+  function 页面检查() { return window.页面校验 ? window.页面校验.校验页面(def, { 组件登记: window.组件登记, 页面名: 跳转目标集合() }) : { 错误: [], 警告: [] }; }
   function renderLint() {
     var host = $("lint"); host.innerHTML = "";
     if (!def) return;

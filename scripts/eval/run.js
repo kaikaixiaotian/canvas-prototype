@@ -24,6 +24,9 @@ const cli = require("../prototype-cli.js");
 const upgradeLib = require("../lib/upgrade.js");
 const scoreLib = require("./lib/score.js");
 const transcript = require("./lib/transcript.js");
+const jsObject = require("../lib/js-object.js");
+const pageTemplate = require("../lib/page-template.js");
+const 目标 = require("../../assets/template/资源/目标解析.js");
 
 const HERE = __dirname;
 const REPO = path.join(HERE, "..", "..");
@@ -119,9 +122,10 @@ function copyTree(src, dst, skip) {
 }
 /* 把存的成品铺在当前模板上，和 agent 开工时一样：先用 CLI 的 new 建一个空项目（示例页、示例笔记、示例路由都清掉），
    再依次盖上 layers 里的成品目录（改需求的用例：起点成品在前，改动过的文件在后）。
-   成品是 2.2 存的，页面还是 .page.js：盖完跑一遍 2 号迁移，和存量项目 upgrade 之后一样是 HTML（渲染结果不变，
-   见 test-migrate）；opts.迁移 === false 时不跑（转换前后对比的测试要留着 .page.js）。
-   new 带的占位首页没被成品登记就删掉，不留一张画布不显示的页。
+   成品是 2.2 存的，页面还是 .page.js：盖完依次跑 2 号、3 号迁移，和存量项目 upgrade 之后一样是 HTML、跳转写目标页名
+   （渲染结果不变，见 test-migrate；3 号迁移见 test-flow-rules）；opts.迁移 === false 时不跑（转换前后对比的测试要留着 .page.js）。
+   new 带的占位首页没被成品登记就删掉，不留一张画布不显示的页；new 带的默认外壳菜单指着它，成品没带 菜单.js 的换成指到成品第一页的一条
+   （同 plan 给新项目的默认；留着就是死目标，2.4 体检按 page.data-go 报错）。
    模板示例页留下的 快照/、构建/ 不留着，verify 按这个项目重新生成。
    dest 得是还没建的目录：每次跑评测进一个新建的工作目录，不删旧的东西 */
 async function materialize(layers, dest, opts) {
@@ -144,8 +148,21 @@ async function materialize(layers, dest, opts) {
     }
   });
   if (!opts || opts.迁移 !== false) {
-    const mig = require("../lib/migrations.js").MIGRATIONS.find((m) => m.id === 2);
-    if (mig) mig.执行(dest);
+    for (const id of [2, 3]) {
+      const mig = require("../lib/migrations.js").MIGRATIONS.find((m) => m.id === id);
+      if (mig) mig.执行(dest);
+    }
+  }
+  /* 占位首页删了、成品也没带自己的 首页.html：new 带的默认菜单（只有「首页」一项）成了死目标。
+     成品没带 菜单.js 的换成一条指到成品第一页，标题还是 new 写的那个 */
+  if (!brings("原型/组件/公共/菜单.js") && !fs.existsSync(under(dest, "原型/首页.html"))) {
+    const 清单 = jsObject.读取(fs.readFileSync(under(dest, "页面清单.js"), "utf8"), "画布清单");
+    const 第一页 = 清单.ok && 清单.值 && 目标.页面表(清单.值)[0];
+    if (第一页) {
+      const 菜单 = jsObject.读取(fs.readFileSync(under(dest, "原型/组件/公共/菜单.js"), "utf8"), "外壳");
+      fs.writeFileSync(under(dest, "原型/组件/公共/菜单.js"),
+        pageTemplate.菜单文件(菜单.ok && 菜单.值 ? 菜单.值.title : "", [{ icon: "home", title: 第一页.名称 || 第一页.文件名, go: 第一页.文件名 }]));
+    }
   }
 }
 

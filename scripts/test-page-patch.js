@@ -58,7 +58,7 @@ check("建模：名称 / 尺寸取自 html 上的 data-page-*", 模.def.名称 =
 check("建模：状态浮层列出来（名称 + 中文标题）", 模.状态.length === 1 && 模.状态[0].名称 === "done" && 模.状态[0].标题 === "完成态", JSON.stringify(模.状态));
 check("建模：套件标签按登记表认成组件，普通标签还是标签", !!按(模.def.根, (n) => n.组件 === "x-card") && !!按(模.def.根, (n) => n.标签 === "button" && !n.组件));
 const btn = 按(模.def.根, (n) => n.备注 === "btn-detail");
-check("建模：类 / 备注 / 属性分开，slot 子元素也在子级里按源码顺序", btn && btn.类 === "btn btn--primary" && btn.属性["data-go"] === "member.detail" && btn.子级.length === 2 && btn.子级[0].标签 === "i" && btn.子级[1].文本 === "查看详情", JSON.stringify(btn));
+check("建模：类 / 备注 / 属性分开，slot 子元素也在子级里按源码顺序", btn && btn.类 === "btn btn--primary" && btn.属性["data-go"] === "示例-详情" && btn.子级.length === 2 && btn.子级[0].标签 === "i" && btn.子级[1].文本 === "查看详情", JSON.stringify(btn));
 const 文字们 = 收(模.def.根, (n) => n.文本 !== undefined);
 check("建模：直接文字成纯文字节点，带源码位置（元素序号.段序号）", 文字们.length >= 5 && 文字们.every((t) => /^\d+\.\d+$/.test(t.源)), JSON.stringify(文字们.slice(0, 3)));
 check("建模：脚本、样式、head 不进节点树", !收(模.def.根, (n) => n.标签 === "script" || n.标签 === "style" || n.标签 === "head" || n.标签 === "title").length);
@@ -156,7 +156,7 @@ const 样1 = 一处改动("样式：只换那一条声明的值（写法里的�
   按(d2.根, (n) => n.备注 === "btn-detail").属性["data-go"] = "home";
   d2.名称 = "首页2";
   const out = 补丁.应用(首页, 补丁.差异(d1, d2));
-  const 去掉 = out.文本.replace("看详情", "查看详情").replace("data-go=\"home\"", "data-go=\"member.detail\"").replace(/首页2/g, "示例-首页");
+  const 去掉 = out.文本.replace("看详情", "查看详情").replace("data-go=\"home\"", "data-go=\"示例-详情\"").replace(/首页2/g, "示例-首页");
   check("应用：多处改动互不干扰，还原后和原文件一字不差", out.ok && 去掉 === 首页 && out.回退.length === 0, out.错误);
 }
 check("应用：定位不到又没给子树就报错、不写", !补丁.应用(首页, [{ 类型: "文本", 元素: 12, 段: 99, 值: "x" }]).ok && !补丁.应用(首页, [{ 类型: "属性", 元素: 99999, 名: "id", 值: "x" }]).ok);

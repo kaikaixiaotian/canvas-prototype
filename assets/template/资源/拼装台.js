@@ -557,6 +557,14 @@
     var p = 当前页(); if (!p) return;
     用色板($("fColor"), 颜色表, function () { return p.标题色 || ""; }, function (c) { if (c) p.标题色 = c; else delete p.标题色; });
     用色板($("fArrowColor"), 颜色表, function () { return p.箭头文字色 || ""; }, function (c) { if (c) p.箭头文字色 = c; else delete p.箭头文字色; });
+    /* 自动流转（2.4）：到下一步的箭头是系统自动的 → 画虚线，体检不要求页面上有对应的跳转 */
+    var autoHost = $("fAuto"); autoHost.innerHTML = "";
+    autoHost.appendChild(T.开关(!!p.自动, p.自动 ? "虚线：系统自动走到下一步" : "实线：用户点出来的", function (on) {
+      var cur = 当前页(); if (!cur) return;
+      remember(true);
+      if (on) cur.自动 = true; else delete cur.自动;
+      已改(true);
+    }));
     $("fieldAnnotColor").hidden = !p.标注;
     if (p.标注) 用色板($("fAnnotColor"), 颜色表, function () { return p.标注名称色 || ""; }, function (c) { if (c) p.标注名称色 = c; else delete p.标注名称色; });
   }
@@ -619,6 +627,15 @@
       var text = T.el("input"); text.value = b.文字 || ""; text.placeholder = "例如：审核不通过"; text.maxLength = 60; text.autocomplete = "off";
       绑定小输入(text, function (v) { var cur = 当前页(); var it = cur && cur.分支 ? 分支列表(cur)[bi] : null; if (!it) return; if (v) it.文字 = v; else delete it.文字; });
       textWrap.appendChild(text); row.appendChild(textWrap);
+      /* 自动流转（2.4）：这一支是系统自动的 → 画虚线，体检不要求页面上有对应的跳转 */
+      var autoWrap = T.el("div", "wb-field");
+      autoWrap.appendChild(T.开关(!!b.自动, b.自动 ? "虚线：系统自动" : "虚线：系统自动", function (on) {
+        var cur = 当前页(); var it = cur && cur.分支 ? 分支列表(cur)[bi] : null; if (!it) return;
+        remember(true);
+        if (on) it.自动 = true; else delete it.自动;
+        已改(true);
+      }));
+      row.appendChild(autoWrap);
       var colorWrap = T.el("div", "wb-field");
       colorWrap.appendChild(字段标签("这条线的颜色", "文字色"));
       var colorHost = T.el("div"); colorWrap.appendChild(colorHost); row.appendChild(colorWrap);

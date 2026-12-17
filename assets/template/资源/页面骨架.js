@@ -13,7 +13,7 @@
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  /* 页面骨架。opts = { 名称, 尺寸, 组件（可选：已登记的项目组件，当根元素）, 标题（可选）, 正文（可选：放进卡片的 HTML） } */
+  /* 页面骨架。opts = { 名称, 尺寸, 组件（可选：已登记的项目组件，当根元素）, 标题（可选）, 正文（可选：放进卡片的 HTML）, 附注（可选：写在页头下面的说明） } */
   function 占位页(opts) {
     opts = opts || {};
     const 名称 = String(opts.名称 || "");
@@ -21,11 +21,12 @@
     const 手机 = Number(尺寸.split("x")[0]) < 600;
     const 组件 = opts.组件 ? String(opts.组件) : "";
     const 标题 = String(opts.标题 || 名称);
-    const 正文 = opts.正文 || "<p>把页面内容写在这里：结构用套件组件搭，数据放数据块，跳转写路由动作名（data-go）。</p>";
+    const 正文 = opts.正文 || "<p>把页面内容写在这里：结构用套件组件搭，数据放数据块，跳转写目标页名（data-go=\"页面名\"）。</p>";
     const open = 组件 ? "<" + 组件 + ' title="' + esc(标题) + '" data-note="root">' : (手机 ? "<x-col>" : '<x-shell active="' + esc(名称) + '" data-note="shell">');
     const close = 组件 ? "</" + 组件 + ">" : (手机 ? "</x-col>" : "</x-shell>");
     const 顶栏 = 手机 && !组件 ? '<x-nav title="' + esc(标题) + '" data-note="nav"></x-nav>' : "";
-    const 页头 = 手机 ? "" : '<x-page-head title="' + esc(标题) + '" data-note="page-head"></x-page-head>';
+    const 页头 = 手机 ? "" : '<x-page-head title="' + esc(标题) + '" data-note="page-head"' + (opts.附注 ? ' desc="' + esc(opts.附注) + '"' : "") + '></x-page-head>';
+    const 说明 = opts.附注 && 手机 ? '<x-banner tone="info">' + esc(opts.附注) + '</x-banner>' : "";
     return [
       "<!DOCTYPE html>",
       '<html lang="zh-CN" data-zcode-design data-page-name="' + esc(名称) + '" data-page-size="' + esc(尺寸) + '">',
@@ -41,13 +42,14 @@
       "<body>",
       open,
       顶栏,
+      说明,
       页头,
       '<x-card title="页面内容" data-note="content">',
       正文,
       "</x-card>",
       close,
       '<script src="组件/公共/图标.js"></script>',
-      '<script src="组件/公共/路由.js"></script>',
+      '<script src="组件/公共/跳转.js"></script>',
       '<script src="组件/公共/基础.js"></script>',
       '<script src="../资源/套件/套件.js"></script>',
       "</body>",

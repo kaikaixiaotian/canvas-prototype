@@ -72,6 +72,8 @@ async function 拖卡片到(page, cardSel, frameSel) {
 
 async function main() {
   fs.rmSync(WORK, { recursive: true, force: true }); copyTree(path.resolve(__dirname, "../assets/template"), WORK);
+  /* 模板上自己的 页面改动.js（有人在模板上用过拼页面时才有）不参与：这份测试验的是这一轮拼页面写出来的日志 */
+  try { fs.unlinkSync(path.join(WORK, "页面改动.js")); } catch (err) { /* 模板本来就没有 */ }
   /* 给 demo-list 临时加一组规则（编号数字 / id 文字 / show 开关 / tone 对象选项），验参数控件的各类交互；
      页面里放一个 demo-list（HTML 页里它不渲染内容，只看属性怎么写） */
   const 登记表文件 = path.join(WORK, "原型/组件/公共/登记表.js");
@@ -88,7 +90,7 @@ async function main() {
   if (!盘上原.includes("  </x-grid>\n")) throw new Error("模板示例首页里找不到 x-grid 的结束标签");
   fs.writeFileSync(页文件, 盘上原.replace("  </x-grid>\n", "  </x-grid>\n" + demo行 + "\n"), "utf8");
   const 原文 = fs.readFileSync(页文件, "utf8");
-  const 按钮原标签 = '<button slot="actions" class="btn btn--primary" data-go="member.detail" data-note="btn-detail">';
+  const 按钮原标签 = '<button slot="actions" class="btn btn--primary" data-go="示例-详情" data-note="btn-detail">';
   if (!原文.includes(按钮原标签)) throw new Error("模板示例首页里的按钮和这份测试对不上");
   const { proc, url } = await startService(WORK);
   const browser = await chromium.launch({ headless: true });
@@ -171,11 +173,11 @@ async function main() {
     await page.waitForSelector("#tabContent [data-ctx-card] select", { timeout: 5000 });
     const routeSel = page.locator("#tabContent [data-ctx-card]").first().locator("select");
     const routeOpts = await routeSel.locator("option").allTextContents();
-    check("元素属性用下拉选择，手写动作名与中文说明并列", routeOpts.some((t) => t.includes("不跳转")) && routeOpts.some((t) => t.includes("返回列表") && t.includes("member.list")), routeOpts.join(" | "));
-    await routeSel.selectOption("member.list");
+    check("元素属性用下拉选择，清单里的页面名称与页名并列（跳转写目标页名）", routeOpts.some((t) => t.includes("不跳转")) && routeOpts.some((t) => t.includes("示例 · 首页") && t.includes("示例-首页")) && routeOpts.some((t) => t.includes("示例-详情")), routeOpts.join(" | "));
+    await routeSel.selectOption("示例-首页");
     await sleep(500);
     const routeLine = await page.locator("#tabContent [data-ctx-card]").first().locator(".prop-value").textContent();
-    check("选中跳转后写进 data-go 并显示文件写法（HTML 属性写法）", routeLine.includes('data-go="member.list"'), routeLine);
+    check("选中跳转后写进 data-go（目标页名）并显示文件写法（HTML 属性写法）", routeLine.includes('data-go="示例-首页"'), routeLine);
 
     /* ④ 套件组件的参数：规则来自 资源/套件/<标签>.json */
     await 行({ hasText: "左边标题和说明" }).click(); await sleep(250);
@@ -233,7 +235,7 @@ async function main() {
     check("笔记标识可自动生成（页面内唯一）并写进页面", /^note-/.test(noteId) && await page.evaluate((id) => !!document.getElementById("preview").contentDocument.querySelector('[data-note="' + id + '"]'), noteId), noteId);
 
     /* 显隐 */
-    const 按钮 = '[data-go="member.list"][data-testid="save-btn"]';
+    const 按钮 = '[data-go="示例-首页"][data-testid="save-btn"]';
     const 按钮状态 = () => page.evaluate((sel) => { const b = document.getElementById("preview").contentDocument.querySelector(sel); return b ? { hidden: b.hasAttribute("hidden"), display: getComputedStyle(b).display } : null; }, 按钮);
     await page.click("#btnToggleHidden"); await sleep(850);
     const 隐 = await 按钮状态();
@@ -268,11 +270,11 @@ async function main() {
     await 选结构行("<button>"); await page.click('[data-left-tab="insert"]'); await sleep(150);
     check("选中按钮时提示「点一下会加在它后面」", (await page.locator("#addHint").textContent()).includes("加在它后面"), await page.locator("#addHint").textContent());
     await page.locator("#basics button", { hasText: "链接" }).click();
-    await 等预览(page, () => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); return b && b.nextElementSibling && b.nextElementSibling.tagName === "A"; });
-    const 链接处 = await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); const a = b && b.nextElementSibling; return a ? { 标签: a.tagName, 槽: a.getAttribute("slot"), 链接: a.getAttribute("href"), 字: a.textContent } : null; });
+    await 等预览(page, () => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="示例-首页"][data-testid="save-btn"]'); return b && b.nextElementSibling && b.nextElementSibling.tagName === "A"; });
+    const 链接处 = await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="示例-首页"][data-testid="save-btn"]'); const a = b && b.nextElementSibling; return a ? { 标签: a.tagName, 槽: a.getAttribute("slot"), 链接: a.getAttribute("href"), 字: a.textContent } : null; });
     check("选中按钮再点一下：加在它后面，进了同一个插槽（slot=\"actions\"）", !!链接处 && 链接处.标签 === "A" && 链接处.槽 === "actions" && 链接处.链接 === "#" && 链接处.字 === "链接文字", JSON.stringify(链接处));
     await page.locator("#btnUndo").click(); await sleep(200);
-    await 等预览(page, () => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); return b && (!b.nextElementSibling || b.nextElementSibling.tagName !== "A"); });
+    await 等预览(page, () => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="示例-首页"][data-testid="save-btn"]'); return b && (!b.nextElementSibling || b.nextElementSibling.tagName !== "A"); });
 
     /* ⑥e 组件参数的各类控件（demo-list 上注入的规则）：选项按钮、恢复默认、滑块 + 数字输入、开关、对象型选项 */
     await 选结构行("组件 demo-list"); await page.click('[data-tab="params"]');
@@ -333,11 +335,11 @@ async function main() {
       String(拖入明细.块).includes("<button>") && 拖入明细.字 === "按钮" && 拖入明细.页签 && 拖入明细.数 === 1 && 拖入明细.属性 && 拖入明细.属性.slot === "actions",
       JSON.stringify(拖入明细));
     const listsBefore = await 计数("demo-list");
-    const hlAfter = await 拖卡片到(page, ".comp-card[data-tag='demo-list']", '[data-go="member.list"][data-testid="save-btn"]');
+    const hlAfter = await 拖卡片到(page, ".comp-card[data-tag='demo-list']", '[data-go="示例-首页"][data-testid="save-btn"]');
     check("拖到按钮等非容器上时高亮「放后面」", String(hlAfter).includes("pb-drop-after"), hlAfter);
     await 等预览(page, (n) => document.getElementById("preview").contentDocument.querySelectorAll("demo-list").length === n + 1, listsBefore);
     check("松手后插在它后面（同一插槽），新块带着组件默认值", (await page.locator("#nodeRaw").textContent()).includes("组件 demo-list") && (await 计数("demo-list")) === listsBefore + 1 &&
-      await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="member.list"][data-testid="save-btn"]'); const d = b && b.nextElementSibling; return !!d && d.tagName === "DEMO-LIST" && d.getAttribute("slot") === "actions" && d.getAttribute("title") === "成员列表" && d.getAttribute("state") === "ok" && d.getAttribute("编号") === "3" && !d.hasAttribute("show"); }));
+      await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-go="示例-首页"][data-testid="save-btn"]'); const d = b && b.nextElementSibling; return !!d && d.tagName === "DEMO-LIST" && d.getAttribute("slot") === "actions" && d.getAttribute("title") === "成员列表" && d.getAttribute("state") === "ok" && d.getAttribute("编号") === "3" && !d.hasAttribute("show"); }));
 
     /* ⑥g 上移 / 下移、复制、删除、键盘删除 + 撤销 / 重做 */
     await 选结构行("组件 x-stat", 1);
@@ -469,7 +471,7 @@ async function main() {
       "    <p>这是 ?scene=done 状态浮层：同一份页面，按地址参数显示。</p>",
       "    <p>清单里登记 <code>原型/示例-首页.html?scene=done</code>，画布上多一张状态卡，不复制页面文件。</p>",
       "  </x-col>",
-      '  <div slot="foot"><button class="btn btn--primary" data-go="home">返回首页</button></div>',
+      '  <div slot="foot"><button class="btn btn--primary" data-go="示例-首页">返回首页</button></div>',
     ];
     const 排 = (a) => a.slice().sort();
     if (JSON.stringify(排(多出)) !== JSON.stringify(排(多出应)) || JSON.stringify(排(丢失)) !== JSON.stringify(排(丢失应))) fs.writeFileSync(path.join(WORK, "保存后逐行比对.json"), JSON.stringify({ 多出, 多出应, 丢失, 丢失应 }, null, 2), "utf8");
@@ -480,7 +482,7 @@ async function main() {
       /<button slot="actions" class="btn btn--danger"[^\n]*\n    <demo-list slot="actions" title="成员列表"[^\n]*state="ok"><\/demo-list>\n  <\/x-page-head>/.test(盘) &&
       /<\/x-shell>\n<x-dialog data-state="审核中" id="审核中-dialog" title="审核中提示" width="380">\n  <p>[^\n]*<\/p>\n  <div slot="foot">\n    <button data-close="审核中-dialog" class="btn btn--primary">知道了<\/button>\n  <\/div>\n<\/x-dialog>\n\n<!-- 状态浮层：地址带 \?scene=done/.test(盘) && !盘.includes("done-dialog"),
       盘.slice(盘.indexOf("</x-grid>"), 盘.indexOf("</x-grid>") + 260) + " … " + 盘.slice(盘.indexOf("</x-shell>"), 盘.indexOf("</x-shell>") + 330));
-    check("保存：按钮的开始标签里写进了文字以外的全部改动（hidden 来回一次、不留痕迹）", /class="btn btn--danger"/.test(标签表) && /data-go="member\.list"/.test(标签表) && 标签表.includes('data-note="' + noteId + '"') && /style="font-size:20px;margin:8px 0;cursor:pointer"/.test(标签表) && /data-testid="save-btn"/.test(标签表) && !/hidden/.test(标签表) && 盘.includes(' compact="false"'), 标签表);
+    check("保存：按钮的开始标签里写进了文字以外的全部改动（hidden 来回一次、不留痕迹）", /class="btn btn--danger"/.test(标签表) && /data-go="示例-首页"/.test(标签表) && 标签表.includes('data-note="' + noteId + '"') && /style="font-size:20px;margin:8px 0;cursor:pointer"/.test(标签表) && /data-testid="save-btn"/.test(标签表) && !/hidden/.test(标签表) && 盘.includes(' compact="false"'), 标签表);
     check("保存：服务端回了改动日志的条数", /记了 \d+ 条改动/.test(saved.日志 || ""), saved.日志);
     const 日志 = 补丁.读日志(fs.readFileSync(path.join(WORK, "页面改动.js"), "utf8"));
     const 条 = (日志 && 日志.改动) || [];

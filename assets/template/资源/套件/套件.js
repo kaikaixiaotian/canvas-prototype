@@ -409,7 +409,7 @@
 
   /* x-shell：后台外壳（左侧导航 + 顶栏 + 内容区）。
      菜单是项目配置，在 原型/组件/公共/菜单.js 的 window.外壳 里（所有页面共用一份，换菜单只改那一处）；
-     个别页面要用自己的菜单时写 menu='[{ "icon": "home", "title": "首页", "go": "home" }]'。
+     个别页面要用自己的菜单时写 menu='[{ "icon": "home", "title": "首页", "go": "首页" }]'（go 是目标页名）。
      title 系统名（缺省取 window.外壳.title）；active 当前菜单名；size 是 desktop / wide / mobile（手机档收起侧栏）；
      内容放默认插槽；顶栏右侧的少量控件放插槽 top。弹窗、抽屉这类浮层写在外壳标签外面 */
   define("x-shell", class extends HTMLElement { connectedCallback() { var h = this; S.ready(h, function () {

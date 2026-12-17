@@ -4,7 +4,8 @@
    - 套件词汇（未知的参数、插槽、数据块字段……）只管用了套件组件的页面，那都是新内容，写错就是错误；
    - 对所有 HTML 页生效的新规则（内联样式里的色值和字号、图标名、类名）先按警告上线一个版本，
      免得升级后存量项目的 verify 由绿变红（预设 1.2）。
-   死链与路由、未定义的组件、页面写法的旧规则仍由 scripts/legacy/lint-prototype.js 跑，这里不重复。
+   死链与路由（还没迁移、仍用路由表的项目）、未定义的组件、页面写法的旧规则仍由 scripts/legacy/lint-prototype.js 跑，这里不重复；
+   按页名跳转的 data-go（目标存不存在、图上有没有线）在 scripts/lib/flow-rules.js。
    用法：const ctx = htmlRules.上下文(项目根, kit)；issues = htmlRules.检查页面(源码, ctx, "原型/xx.html") */
 "use strict";
 const fs = require("fs");
@@ -36,9 +37,8 @@ function css类名(cssText, set) {
   return set;
 }
 
-/* 整个项目算一次的上下文：路由动作名、图标名、令牌、已知类名 */
+/* 整个项目算一次的上下文：图标名、令牌、已知类名（2.4 起 data-go 的目标按 页面清单.js 查，在 lint-2 的图文一致体检里） */
 function 上下文(root, kit) {
-  const routes = core.parseRoutes(root);
   const 图标名 = new Set();
   const iconDir = path.join(root, "原型", "图标");
   if (fs.existsSync(iconDir)) for (const n of fs.readdirSync(iconDir)) if (/\.svg$/i.test(n)) 图标名.add(n.replace(/\.svg$/i, ""));
@@ -54,7 +54,7 @@ function 上下文(root, kit) {
   for (const f of walkCss(path.join(root, "原型/组件"), [])) css类名(core.readText(f), 已知类);
   const kitCss = path.join(root, "资源/套件/套件.css");
   css类名(core.readText(fs.existsSync(kitCss) ? kitCss : path.join(kit.目录, "套件.css")), 已知类);
-  return { 套件: kit, 路由键: routes && routes.ok ? new Set(routes.条目.map((r) => r.键)) : null, 图标名, 色令牌, 字号, 已知类 };
+  return { 套件: kit, 图标名, 色令牌, 字号, 已知类 };
 }
 
 /* 数据块的内容和元数据里的「数据」规格对不对。返回 [{ 规则, 信息, 键 }]，键用来在源码里找行号 */

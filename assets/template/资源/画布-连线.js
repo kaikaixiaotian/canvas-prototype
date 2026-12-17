@@ -1515,7 +1515,7 @@
     el.style.height = h + 'px';
     /* 先画线和标记，文字在最后：垫了底色的文字才盖在线的上面 */
     el.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" style="position:absolute;inset:0;overflow:visible;">
-        <path class="arrow-line${route.fallback ? ' is-fallback' : ''}" d="${path}" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path class="arrow-line${route.fallback ? ' is-fallback' : ''}${link.auto ? ' is-auto' : ''}" d="${path}" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         ${localMarks.map((m) => (m.kind === 'ring'
           ? `<circle class="arrow-mark" data-kind="ring" cx="${m.x}" cy="${m.y}" r="${m.r}" fill="var(--bg)" stroke="var(--accent)" stroke-width="2.5"/>`
           : `<circle class="arrow-mark" data-kind="${m.kind}" cx="${m.x}" cy="${m.y}" r="${m.r}" fill="var(--accent)"/>`)).join('')}
@@ -1528,6 +1528,8 @@
     el._arrow = {
       path: path,
       dashed: !!route.fallback,
+      /* 自动流转（2.4）：清单里写了 自动 的线，导出图片 / HTML 画布时照样画成虚线 */
+      auto: !!link.auto,
       marks: localMarks,
       head: head,
       label: lab ? { x: round2(lab.x - left), y: round2(lab.y - top), w: round2(lab.w), h: lab.h, rows: lab.rows, vertical: lab.vertical, side: lab.side, onLine: lab.onLine } : null,
@@ -1541,7 +1543,7 @@
       exit: { side: route.plan.exit[0], p: route.P0.slice() }, entry: { side: route.plan.entry[0], p: route.P1.slice() },
       fromUnit: link.from.unit, toUnit: link.to.unit,
       pts: pts.map((p) => [round2(p[0]), round2(p[1])]), bends: pts.length - 2,
-      cross: cross, fallback: !!route.fallback,
+      cross: cross, fallback: !!route.fallback, auto: !!link.auto,
       marks: marks.map((m) => ({ kind: m.kind, p: m.p.slice() })),
       events: link.events.map((ev) => ({ p: ev.p.slice(), hop: ev.hop })),
       label: lab,
@@ -1558,7 +1560,7 @@
   }
 
   /* 画一个流程框里的全部连线。
-     links：{ from, to, text, color, main }（main 是清单里的「箭头」，其余是「分支」）；
+     links：{ from, to, text, color, main, auto }（main 是清单里的「箭头」，其余是「分支」；auto 是清单里声明为自动的流转）；
      info：{ units 不穿过的画布内容, names 卡片名称占位（也不穿过）, colX, colW 列的位置和宽度, maxCol 最后一列, gap 列间距, corridors 行与行之间的走廊 } */
   function drawFlowArrows(links, info) {
     links = links.filter((link) => link.from !== link.to);
