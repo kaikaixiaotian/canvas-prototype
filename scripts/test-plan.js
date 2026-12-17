@@ -229,7 +229,7 @@ async function main() {
   const e4 = run(["plan", path.join(WORK, "又一个新项目"), "--from", path.join(WORK, "坏方案.json")]);
   check("方案有问题：报错、不建项目", e4.status === 1 && /方案有问题/.test(e4.text) && !有(WORK, "又一个新项目"), e4.text.slice(0, 200));
   const help = run(["help"]);
-  check("help 里有 plan 和 notes", help.stdout.includes("plan <根> --from 方案.json") && help.stdout.includes("notes resolve <根> <编号> --reply"));
+  check("help 里有 plan 和 notes", help.stdout.includes("plan <根> --from 方案.json") && help.stdout.includes("notes <根> [--page 页名] [--json]"));
 
   /* ⑨ 浏览器：骨架页的去向按钮能点，画布上卡片齐全 */
   const pw = require("./lib/playwright-avail.js").findPlaywright();

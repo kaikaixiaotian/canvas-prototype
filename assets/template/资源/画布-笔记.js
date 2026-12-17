@@ -21,7 +21,8 @@
      canvas-press           页面 → 画布：（无字段）页面里一次真实的指针按下
      canvas-notes-select    页面 → 画布：{ key, name, path, rect, root } 选中 / 切到某一层
      canvas-notes-cleared   页面 → 画布：（无字段）页面自己把选中清掉了
-     canvas-notes-resolved  页面 → 画布：{ page, found, missing } 页面按数据解析组件的结果
+     canvas-notes-anchors   页面 → 画布：{ page, missing } 页面按笔记数据解析锚点的结果：missing 是
+                            解析不到的 key 数组（失联笔记，面板底部提示用）；结果变了才发
      canvas-notes-geometry  页面 → 画布：{ rect, clip, badges, bg, fg } 蓝框 / 角标几何 + 右缘配色：
                             rect 是当前选中层的文档坐标矩形（整页 = 页面矩形；没选中或没渲染
                             = null）；clip 是裁剪它的祖先滚动区的盒子交集（不含元素自己的矩形，
@@ -100,10 +101,7 @@
     editorUploading: '正在上传附件…',
     pasteFail: '粘贴处理失败：{原因}。这次没有插入。',
     pasteBadImage: '不支持的图片类型：只支持 png、jpg、jpeg、gif、webp、svg。',
-    /* —— 状态（2.4 笔记即任务）：清单条目带 状态: "已处理" 的，角标画成绿色 ✓、面板头部显示这一行 —— */
-    stateResolved: '✓ 已处理',
   };
-  const RESOLVED = '已处理';
 
   const PANEL_W = 400;               /* 面板宽（画布坐标 px） */
   const PANEL_GAP = 0;               /* 面板与卡的间距：紧贴（方案 10-②），中间只用面板的深灰左边线区分 */
@@ -117,7 +115,7 @@
   const ENSURE_MARGIN = 24;          /* 带进视野时四周留的边距（屏幕 px） */
 
   let sel = null;                    /* 当前选中：{ card, key, name, path } | null */
-  const missingByCard = new Map();   /* 卡片地址 → 失联笔记 key 数组（canvas-notes-resolved 报来） */
+  const missingByCard = new Map();   /* 卡片地址 → 失联笔记 key 数组 */
   const geoByCard = new Map();       /* 卡 → 最近一次 canvas-notes-geometry（rect / clip / badges / bg / fg） */
   const badgeWraps = new Map();      /* 卡 → Map(key → 角标 wrap 元素)，画在 #world 的装饰层里 */
   let ensureTimer = 0;               /* 「带进视野」的延迟检查 */
@@ -126,8 +124,6 @@
 
   let panel = null, panelCrumb = null, panelName = null, panelKeyEl = null, panelBody = null, panelFoot = null;
   let panelSave = null, panelClear = null;   /* 头部右侧：保存状态文字 + 「清空」（画布-笔记编辑.js 用） */
-  let panelState = null;                      /* 头部右侧：「✓ 已处理」（清单条目带 状态 的笔记才显示，2.4 笔记即任务） */
-  const resolvedByCard = new Map();   /* 卡 → { ts, set }：已处理笔记的组件标识；清单换了（生成时间变）才重算 */
   let decor = null, frameEl = null;  /* 装饰层（蓝框 + 角标，画布渲染、可出原型范围） */
 
   function esc(s) {
@@ -148,7 +144,6 @@
         '<div class="note-panel-name"></div>' +
         '<div class="note-panel-key"></div>' +
         '<div class="note-panel-headside">' +
-          '<span class="note-panel-state" hidden></span>' +
           '<span class="note-panel-savestate" hidden></span>' +
           '<button type="button" class="note-panel-clear" hidden></button>' +
         '</div>' +
@@ -158,7 +153,6 @@
     panelCrumb = panel.querySelector('.note-panel-crumb');
     panelName = panel.querySelector('.note-panel-name');
     panelKeyEl = panel.querySelector('.note-panel-key');
-    panelState = panel.querySelector('.note-panel-state');
     panelSave = panel.querySelector('.note-panel-savestate');
     panelClear = panel.querySelector('.note-panel-clear');
     panelBody = panel.querySelector('.note-panel-body');
@@ -198,20 +192,6 @@
     for (const en of list) if (en && en.组件 === key) return en;
     return null;
   }
-  /* 这张卡上已处理的笔记（清单条目 状态 === "已处理"）的组件标识集合。清单没换（生成时间相同）
-     就用上次算的：几何上报是每帧节奏，角标逐个查它。清单内容一变 生成时间 就变
-     （再生成清单时内容没变才沿用旧时间），所以按时间缓存不会漏掉状态变化 */
-  function resolvedKeysOf(card) {
-    const m = window.画布笔记清单;
-    const ts = (m && m.生成时间) || '';
-    let hit = resolvedByCard.get(card);
-    if (!hit || hit.ts !== ts) {
-      const set = new Set(manifestEntries(card).filter((en) => en && en.状态 === RESOLVED).map((en) => en.组件));
-      hit = { ts: ts, set: set };
-      resolvedByCard.set(card, hit);
-    }
-    return hit.set;
-  }
   /* 页面名：页面文件名去掉扩展名（dataset.file 是去掉 ? 参数的地址） */
   function pageNameOf(card) {
     return E.annotFileBase(card.dataset.file || '').replace(/\.(html|page\.js)$/i, '');
@@ -223,7 +203,7 @@
   }
   /* 把清单里这一页的条目发给这张卡的页面（{ key, n }，n 是页内序号）。
      页面就绪（canvas-bridge）和编辑保存成功（清单变了，角标数字要按新清单重排、
-     失联提示要刷新）都会走这里；页面收到后重解析并回发几何 / resolved */
+     失联提示要刷新）都会走这里；页面收到后重解析并回发几何 */
   function sendCardData(card) {
     const pageName = pageNameOf(card);
     const list = manifestEntries(card).map((en, i) => ({ key: String(en && en.组件 !== undefined ? en.组件 : ''), n: i + 1 }));
@@ -270,10 +250,6 @@
     panelCrumb.textContent = sel.path;
     panelName.textContent = sel.name;
     panelKeyEl.textContent = NOTES_STRINGS.keyLine.split('{key}').join(sel.key);
-    /* 状态（2.4 笔记即任务）：清单里标了已处理的才显示「✓ 已处理」；待处理 / 没有清单 = 不占位 */
-    const stateEntry = entryFor(card, sel.key);
-    panelState.textContent = NOTES_STRINGS.stateResolved;
-    panelState.hidden = !(stateEntry && stateEntry.状态 === RESOLVED);
     /* 正文（约定 12.2）：渲染整篇（带单元标记），末尾常驻蓝框（新内容的入口）；
        能编辑时蓝框才出现。正文的取值 / 编辑中的重建守卫都由 画布-笔记编辑.js 的
        渲染前 钩子负责（返回 true = 同层编辑态，正文不重建、保住编辑器）。
@@ -378,18 +354,14 @@
       m.set(key, w);
     }
     const v = w.querySelector('.note-badge');
-    /* 已处理的笔记（2.4 笔记即任务）：角标写 ✓、加 is-resolved（绿色），不带数字 */
-    const done = resolvedKeysOf(card).has(key);
-    const text = done ? '✓' : String(n == null ? '' : n);
+    const text = String(n == null ? '' : n);
     if (v.textContent !== text) v.textContent = text;
-    w.classList.toggle('is-resolved', done);
     return w;
   }
   /* 清掉一张卡的角标（iframe 被卸载 / 卡片没了：页面没了，几何作废） */
   function removeCardDecor(card) {
     const m = badgeWraps.get(card);
     if (m) { m.forEach((w) => w.remove()); badgeWraps.delete(card); }
-    resolvedByCard.delete(card);
   }
   /* 离屏幕坐标最近的可见角标（任意卡）：命中判定用「就近 + 阈值」，不用 DOM 命中区——
      命中区反向缩放保持屏幕尺寸，缩放低于 ~25% 时它们互相重叠，按 DOM 目标取会取错
@@ -674,10 +646,10 @@
       return;
     }
 
-    if (d.type === 'canvas-notes-resolved') {
-      /* 页面按数据重新解析的结果（解析结果有变化才发来）：失联的 key 记下来，面板底
-         部要列出「这一页有、页面里找不到组件」的笔记。清单和角标一样设硬上限，异常
-         数据不进面板；正看着这一页时，底部提示马上跟着刷新 */
+    if (d.type === 'canvas-notes-anchors') {
+      /* 页面按笔记数据解析锚点的结果（结果变了才发来）：解析不到的 key 记下来，面板底部
+         要列出「这一页有、页面里找不到组件」的笔记（失联笔记）。清单和角标一样设硬上限，
+         异常数据不进面板；正看着这一页时，底部提示马上跟着刷新 */
       const miss = Array.isArray(d.missing)
         ? d.missing.filter((k) => typeof k === 'string' && k).slice(0, 500) : [];
       missingByCard.set(cardSrcOf(card), miss);
@@ -840,8 +812,8 @@
   /* ===== 滚轮落在角标上：转发给页面（方案 10-③）=====
      画布.js 的 viewport 滚轮监听在「不带 Ctrl/⌘」时调这里；把这次滚轮转成
      canvas-scroll { x, y, dx, dy } 发给那张卡的页面（x / y 是页面内坐标），页面用
-     scrollAt 替落点下的滚动区滚，滚到头或不在滚动区上就什么都不做。返回真表示
-     已处理（画布那边 preventDefault、不再缩放）；Ctrl/⌘ + 滚轮不进这里，照旧缩放画布 */
+     scrollAt 替落点下的滚动区滚，滚到头或不在滚动区上就什么都不做。返回真表示这轮
+     滚轮归笔记区（画布那边 preventDefault、不再缩放）；Ctrl/⌘ + 滚轮不进这里，照旧缩放画布 */
   function forwardBadgeWheel(e) {
     const nb = nearestBadge(e.clientX, e.clientY);
     if (!nb) return false;
@@ -876,7 +848,7 @@
       if (panel && !panel.hidden && panel.contains(t)) return true;
       return !!t.closest('[data-note-editor-popup]');
     },
-    /* 画布.js 的滚轮监听用：普通滚轮落在角标上 → 转发 canvas-scroll 给页面（返回真 = 已处理） */
+    /* 画布.js 的滚轮监听用：普通滚轮落在角标上 → 转发 canvas-scroll 给页面（返回真 = 转发成功） */
     forwardBadgeWheel: forwardBadgeWheel,
     /* 测试用：某屏幕坐标的角标就近命中（含界面遮挡判定），没有返回 null */
     /* 测试钩子：手动触发一次「面板带进视野」 */

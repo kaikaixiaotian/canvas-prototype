@@ -1,7 +1,7 @@
 /* CLI 端到端验收（2.0 P4 建立，2.2 补流程框 / remove / move / new-annotation / upgrade / render / verify 跳过逻辑，
    2.3 页面换成 HTML + 套件：new 自带菜单和占位首页、new-page 出 HTML、体检报 HTML 页上的笔误）：
    new → new-page → add-page → edit-page → move-page → new-annotation → remove-page → verify（两次：第二次零改动不开浏览器）
-   → render → lint → 缺 Playwright 时的 verify。upgrade 的端到端在 test-upgrade.js。
+   → render → lint → notes 只读列出（含 --page / --json）→ 缺 Playwright 时的 verify。upgrade 的端到端在 test-upgrade.js。
    用法：node scripts/test-cli.js [输出基目录]
    每次在唯一子目录创建全新临时项目，不清理旧输出；全部通过退出码 0，任一失败退出码 1。 */
 "use strict";
@@ -13,6 +13,7 @@ const { spawnSync } = require("child_process");
 const WORKSPACE = path.resolve(__dirname, "..");
 const CLI = path.join(__dirname, "prototype-cli.js");
 const upgradeLib = require("./lib/upgrade.js");
+const notesLib = require("../assets/template/资源/笔记库.js");
 /* 让子进程里的 require("playwright") 失败，模拟没装 Playwright 的机器（见文件头说明） */
 const NO_PLAYWRIGHT = "--require " + path.join(__dirname, "fixtures", "no-playwright.js");
 const BASE = path.resolve(process.argv[2] || path.join(__dirname, "../out/test-cli"));
@@ -655,6 +656,53 @@ function main() {
   check("改动日志本身读不出来：体检给一条警告（user.edit-log），不让同步和体检挂掉，也不算错误",
     logProblems.length === 1 && logProblems[0].级别 === "警告" && logProblems[0].文件 === "页面改动.js" && lintBadLog.status === 0,
     lintBadLog.text.slice(0, 400));
+
+  /* ⑦f notes 只读列出（笔记是评审标注，不是任务队列：没有状态、没有排序，命令只读） */
+  const notesRoot = path.join(WORK, "笔记标注项目");
+  const notesCreated = cli(["new", notesRoot, "--title", "笔记标注"]);
+  check("notes 用例的前置：new 出干净项目", notesCreated.status === 0, notesCreated.text);
+  const 写笔记 = (rel, 组件, 正文, 额外) => {
+    const file = under(notesRoot, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, notesLib.noteFileText(Object.assign(
+      { 页面: "首页", 组件, 名称: 组件, 路径: 组件, 创建: "2026-12-17 10:00", 修改: "2026-12-17 10:00", 修订: 1 }, 额外 || {}), 正文));
+  };
+  写笔记("笔记/首页/content.md", "content", "把内容换成待办列表");
+  写笔记("笔记/首页/page-head.md", "page-head", "标题再短一点");
+  写笔记("笔记/首页/页面@scene-done.md", "@page", "完成态上再写一句", { 卡片: "原型/首页.html?scene=done" });
+  const n0 = cli(["notes", notesRoot]);
+  check("notes：只读列出，每条带编号、页面 / 卡片 / 锚点、修订和正文；没有状态、没有队列",
+    n0.status === 0 && n0.stdout.includes("笔记（") && n0.stdout.includes("）：3 条") &&
+      n0.stdout.includes("首页/content") && n0.stdout.includes("首页/page-head") && n0.stdout.includes("首页/页面@scene-done") &&
+      n0.stdout.includes('锚点 data-note="content" 或 id="content"') && n0.stdout.includes("锚点 整页") &&
+      n0.stdout.includes("卡片 ?scene=done") && n0.stdout.includes("把内容换成待办列表") &&
+      n0.stdout.indexOf("首页/content") < n0.stdout.indexOf("首页/page-head") &&
+      n0.stdout.indexOf("首页/page-head") < n0.stdout.indexOf("首页/页面@scene-done") &&
+      !n0.stdout.includes("笔记队列") && !n0.stdout.includes("[待") && !n0.stdout.includes("[已") &&
+      !n0.stdout.includes("resolve") && !n0.stdout.includes("--open"),
+    n0.text);
+  const n1 = cli(["notes", notesRoot, "--page", "首页"]);
+  check("notes --page：只列这一页",
+    n1.status === 0 && n1.stdout.includes("只列页面「首页」") && n1.stdout.includes("首页/content") &&
+      n1.stdout.includes("首页/页面@scene-done") && n1.stdout.includes("）：3 条"), n1.text);
+  const n1b = cli(["notes", notesRoot, "--page", "没有的页"]);
+  check("notes --page：没有笔记的页面提示一句，退出码 0", n1b.status === 0 && n1b.stdout.includes("页面「没有的页」还没有笔记"), n1b.text);
+  const n2 = cli(["notes", notesRoot, "--json"]);
+  let nj = null;
+  try { nj = JSON.parse(n2.stdout); } catch (err) { nj = null; }
+  check("notes --json：能解析；每条的字段、没有状态字段、问题数组",
+    n2.status === 0 && !!nj && nj.项目 === path.resolve(notesRoot) && nj.笔记.length === 3 &&
+      nj.笔记[0].编号 === "首页/content" && nj.笔记[0].组件 === "content" && nj.笔记[0].正文 === "把内容换成待办列表" &&
+      nj.笔记[2].编号 === "首页/页面@scene-done" && nj.笔记[2].卡片 === "原型/首页.html?scene=done" &&
+      nj.笔记.every((x) => !("状态" in x)) && Array.isArray(nj.问题) &&
+      JSON.stringify(nj).indexOf("状态") === -1,
+    JSON.stringify(nj ? nj.笔记.map((x) => x.编号) : n2.stdout.slice(0, 300)));
+  const emptyNotes = path.join(WORK, "空笔记项目");
+  cli(["new", emptyNotes, "--title", "空"]);
+  const n3 = cli(["notes", emptyNotes]);
+  check("notes：项目里没有笔记时提示一句，退出码 0", n3.status === 0 && /还没有笔记/.test(n3.stdout), n3.text);
+  const n4 = cli(["notes"]);
+  check("notes 缺项目根：报错退出 1", n4.status === 1 && /缺项目根/.test(n4.text), n4.text);
 
   /* ⑧ 标准任务指标脚本（T1 快速路径） */
   const bench = spawnSync(process.execPath, [path.join(__dirname, "benchmark-tasks.js"), path.join(WORK, "bench"), "--only", "T1", "--no-snapshot", "--json"], {

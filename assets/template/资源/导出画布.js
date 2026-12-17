@@ -692,8 +692,6 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 }
 .enote-badge-wrap:hover { border-color: #8c8c8c; color: #8c8c8c; }
 .enote-badge-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* 已处理的笔记（2.4 笔记即任务）：绿圈 ✓，同实时画布的 .note-badge.is-resolved */
-.enote-badge-wrap.is-resolved { border-color: #3f8f4f; color: #3f8f4f; }
 .enote-panel {
   position: absolute;
   z-index: 30;
@@ -744,14 +742,6 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.enote-state {
-  display: none;
-  margin-top: 6px;
-  font-size: 11px;
-  line-height: 16px;
-  color: #3f8f4f;
-}
-.enote-state.is-resolved { display: block; }
 .enote-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -1505,7 +1495,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     return params.length ? base + '?' + params.join('&') : base;
   }
   function cardSrcOf(c) { return 归一卡地址(c.src || c.file || ''); }
-  var notePanel = null, notePanelCrumb = null, notePanelName = null, notePanelKey = null, notePanelState = null, notePanelBody = null;
+  var notePanel = null, notePanelCrumb = null, notePanelName = null, notePanelKey = null, notePanelBody = null;
   var noteOpen = null;                    /* 当前打开：{ entry, card, cardIndex } 或 null */
   function pageNameOfCard(c) {
     var f = String(c.file || '');
@@ -1519,7 +1509,6 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     notePanelCrumb = make('div', 'enote-crumb', head);
     notePanelName = make('div', 'enote-name', head);
     notePanelKey = make('div', 'enote-key', head);
-    notePanelState = make('div', 'enote-state', head);
     notePanelBody = make('div', 'enote-body', notePanel);
   }
   function closeNotePanel() {
@@ -1588,9 +1577,6 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     notePanelCrumb.textContent = item.entry.path || item.entry.name || '';
     notePanelName.textContent = item.entry.name || '';
     notePanelKey.textContent = String(T.noteKeyLine || '组件标识：{key}').split('{key}').join(String(item.entry.key || ''));
-    /* 已处理的笔记（2.4 笔记即任务）：头部多一行 ✓ 已处理；待处理的不占位 */
-    notePanelState.textContent = '✓ 已处理';
-    notePanelState.classList.toggle('is-resolved', item.entry.done === true);
     notePanelBody.innerHTML = '<div class="note-md">' + String(item.entry.html || '') + '</div>';
     notePanel.style.left = (c.x + c.w) + 'px';
     notePanel.style.top = c.y + 'px';
@@ -1629,11 +1615,9 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
       wrap.setAttribute('data-note-key', String(entry.key || ''));
       wrap.setAttribute('data-note-card', src);
       wrap.setAttribute('data-card-index', String(ci));
-      var done = entry.done === true;         /* 已处理（2.4 笔记即任务）：角标写 ✓ */
-      if (done) wrap.classList.add('is-resolved');
-      wrap.setAttribute('aria-label', String(T.noteBadgeLabel || '打开笔记') + ' ' + (entry.n || ei + 1) + '：' + (entry.name || '') + (done ? '（已处理）' : ''));
-      wrap.title = String(entry.name || '') + (done ? '（已处理）' : '');
-      wrap.textContent = done ? '✓' : String(entry.n || ei + 1);
+      wrap.setAttribute('aria-label', String(T.noteBadgeLabel || '打开笔记') + ' ' + (entry.n || ei + 1) + '：' + (entry.name || ''));
+      wrap.title = String(entry.name || '');
+      wrap.textContent = String(entry.n || ei + 1);
       wrap.style.left = (c.x + ex * (c.w / pw)) + 'px';
       wrap.style.top = (c.y + ey * (c.pageH / ph)) + 'px';
       wrap.addEventListener('click', function () { openNote({ entry: entry, card: c, cardIndex: ci }); });

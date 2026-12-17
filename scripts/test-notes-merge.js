@@ -349,44 +349,6 @@ function 读集合(dir) {
     assert.strictEqual(r2.备份线上.length, 1, "线上整篇进备份");
   });
 
-  await 跑("状态（笔记即任务，2.4）：正文没变状态保留；合并后正文和本地不一样（线上又改了）→ 重新打开；幂等", () => {
-    const F = "示例-首页/btn-detail.md";
-    const 回复 = "\n\n---\n\n**处理回复（2026-12-13 10:00）**：已改小";
-    /* ① 本地 resolve（已处理 + 回复），线上只改了头部名称：两边的改动都留，状态保留，修订 +1 */
-    const B1 = 笔记文本({}, "把按钮改小");
-    const L1 = 笔记文本({ 修订: "2", 状态: "已处理" }, "把按钮改小" + 回复);
-    const R1 = 笔记文本({ 修订: "2", 名称: "线上新名" }, "把按钮改小");
-    const r1 = 合并({ [F]: B1 }, { [F]: L1 }, { [F]: R1 });
-    const p1 = notesLib.parseNote(r1.结果.get(F));
-    assert.strictEqual(p1.头部.状态, "已处理", "合并后的正文 = 本地正文（线上只改了名称）：状态保留");
-    assert.strictEqual(p1.头部.名称, "线上新名", "名称照常按字段取舍");
-    assert.strictEqual(p1.头部.修订, "3", "名称有出入：max(2, 2) + 1");
-    assert.strictEqual(r1.统计.冲突段, 0);
-    assert.ok(r1.结果.get(F).includes("修订: 3\n状态: 已处理\n"), "状态写在修订后面");
-
-    /* ② 本地 resolve，线上同时补了一段意见：两段都留，但 agent 没看过线上这段 → 重新打开 */
-    const R2 = 笔记文本({ 修订: "2" }, "把按钮改小\n\n这里字号也要改");
-    const r2 = 合并({ [F]: B1 }, { [F]: L1 }, { [F]: R2 });
-    const p2 = notesLib.parseNote(r2.结果.get(F));
-    assert.strictEqual(p2.头部.状态, undefined, "合并后正文和本地不一样：状态清掉，重新变成待处理");
-    assert.ok(p2.正文.includes("字号也要改") && p2.正文.includes("处理回复"), "线上的意见和本地的回复都留");
-    assert.strictEqual(p2.头部.修订, "3");
-    assert.strictEqual(r2.统计.冲突段, 0, "基线末尾是空的，两边各追加一段不算冲突");
-    assert.strictEqual(r2.统计.自动合并, 1);
-
-    /* ③ 基线已是已处理、本地没动、线上改了正文 → 整篇取线上（线上保存时状态已清） */
-    const B3 = 笔记文本({ 修订: "3", 状态: "已处理" }, "把按钮改小" + 回复);
-    const R3 = 笔记文本({ 修订: "3" }, "把按钮改小" + 回复 + "\n\n再改一处");
-    const r3 = 合并({ [F]: B3 }, { [F]: B3 }, { [F]: R3 });
-    assert.strictEqual(r3.结果.get(F), R3, "本地没改、线上改了 → 用线上的");
-    assert.strictEqual(notesLib.parseNote(r3.结果.get(F)).头部.状态, undefined);
-
-    /* ④ 幂等：②的结果再和同一份线上状态合并一次（基线已是线上），原样保留、不再备份 */
-    const r4 = 合并({ [F]: R2 }, { [F]: r2.结果.get(F) }, { [F]: R2 });
-    assert.strictEqual(r4.结果.get(F), r2.结果.get(F), "第二次合并结果 = 第一次结果");
-    assert.strictEqual(r4.备份本地.length + r4.备份线上.length, 0, "第二次不产生备份");
-  });
-
   await 跑("修订和修改：没出入就不动，有出入取 max+1 与现在", () => {
     const B = 笔记文本({}, "P\n\nQ");
     const L = 笔记文本({ 修订: "2" }, "P\n\nQ"); /* 本地只有头部变了（和基线不同 → 算改过） */

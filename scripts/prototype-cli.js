@@ -1,4 +1,4 @@
-/* canvas-prototype agent CLI（2.0 P4 建立，2.2 补齐，2.3 页面换成 HTML，2.4 图即事实 + 骨架先行 + 笔记即任务）：小改动直达命令 + 统一 verify。
+/* canvas-prototype agent CLI（2.0 P4 建立，2.2 补齐，2.3 页面换成 HTML，2.4 图即事实 + 骨架先行）：小改动直达命令 + 统一 verify。
    用法：node scripts/prototype-cli.js <命令> ...；帮助：... help
    命令：
      new <目录> [--title 标题] [--name 画布标题] [--export-name 文件名前缀] [--keep-examples] [--no-sync]
@@ -18,8 +18,8 @@
      verify <项目根> [--no-snapshot] [--no-build] [--no-lint] [--json]
      changes <项目根> [--drop 编号[,编号]]
                列出拼页面记下的用户改动（项目根 页面改动.js）；--drop 把某几条标成已放弃（verify 不再核对），并同步页面索引
-     notes <项目根> [--open] [--json] / notes resolve <项目根> <编号> --reply "…" [--no-sync] / notes reopen <项目根> <编号> [--no-sync]
-               笔记即任务：评审写在画布上的笔记是工作队列（待处理 / 已处理）
+     notes <项目根> [--page 页名] [--json]
+               列出画布上的笔记（只读）：笔记是评审的人写的标注，不是任务队列；agent 只在用户要求时读
    约定：清单改动一律走项目里的 资源/清单写回.js（保注释 / 保格式 / 一行一页）；
         new-page 写一页套件占位页（原型/<页面名>.html），原子写，并自动登记清单 + 同步页面索引；报错退出码 1。
         流程框（2.2）：--frame 写的框不存在就自动建；--new-frame 要求必须不存在；不写框名时，项目里只有一个流程框就放进去，
@@ -40,14 +40,13 @@ const { renderPaths } = require("./render.js");
 const buildLayout = require("./build-layout.js").build;
 const planLib = require("./lib/plan.js");
 const notesLib = require("../assets/template/资源/笔记库.js");
-const notesTasks = require("./lib/notes-tasks.js");
 
 const HERE = __dirname;
 const WORKSPACE = path.resolve(HERE, "..");
 const TEMPLATE = path.join(WORKSPACE, "assets/template");
 /* 布尔开关（不带值）。snapshot 命令原样转发给截图脚本，所以它的开关也要认得，才不会被当成缺值的选项 */
 const BOOL_FLAGS = new Set(["help", "json", "keep-examples", "no-sync", "no-snapshot", "no-build", "no-lint", "clear-branch", "dry-run", "delete-file", "to-top",
-  "overview", "plan", "all", "png", "open"]);
+  "overview", "plan", "all", "png"]);
 
 function parseArgs(argv) {
   const pos = [], flags = {};
@@ -811,63 +810,56 @@ function commandPlan(argv) {
   return 0;
 }
 
-/* ---------- notes：笔记即任务（2.4，预设 D6）----------
-     notes <根> [--open] [--json]                       列出队列：待处理在前，每条带编号和页面 / 组件锚点；--open 只列待处理的
-     notes resolve <根> <编号> --reply "…" [--no-sync]  办完了回写：回复追加在正文末尾、状态写成已处理
-     notes reopen <根> <编号> [--reason "…"] [--no-sync]  处理错了 / 又要改：重新变成待处理
-   编号 = 页面/文件名（如 示例-首页/btn-detail；卡片上的笔记是 页面/组件@参数）。写回后先再生成 笔记/笔记清单.js
-   （画布刷新后角标就是绿色 ✓），再按 --no-sync 决定要不要整项目同步 */
+/* ---------- notes：列出画布上的笔记（只读）----------
+     notes <根> [--page 页名] [--json]
+   笔记是评审的人写在画布上的标注，不是任务队列：这个命令只把笔记读出来看，
+   没有状态、没有处理队列。每页条目按文件名序（readNotes 的顺序），页面按名称序；
+   --page 只列某一页。编号 = 页面/文件名（如 示例-首页/btn-detail；卡片上的笔记是
+   页面/组件@参数）。问题 = readNotes 报的（头部坏掉、指向不存在的页面、重复…）：
+   这些不在清单里，lint 会报 */
 function commandNotes(argv) {
   const { pos, flags } = parseArgs(argv);
-  const 子 = pos[0] === "resolve" || pos[0] === "reopen" ? pos[0] : "";
-  const root = requireProject(pos[子 ? 1 : 0]);
-  if (!子) {
-    ensureFlags(flags, ["open", "json"]);
-    const { 任务, 问题 } = notesTasks.列出(root);
-    const 待 = 任务.filter((t) => !t.已处理);
-    const 办 = 任务.filter((t) => t.已处理);
-    const 示 = 任务.filter((t) => !flags.open || !t.已处理);
-    if (flags.json) {
-      console.log(JSON.stringify({ 项目: root, 待处理: 待.length, 已处理: 办.length, 只列待处理: !!flags.open, 笔记: 示, 问题 }, null, 2));
-      return 0;
+  ensureFlags(flags, ["page", "json"]);
+  if (!pos.length) throw new Error("缺项目根：notes <项目根> [--page 页名] [--json]");
+  const root = requireProject(pos[0]);
+  const res = notesLib.readNotes(root, notesLib.scanPages(root));
+  const 笔记 = [];
+  Object.keys(res.清单).sort().forEach((页面) => {
+    if (flags.page && 页面 !== flags.page) return;
+    for (const e of res.清单[页面]) {
+      笔记.push({
+        编号: 页面 + "/" + e.文件.split("/").pop().replace(/\.md$/i, ""),
+        页面,
+        卡片: e.卡片 || "",
+        组件: e.组件,
+        路径: e.路径,
+        名称: e.名称,
+        修订: e.修订,
+        修改: e.修改,
+        文件: e.文件,
+        正文: e.正文,
+      });
     }
-    if (!任务.length) {
-      console.log("项目里还没有笔记（" + root + "）：评审的人在画布上点进页面右侧的笔记区写，写完这里就是工作队列。");
-      return 0;
-    }
-    console.log("笔记队列（" + root + "）：待处理 " + 待.length + " 条" + (flags.open ? "" : "，已处理 " + 办.length + " 条（加 --open 只列待处理）"));
-    示.forEach((t) => {
-      const 锚 = t.组件 === "@page" ? "整页" : t.组件.startsWith("/") ? "自动路径 " + t.组件 : 'data-note="' + t.组件 + '" 或 id="' + t.组件 + '"';
-      const 卡 = t.卡片 && t.卡片.indexOf("?") >= 0 ? "，卡片 " + t.卡片.slice(t.卡片.indexOf("?")) : "";
-      console.log("  [" + t.状态 + "] " + t.编号);
-      console.log("      页面 " + t.页面 + 卡 + " ｜ 锚点 " + 锚 + (t.名称 && t.名称 !== t.组件 ? " ｜ " + t.名称 : "") +
-        " ｜ 修订 " + t.修订 + " · " + t.修改 + (t.路径 && t.路径 !== t.名称 ? " ｜ " + t.路径 : ""));
-      String(t.正文).split("\n").forEach((行) => console.log("      " + 行));
-    });
-    if (待.length && !flags.json) {
-      console.log("办完一条：node scripts/prototype-cli.js notes resolve <项目根> <编号> --reply \"改了什么、怎么看\"；处理错了：notes reopen <项目根> <编号>");
-    }
-    if (问题.length) console.log("另有 " + 问题.length + " 处笔记读不进来（头部坏掉、指向不存在的页面、重复…），不在队列里：lint 会报。");
+  });
+  if (flags.json) {
+    console.log(JSON.stringify(Object.assign({ 项目: root }, flags.page ? { 页面: flags.page } : {}, { 笔记, 问题: res.问题 }), null, 2));
     return 0;
   }
-  if (!pos[2]) throw new Error("缺笔记编号（页面/文件名，先不带参数列出来看）：" + 子 + " <项目根> <编号>");
-  let out;
-  if (子 === "resolve") {
-    ensureFlags(flags, ["reply", "no-sync", "json"]);
-    out = notesTasks.处理(root, pos[2], flags.reply);
-  } else {
-    ensureFlags(flags, ["reason", "no-sync", "json"]);
-    out = notesTasks.重开(root, pos[2], flags.reason);
+  if (!笔记.length) {
+    console.log((flags.page ? "页面「" + flags.page + "」还没有笔记" : "项目里还没有笔记") + "（" + root + "）。" +
+      "笔记是评审的人在画布上写的标注；用户要求处理笔记时才用这个命令读出来。");
+    return 0;
   }
-  notesLib.regenManifest(root, path.join(root, "笔记"));
-  const { 任务 } = notesTasks.列出(root);
-  const 待 = 任务.filter((t) => !t.已处理);
-  if (flags.json) console.log(JSON.stringify(Object.assign({ 项目: root, 动作: 子, 剩余待处理: 待.length }, out), null, 2));
-  else {
-    console.log((子 === "resolve" ? "已处理 " : "已重新打开 ") + out.编号 + "（修订 " + out.修订 + "）" +
-      (子 === "resolve" ? "；回复已追加在正文末尾" : "") + "；还剩 " + 待.length + " 条待处理" + (待.length ? "，下一条 " + 待[0].编号 : ""));
-  }
-  if (!flags["no-sync"]) syncProject(root, !!flags.json);
+  console.log("笔记（" + root + "）：" + 笔记.length + " 条" + (flags.page ? "（只列页面「" + flags.page + "」）" : ""));
+  笔记.forEach((t) => {
+    const 锚 = t.组件 === "@page" ? "整页" : t.组件.startsWith("/") ? "自动路径 " + t.组件 : 'data-note="' + t.组件 + '" 或 id="' + t.组件 + '"';
+    const 卡 = t.卡片 && t.卡片.indexOf("?") >= 0 ? "，卡片 " + t.卡片.slice(t.卡片.indexOf("?")) : "";
+    console.log("  " + t.编号);
+    console.log("      页面 " + t.页面 + 卡 + " ｜ 锚点 " + 锚 + (t.名称 && t.名称 !== t.组件 ? " ｜ " + t.名称 : "") +
+      " ｜ 修订 " + t.修订 + " · " + t.修改 + (t.路径 && t.路径 !== t.名称 ? " ｜ " + t.路径 : ""));
+    String(t.正文).split("\n").forEach((行) => console.log("      " + 行));
+  });
+  if (res.问题.length) console.log("另有 " + res.问题.length + " 处笔记读不进来（头部坏掉、指向不存在的页面、重复…）：lint 会报。");
   return 0;
 }
 
@@ -1063,12 +1055,9 @@ const HELP = `canvas-prototype CLI
       骨架先行：按流程方案出骨架——清单 + 每页的灰盒（意图、内容块、去向按钮）+「待确认」红色标注；目录还不是项目就先建。
       先让用户在画布上确认流程，改流程 = 改方案再跑一次（只动还是骨架的页面，填过内容的不动），确认后再逐页填。
       方案写法见 references/骨架方案.md
-  notes <根> [--open] [--json]
-      笔记即任务：列出画布上的笔记，待处理在前，每条带编号和页面 / 组件锚点；--open 只列待处理的队列
-  notes resolve <根> <编号> --reply "改了什么" [--no-sync]
-      办完一条：回复追加在笔记末尾、状态写成已处理（画布角标变绿色 ✓）；评审的人又改了正文，这条自动重新打开
-  notes reopen <根> <编号> [--reason "…"] [--no-sync]
-      把已处理的重新变成待处理
+  notes <根> [--page 页名] [--json]
+      列出画布上的笔记（只读）：笔记是评审的人写的标注，不是任务队列，agent 只在用户要求时读；
+      --page 只列某一页。每条带编号和页面 / 组件锚点
 
 流程框：--frame 写的框不存在会自动建；--new-frame 要求必须不存在；不写框名时，项目里只有一个流程框就放进去，
         没有框或有多个框会报错。批量建页每条都加 --no-sync，最后一次 verify 会同步。

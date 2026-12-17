@@ -1,4 +1,4 @@
-/* CI 一键回归（2.0）：确定性语料 → 构建期布局 → 体检 → 规则 / 渲染 / 笔记 / 拼装台 / CLI（含骨架先行、笔记即任务）/ 模板验收 → 套件 → 引用检查 → agent 级评测。
+/* CI 一键回归（2.0）：确定性语料 → 构建期布局 → 体检 → 规则 / 渲染 / 笔记 / 拼装台 / CLI（含骨架先行）/ 模板验收 → 套件 → 引用检查 → agent 级评测。
    用法：node scripts/ci.js [--skip-build] [--skip-legacy]
      --skip-build   复用已有 corpus/（不重建语料）
      --skip-legacy  保留参数兼容（2.0 已不含 1.x 回归，传不传都一样）
@@ -51,7 +51,6 @@ function main() {
   run("P3 拼页面端到端验收（HTML 轨道：轻改 + 拼装 + 保存 + 改动日志，2.3–2.4）", path.join(HERE, "test-page-builder.js"), [runOut("test-page-builder-ci")]);
   run("P4 CLI 端到端验收", path.join(HERE, "test-cli.js"), [runOut("test-cli-ci")]);
   run("骨架先行验收（plan 出骨架 / 重跑 / 改方案 / 浏览器点去向，2.4）", path.join(HERE, "test-plan.js"), [runOut("test-plan-ci")]);
-  run("笔记即任务验收（状态 / notes 队列 / resolve / reopen / 画布角标，2.4）", path.join(HERE, "test-notes-tasks.js"), [runOut("test-notes-tasks-ci")]);
   run("upgrade 与迁移验收（2.2 / 2.3）", path.join(HERE, "test-upgrade.js"), [runOut("test-upgrade-ci")]);
   run("套件目录与元数据同步（build-kit-docs --check，2.3）", path.join(HERE, "build-kit-docs.js"), ["--check"]);
   run("骨架方案文档同步（build-plan-docs --check，2.4）", path.join(HERE, "build-plan-docs.js"), ["--check"]);

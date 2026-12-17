@@ -61,7 +61,8 @@
                         data-note / id / 自动路径），name 可读名称，path 是整页到该层的可读路径（各级用
                         「 › 」连），rect 是 { x, y, w, h } 文档坐标，root = true 表示选中的是整页
      canvas-notes-cleared   （无字段）                 页面自己把选中清掉了（整页上再按一次 Esc）
-     canvas-notes-resolved  { page, found, missing }   每次按画布给的数据重新解析之后发：found / missing 是 key 数组
+     canvas-notes-anchors   { page, missing }         每次按画布给的数据重新解析之后发：missing 是解析不到的 key
+                                                 数组（失联笔记，画布在面板底部提示）；结果变了才发
      canvas-notes-geometry  { rect, clip, badges, bg, fg }   选中层几何 + 角标锚点 + 右缘配色：rAF 节流、
                             变化了才发。rect 是当前选中层的文档坐标矩形（整页 = 页面矩形；没选中或没渲染
                             = null，画布不画框）；clip 是裁剪它的祖先滚动区的盒子交集（文档坐标，不含
@@ -370,9 +371,9 @@
     var sel = null;            /* 当前选中：null / { root: true } / { root: false, el, parentEl } */
     var notesPage = '';        /* 最近一次收到的页面名（原样带回给画布） */
     var notesList = [];        /* 最近一次收到的角标数据 [{ key, n }] */
-    var resolved = new Map();  /* key → { el, n }：能解析到的角标条目 */
-    var resolvedSig = '';      /* 解析结果的签名：变了才发 canvas-notes-resolved */
-    var forceResolved = false; /* 刚收到画布的数据：这次解析无论结果变没变都回一条 resolved */
+    var resolved = new Map();  /* key → { el, n }：能解析到的角标条目（「解析得到」，不是笔记状态） */
+    var anchorsSig = '';       /* 解析结果的签名：变了才发 canvas-notes-anchors */
+    var forceAnchors = false;  /* 刚收到画布的数据：这次解析无论结果变没变都回一条 */
     var noteRaf = 0;           /* 刷新的 rAF 节流 */
     var noteLevel = 0;         /* 0 无事 / 1 只刷位置 / 2 重解析 + 刷位置 */
     var geoSig = '';           /* 上一次上报的几何签名：变了才发 canvas-notes-geometry */
@@ -746,29 +747,30 @@
           notesList = [];
         }
       }
-      forceResolved = true;   /* 画布给的数据每次都回一条 resolved，方便画布对账 */
+      forceAnchors = true;   /* 画布给的数据每次都回一条解析结果，方便画布对账失联笔记 */
       scheduleNotes(2);
     }
-    /* 按收到的数据重新解析一遍：能解析到的进 resolved（角标），失败的进 missing；
-       刚收到画布的数据（forceResolved）或解析结果变了才发 canvas-notes-resolved，
-       DOM 变化引起的重解析结果没变就不打扰画布 */
+    /* 按收到的数据重新解析一遍：能解析到的进 resolved（角标；这里的 resolved 指「锚点解析得到」，
+       不是笔记的状态），解析不到的不画、记进 missing 报给画布（失联笔记：这一页有、页面上找不到
+       组件的笔记，画布在面板底部提示）。刚收到画布的数据（forceAnchors）或解析结果变了才发
+       canvas-notes-anchors，DOM 变化引起的重解析结果没变就不打扰画布 */
     function reparseNotes() {
-      var found = [], missing = [];
+      var missing = [];
       var next = new Map();
       for (var i = 0; i < notesList.length; i++) {
         var item = notesList[i];
         if (!item || typeof item.key !== 'string' || !item.key) continue;
-        if (item.key === '@page') { found.push(item.key); continue; }   /* 整页不画角标 */
+        if (item.key === '@page') continue;   /* 整页不画角标，也无所谓失联 */
         var el = resolveKey(item.key);
-        if (el) { found.push(item.key); next.set(item.key, { el: el, n: item.n }); }
+        if (el) next.set(item.key, { el: el, n: item.n });
         else missing.push(item.key);
       }
       resolved = next;
-      var sig = found.join('|') + ' # ' + missing.join('|');
-      if (forceResolved || sig !== resolvedSig) {
-        forceResolved = false;
-        resolvedSig = sig;
-        send({ type: 'canvas-notes-resolved', page: notesPage, found: found, missing: missing });
+      var sig = missing.join('|');
+      if (forceAnchors || sig !== anchorsSig) {
+        forceAnchors = false;
+        anchorsSig = sig;
+        send({ type: 'canvas-notes-anchors', page: notesPage, missing: missing });
       }
     }
     /* —— 组装并上报几何（canvas-notes-geometry）：内容变了才发，rAF 节流见 scheduleNotes。

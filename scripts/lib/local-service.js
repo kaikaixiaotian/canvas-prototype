@@ -1,4 +1,4 @@
-/* 起一个项目的本地服务（给要在真服务下验收的脚本用，如 test-notes-tasks.js）：
+/* 起一个项目的本地服务（给要在真服务下验收的脚本用，如 test-notes-edit.js、test-notes-merge.js）：
    子进程跑项目里的 资源/本地服务.js --no-browser（参数数组，不经 shell），等到它打印出地址就 resolve。
    用完 kill() 掉。用法：
      const svc = await startService(项目根);

@@ -672,11 +672,9 @@
      （内容做 HTML 属性转义、没有 allow-scripts，片段里的脚本不会执行）。导出文件里因此
      不用带渲染器，也不依赖相对路径。没有本地服务（file:// 双击打开、预览服务）或请求失败：
      照旧不带笔记导出，提示一句去启动器导；失败只 warn 不抛，控制台没有未处理的错误。
-     scene.notes = { pages: { <页面名>: [ { key, name, path, n, rect, rev, html, done } ] } }：
+     scene.notes = { pages: { <页面名>: [ { key, name, path, n, rect, rev, html } ] } }：
      rect = 头部 位置（x, y · w×h，页面 CSS 像素、文档坐标）取整，没有 = null；
-     n = 页内序号（按接口返回的清单顺序，从 1 起）；rev = 头部 修订；html = 导出时渲染好的正文；
-     done = 头部 状态 是 已处理（2.4 笔记即任务：查看器把角标画成绿色的 ✓）；待处理没有这一项。
-     结构向后兼容：旧版本导出的文件没有这个字段，查看器照常工作 */
+     n = 页内序号（按接口返回的清单顺序，从 1 起）；rev = 头部 修订；html = 导出时渲染好的正文 */
   const NOTE_EXPORT = {
     apiPath: 'api/notes/export',
     fileHint: '带笔记的导出请从启动器打开。',
@@ -700,10 +698,10 @@
       return new TextDecoder().decode(bytes);
     } catch (err) { return ''; }
   }
-  /* 解析一篇笔记 .md：返回 { 页面, 组件, 卡片, 名称, 路径, 修订, 状态, rect, 正文 } 或 null
+  /* 解析一篇笔记 .md：返回 { 页面, 组件, 卡片, 名称, 路径, 修订, rect, 正文 } 或 null
      （没有头部、没有组件、正文为空都不算有笔记）。头部是第一个 --- 到第二个 --- 之间的
      「键: 值」行；位置格式 x, y · w×h，四个数取整。卡片 = 清单里的「文件」原样（可带 ?参数），
-     旧笔记没写这一行 = 底页卡；状态 = 头部 状态 是「已处理」才是 "已处理"，其余（没写）= ""（待处理） */
+     旧笔记没写这一行 = 底页卡 */
   function 解析笔记文本(text) {
     const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
     if ((lines[0] || '').trim() !== '---') return null;
@@ -720,7 +718,6 @@
     const pm = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*·\s*(-?[\d.]+)\s*×\s*(-?[\d.]+)\s*$/.exec(head.位置 || '');
     if (pm) rect = { x: Math.round(+pm[1]), y: Math.round(+pm[2]), w: Math.round(+pm[3]), h: Math.round(+pm[4]) };
     const 修订 = /^\d+$/.test(String(head.修订 || '')) ? +head.修订 : undefined;
-    const 状态 = String(head.状态 || '').trim() === '已处理' ? '已处理' : '';
     return {
       页面: String(head.页面 || '').trim(),
       组件: String(head.组件).trim(),
@@ -728,7 +725,6 @@
       名称: String(head.名称 || '').trim(),
       路径: String(head.路径 || '').trim(),
       修订,
-      状态,
       rect,
       正文,
     };
@@ -808,7 +804,6 @@
         rev: parsed.修订,
         html: 渲染笔记正文(parsed.正文, attachments),
       };
-      if (parsed.状态) entry.done = true;   /* 已处理才有这一项（待处理的导出数据不变） */
       cards[cardSrc].push(entry);
       count += 1;
     });
