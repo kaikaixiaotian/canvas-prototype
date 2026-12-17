@@ -7,7 +7,9 @@
    缺了兜底到旧的 快照/快照数据.js）；导出 HTML 时新快照原样内嵌、不重压。
    导出 HTML 时还带笔记（第二期）：有本地服务时经 GET api/notes/export 取笔记包，
    解析头部、当场把正文渲染成 HTML（图片内嵌 data 地址、片段内嵌 sandbox iframe）放进
-   scene.notes；没有本地服务或请求失败照旧导出、提示去启动器。
+   scene.notes；正文里的 x-page 页面嵌入块只认清单里的页面（尺寸取卡片、地址是
+   NOTE_PAGE_MARK 内部记号），查看器按记号从页面池挂 srcdoc；没有本地服务或请求
+   失败照旧导出、提示去启动器。
    HTML 画布的文档由 资源/导出画布.js 的 画布导出HTML.build 生成（运行时才调用，载入顺序在它前面）。
    挂到 window.画布引擎（E）上的接口：无（本模块自己接菜单，只读 E 的共享状态）。
    ═══════════════════════════════════════════════════════════ */
@@ -667,9 +669,11 @@
      有本地服务（window.画布本地服务.令牌，本地服务注入 index.html）时 GET api/notes/export，
      请求头 x-canvas-token 带令牌，拿回 { ok, 笔记: [{ 文件, 文本 }], 附件: [{ 标识, 类型, 数据 }] }。
      每篇 .md 在导出时解析头部（页面 / 组件 / 名称 / 路径 / 位置 / 修订）和正文，空正文的不算有笔记；
-     正文当场渲染成 HTML：window.笔记渲染(正文, { 地址, 片段 })——地址把 _附件/<标识>.<扩展名>
-     换成 data 地址（base64 直接拼），片段换成 sandbox="allow-same-origin" 的 srcdoc iframe
-     （内容做 HTML 属性转义、没有 allow-scripts，片段里的脚本不会执行）。导出文件里因此
+     正文当场渲染成 HTML：window.笔记渲染(正文, { 地址, 片段, 页面信息, 页面地址 })——地址把
+     _附件/<标识>.<扩展名> 换成 data 地址（base64 直接拼），片段换成 sandbox="allow-same-origin"
+     的 srcdoc iframe（内容做 HTML 属性转义、没有 allow-scripts，片段里的脚本不会执行），
+     x-page 页面嵌入块从 页面信息 / 页面地址 拿尺寸和内部记号（只有清单里的页面给，
+     见 渲染笔记正文）。导出文件里因此
      不用带渲染器，也不依赖相对路径。没有本地服务（file:// 双击打开、预览服务）或请求失败：
      照旧不带笔记导出，提示一句去启动器导；失败只 warn 不抛，控制台没有未处理的错误。
      scene.notes = { pages: { <页面名>: [ { key, name, path, n, rect, rev, html } ] } }：
@@ -685,6 +689,11 @@
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
     webp: 'image/webp', svg: 'image/svg+xml', html: 'text/html',
   };
+  /* x-page 页面嵌入的内部记号（画布-导出与导出画布两边一致）：渲染好的笔记 HTML 里
+     iframe.note-page-frame 的 src 是 NOTE_PAGE_MARK + 页路径 [+ ?scene=状态]。
+     查看器认得这个记号：按页路径从页面池（scene.pages）取打包好的模板挂 srcdoc，
+     状态经参数垫片给页面（和页卡 iframe 同一套）；没有记号的 src 不会被当成页面嵌入 */
+  const NOTE_PAGE_MARK = 'canvas-page:';
   /* HTML 属性 / 文本转义（srcdoc 属性值和渲染兜底都要过） */
   const escNoteHtml = (text) => String(text === undefined || text === null ? '' : text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -729,10 +738,10 @@
       正文,
     };
   }
-  /* 正文渲染成 HTML。笔记渲染.js 暂时不认 选项（地址 / 片段）时，图片退化为替代文字、
-     片段退化为代码块，导出本身不受影响（渲染器升级后自动生效）；渲染器缺失或抛错：
-     整篇退回转义后的纯文本段落 */
-  function 渲染笔记正文(正文, attachments) {
+  /* 正文渲染成 HTML。笔记渲染.js 暂时不认 选项（地址 / 片段 / 页面信息 / 页面地址）时，
+     图片退化为替代文字、片段退化为代码块、x-page 退化为占位说明，导出本身不受影响
+     （渲染器升级后自动生效）；渲染器缺失或抛错：整篇退回转义后的纯文本段落 */
+  function 渲染笔记正文(正文, attachments, 页面查询) {
     const 选项 = {
       地址: (相对地址) => {
         const m = /^_附件\/([^\\/]+?)\.(?:png|jpe?g|gif|webp|svg)$/i.exec(String(相对地址 || '').trim());
@@ -744,6 +753,19 @@
         if (!hit || hit.类型 !== 'html' || !hit.html) return '';
         return '<iframe class="enote-frag" sandbox="allow-same-origin" srcdoc="' + escNoteHtml(hit.html) + '" title="HTML 片段"></iframe>';
       },
+      /* x-page 页面嵌入（重构方案 3.6 / 5.9）：只有清单里的页面（画布上有卡、且不是标注卡）
+         才给尺寸和地址——iframe 的 src 写一个查看器认得的内部记号（页路径 + scene），
+         导出画布.js 按记号从页面池挂 srcdoc；不在清单里的页面 / 外部地址拿不到尺寸，
+         渲染器输出占位说明，任何外部地址都不会进导出文件 */
+      页面信息: (路径) => {
+        const 尺寸 = 页面查询 && 页面查询.尺寸.get(String(路径 || '').trim());
+        if (!尺寸) return null;
+        return { 宽: 尺寸.宽, 高: 尺寸.高, 地址: NOTE_PAGE_MARK + String(路径 || '').trim() };
+      },
+      页面地址: (路径, 状态) => {
+        const p = String(路径 || '').trim();
+        return NOTE_PAGE_MARK + p + (状态 ? '?scene=' + encodeURIComponent(String(状态)) : '');
+      },
     };
     if (typeof window.笔记渲染 !== 'function') return '<p>' + escNoteHtml(正文) + '</p>';
     try { return String(window.笔记渲染(正文, 选项) || ''); }
@@ -751,7 +773,9 @@
   }
   /* 取笔记包并整理：返回 { cards, 总数 }；没有本地服务返回 null。请求 / 解析失败向上抛，
      由调用方接住（不中断导出）。笔记按画布卡片分组：头部写了「卡片」就用它，
-     旧笔记（没写）归到底页卡——画布上那张不带参数的卡。 */
+     旧笔记（没写）归到底页卡——画布上那张不带参数的卡。
+     页面查询给 x-page 嵌入用：页路径 → { 宽, 高 }（卡片尺寸，pageH 已去掉编号留白），
+     只收画布上的原型卡（标注卡不进页面池，嵌它没有页面可挂）。 */
   async function 取导出笔记(sceneCards) {
     const svc = window.画布本地服务;
     if (!svc || !svc.令牌) return null;
@@ -771,6 +795,7 @@
       return base.slice(base.lastIndexOf('/') + 1).replace(/\.(html|page\.js)$/i, '');
     };
     const 底页卡 = new Map();           /* 页面名 → 画布上不带参数的那张卡 */
+    const 页面尺寸 = new Map();         /* 页路径 → { 宽, 高 }（清单里的页面才查得到，见上） */
     const 归一卡地址 = (src) => {
       const s = String(src || '');
       const q = s.indexOf('?');
@@ -780,6 +805,10 @@
       return params.length ? base + '?' + params.join('&') : base;
     };
     (sceneCards || []).forEach((c) => {
+      if (c.annot) return;
+      if (c.file && !页面尺寸.has(c.file)) {
+        页面尺寸.set(c.file, { 宽: c.w > 0 ? c.w : 0, 高: c.pageH > 0 ? c.pageH : Math.max(0, (c.h || 0) - 40) });
+      }
       const src = 归一卡地址(c.src || c.file || '');
       if (!src || src.indexOf('?') >= 0) return;
       const name = 页面名(src);
@@ -802,7 +831,7 @@
         path: parsed.路径 || parsed.名称 || parsed.组件,
         rect: parsed.rect,
         rev: parsed.修订,
-        html: 渲染笔记正文(parsed.正文, attachments),
+        html: 渲染笔记正文(parsed.正文, attachments, { 尺寸: 页面尺寸 }),
       };
       cards[cardSrc].push(entry);
       count += 1;

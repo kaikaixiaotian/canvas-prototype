@@ -469,7 +469,9 @@ function checkManifest(root, scan, r) {
 /* ---------- 7b. 笔记（解析校验和 sync 共用 notes.js，级别在 笔记库 里定） ----------
    错误：头部缺失 / 必填项缺失 / 指向不存在的页面 / 同页同组件标识重复 / 重复的文件名（只差大小写）。
    警告：文件名和组件标识生成的文件名不一致；启动器文件名和当前项目文件夹名不一致、
-         或是换主形式（.bat/.vbs）之后留下的旧扩展名启动器；没有 资源/本地服务.js 却有启动器。
+         或是换主形式（.bat/.vbs）之后留下的旧扩展名启动器；没有 资源/本地服务.js 却有启动器；
+         正文里 x-page 页面嵌入块的地址不是项目里的页面 / 页面不在 页面清单.js 里 /
+         带的 ?scene=状态 在页面里没有声明（重构方案 3.6、5.9：先按警告上线）。
    提示：笔记/ 里有不被识别的文件；正文为空的笔记（不算有笔记，角标不会显示）。 */
 function checkNotes(root, scan, r) {
   const res = notesLib.readNotes(root, scan.pages);
@@ -498,6 +500,170 @@ function checkNotes(root, scan, r) {
     for (const name of launcher.listOurLaunchers(root)) {
       r.warn("笔记", name, null,
         "项目里没有 资源/本地服务.js（还没升级到新引擎），启动器 " + name + " 双击起不来；在技能目录里跑 node scripts/prototype-cli.js upgrade <项目根> 升级引擎，再跑一次 verify");
+    }
+  }
+  checkNoteXPage(root, r);
+}
+
+/* ---------- 7b-2. 笔记正文里的 x-page 页面嵌入（方案 3.6 / 5.9，先按警告上线） ----------
+   ```x-page 代码块内容一行是项目里的页面地址，可带 ?scene=状态。三条警告（文件是笔记文件、
+   行号是地址那一行）：
+   - 地址不是项目里的页面：空内容、http(s)/file 等带协议的绝对地址、以 / 开头的根地址、
+     盘符地址、带 .. 段的相对地址——渲染和导出都不加载这种地址（x-page 只认清单里的页面）；
+   - 页面不在 页面清单.js 里（清单引用的 原型 / 标注 里没有这个文件）；
+   - 带了 ?scene=状态，但页面里没有声明这个状态。
+   状态声明的认法（与 core.parsePage / 资源/套件 的 状态浮层约定一致）：
+   浮层带 data-state="名称"（script / style 里的不算）、<html data-page-states="名称=显示名">、
+   声明页 .page.js 的 状态: { 名称: … }（JS 注释里的不算）、以及手写页面脚本里
+   get('scene') === '名称' 的字面比较（两种操作数次序都认，== 与 === 都算）。
+   没有页面清单.js 或清单读不出来时，只查地址形状这一条（成员关系没法核对，不编造）。 */
+function scanNoteXPageBlocks(text) {
+  const lines = String(text).replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const fm = lines[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!fm || fm[2].trim().toLowerCase() !== "x-page") continue;
+    const mark = fm[1].charAt(0);
+    const closeRe = new RegExp("^ {0,3}\\" + mark + "{" + fm[1].length + ",}\\s*$");
+    let j = i + 1;
+    while (j < lines.length && !closeRe.test(lines[j])) j += 1;
+    /* 行号取地址那一行（内容里第一行非空白的）；渲染器对内容 join 后 trim，这里同样归一 */
+    let 行号 = i + 2;
+    for (let k = i + 1; k < j; k += 1) {
+      if (lines[k].trim()) { 行号 = k + 1; break; }
+    }
+    out.push({ 行: 行号, 内容: lines.slice(i + 1, j).join("\n").trim() });
+    i = j;
+  }
+  return out;
+}
+
+/* 这个页面文件里声明过这个状态吗（认法见上面 7b-2 的说明）；页面读不到按没声明 */
+function pageDeclaresState(root, 页路径, 状态) {
+  const raw = core.readText(path.join(root, 页路径));
+  if (raw === null) return false;
+  const blanked = core.blankHtmlComments(raw);
+  const src = core.stripJsComments(blanked);
+  if (/\.page\.js$/i.test(页路径)) {
+    /* 声明页：状态: { 名称: { 浮层… }, … }——按括号配对取出整个 状态 对象，抓第一层的键 */
+    const head = src.search(/状态\s*:\s*\{/);
+    if (head === -1) return false;
+    const open = src.indexOf("{", head);
+    let depth = 0, end = -1;
+    for (let k = open; k < src.length; k += 1) {
+      if (src.charAt(k) === "{") depth += 1;
+      else if (src.charAt(k) === "}") { depth -= 1; if (!depth) { end = k; break; } }
+    }
+    if (end === -1) return false;
+    const body = src.slice(open + 1, end);
+    const pieces = [];
+    let cur = "";
+    for (const ch of body) {
+      if (ch === "{" || ch === "[" || ch === "(") depth += 1;
+      else if (ch === "}" || ch === "]" || ch === ")") depth -= 1;
+      if (ch === "," && depth === 0) { pieces.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    pieces.push(cur);
+    return pieces.some((piece) => {
+      const km = piece.match(/^\s*(['"]?)([\w.-]+)\1\s*:/);
+      return !!km && km[2] === 状态;
+    });
+  }
+  /* HTML 页：<html data-page-states="名称=显示名">（html 标签属性，键即状态名） */
+  const htmlTag = blanked.match(/<html\b[^>]*>/i);
+  const rawStates = htmlTag ? (attrOf(htmlTag[0], "data-page-states") || "") : "";
+  for (const piece of rawStates.split(/[,，]/)) {
+    const eq = piece.indexOf("=");
+    const k = (eq === -1 ? piece : piece.slice(0, eq)).trim();
+    if (k && k === 状态) return true;
+  }
+  /* 浮层 data-state="名称"：script / style 里的不算（与 core.collectStateMarkers 同法挖空再扫） */
+  const noEmbed = blanked
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (s) => s.replace(/[^\n]/g, " "))
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (s) => s.replace(/[^\n]/g, " "));
+  for (const m of noEmbed.matchAll(/\bdata-state\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    const name = String(m[1] !== undefined ? m[1] : m[2]).trim();
+    if (name && name === 状态) return true;
+  }
+  /* 手写脚本里的字面比较（真实代码，JS 注释里的不算）：get('scene') === '名称'、'名称' === get("scene") */
+  for (const m of src.matchAll(/get\(\s*(['"])scene\1\s*\)\s*===?\s*(['"])([^'"\s]+)\2/gi)) {
+    if (m[3] === 状态) return true;
+  }
+  for (const m of src.matchAll(/(['"])([^'"\s]+)\1\s*===?\s*get\(\s*(['"])scene\3\s*\)/gi)) {
+    if (m[2] === 状态) return true;
+  }
+  return false;
+}
+
+/* html 标签文本里的属性值（attrValue 的本地版，core.js 没导出） */
+function attrOf(tagText, name) {
+  const m = tagText.match(new RegExp("\\b" + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', "i"));
+  return m ? (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]).trim() : null;
+}
+
+function checkNoteXPage(root, r) {
+  /* 成员关系的基准：清单引用的 原型 / 标注（cleanRef 已把 ?参数 去掉）。
+     没有清单或清单读不出来时置 null：只查地址形状，不把「不在清单」编造出来 */
+  const manifest = core.extractManifestRefs(root);
+  const 在清单 = manifest.存在 && !core.checkManifestSyntax(root)
+    ? new Set(manifest.引用.map((x) => x.路径))
+    : null;
+  const dir = path.join(root, "笔记");
+  let top;
+  try {
+    top = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    return;
+  }
+  for (const e of top) {
+    if (!e.isDirectory() || e.name.startsWith(".") || e.name.startsWith("_")) continue;
+    let subs;
+    try {
+      subs = fs.readdirSync(path.join(dir, e.name), { withFileTypes: true });
+    } catch (err) {
+      continue;
+    }
+    for (const f of subs) {
+      if (!f.isFile() || !/\.md$/i.test(f.name) || f.name.startsWith(".") || f.name.startsWith("_")) continue;
+      const rel = "笔记/" + e.name + "/" + f.name;
+      const text = core.readText(path.join(dir, e.name, f.name));
+      if (text === null) continue;
+      for (const 块 of scanNoteXPageBlocks(text)) {
+        const raw = 块.内容;
+        const q = raw.indexOf("?");
+        const 路径 = (q === -1 ? raw : raw.slice(0, q)).trim();
+        const 查询 = q === -1 ? "" : raw.slice(q + 1).trim();
+        const sm = 查询.match(/(?:^|&)scene=([^&]*)/);
+        const 状态 = sm ? sm[1] : "";
+        const 截短 = (s) => (s.length > 60 ? s.slice(0, 60) + "…" : s);
+        /* ① 地址形状：不是项目里的页面（这类地址渲染和导出都不加载） */
+        const 带协议 = /^[a-z][a-z0-9+.-]*:/i.test(路径);
+        const 绝对 = 路径.startsWith("/") || /^[a-z]:[\\/]/i.test(路径);
+        const 出根 = 路径.split(/[\\/]/).some((seg) => seg === "..");
+        if (!raw) {
+          r.warn("笔记", rel, 块.行, "嵌入的页面地址不是项目里的页面");
+          continue;
+        }
+        if (带协议 || 绝对 || 出根) {
+          r.warn("笔记", rel, 块.行, "嵌入的页面地址不是项目里的页面：" + 截短(raw));
+          continue;
+        }
+        const 页路径 = core.cleanRef(路径, "");
+        if (!页路径) {
+          r.warn("笔记", rel, 块.行, "嵌入的页面地址不是项目里的页面：" + 截短(raw));
+          continue;
+        }
+        /* ② 清单成员：清单里的页面才被渲染和导出当成页面嵌入 */
+        if (在清单 && !在清单.has(页路径)) {
+          r.warn("笔记", rel, 块.行, "嵌入的页面不在清单里：" + 页路径);
+          continue;
+        }
+        /* ③ 状态声明：带的 scene 要是页面里声明过的（文件读不到时清单类已经报过缺文件，这里不重复） */
+        if (在清单 && 状态 && fs.existsSync(path.join(root, 页路径)) && !pageDeclaresState(root, 页路径, 状态)) {
+          r.warn("笔记", rel, 块.行, "嵌入的状态「" + 状态 + "」在页面 " + 页路径 + " 里没有声明");
+        }
+      }
     }
   }
 }

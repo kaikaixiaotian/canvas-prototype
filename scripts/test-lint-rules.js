@@ -4,6 +4,9 @@
    核对该报的都报了（级别、类别、文件、行）、不该报的没报；最后过一遍 lint-2.js 的 体检()（合并后的报告和退出码）。
    带问题的页面在 scripts/fixtures/体检-问题页.html（死链、本地绝对路径、data-go、未定义组件、
    缺稳定标记、type=module、fetch、外链、position:fixed、和令牌相同 / 相近的色值）。
+   笔记类另有 x-page 页面嵌入的探针项目（重构方案 3.6 / 5.9）：不在清单里、状态没声明、
+   外部地址 / .. / 空内容各报警告，合法的带状态（data-state、html data-page-states、
+   .page.js 的 状态: 块、脚本字面比较四种声明）与不带状态的块不报。
    临时文件放 out/，跑完清理。任何一条不过退出码 1。 */
 "use strict";
 const fs = require("fs");
@@ -337,6 +340,57 @@ const 启动器标记 = (ext) => (ext === "vbs" ? "' canvas-prototype launcher: 
   该有(r, "启动器：项目里没有 资源/本地服务.js 却有启动器，报警告", "警告", 笔记, null, /^项目里没有 资源\/本地服务\.js（还没升级到新引擎），启动器 /);
   const n = 类别计数(r, 笔记);
   check("笔记：这一类正好 3 错误 7 警告 2 提示（没本地服务的提示每个启动器一条，共 3 个）", JSON.stringify(n) === JSON.stringify({ 错误: 3, 警告: 7, 提示: 2 }), JSON.stringify(r.问题.filter((p) => p.类别 === 笔记)));
+}
+
+/* ---------- 8b. 笔记的 x-page 页面嵌入（重构方案 3.6 / 5.9，先按警告上线） ---------- */
+{
+  const 笔记 = "笔记";
+  const 状态页 = "<!DOCTYPE html><html lang=\"zh-CN\" data-page-size=\"1440x900\" data-page-name=\"状态页\"><head><meta charset=\"utf-8\"><title>状态页</title></head>" +
+    "<body><div data-note=\"shell\">状态页</div><div id=\"done-dialog\" data-state=\"done\" hidden>完成浮层</div></body></html>\n";
+  const 手写页 = "<!DOCTYPE html><html lang=\"zh-CN\" data-page-size=\"1440x900\" data-page-name=\"手写页\"><head><meta charset=\"utf-8\"><title>手写页</title></head>" +
+    "<body><div id=\"d\" hidden>手写浮层</div><script>if (new URLSearchParams(location.search).get('scene') === \"done\")\n  document.getElementById('d').hidden = false;</script></body></html>\n";
+  const 声明页 = "window.画布页面 = {\n  名称: '声明页', 尺寸: '1440x900',\n  根: { 标签: 'div', 文本: '声明页' },\n" +
+    "  状态: { done: { 浮层: { 标签: 'div', 文本: '完成浮层' } } },\n};\n";
+  const 清单文本 = "window.画布清单 = {\n  流程框: [\n    { 标题: \"一\", 页面: [\n" +
+    "      { 文件: \"原型/状态页.html\" },\n    { 文件: \"原型/手写页.html\" },\n      { 文件: \"原型/声明页.page.js\" },\n    ] },\n  ],\n};\n";
+  const x块 = (内容) => "```x-page\n" + 内容 + "\n```\n";
+  const root = project("notes-xpage", (r) => {
+    基本项目(r, {});
+    write(r, "页面清单.js", 清单文本);
+    write(r, "原型/状态页.html", 状态页);
+    write(r, "原型/手写页.html", 手写页);
+    write(r, "原型/声明页.page.js", 声明页);
+    /* 合法四条：data-state 声明、不带状态、脚本字面比较声明、.page.js 的 状态: 块——都不报 */
+    write(r, "笔记/状态页/ok-state.md", 笔记头("状态页", "ok-state", "带状态") + "看法：\n" + x块("原型/状态页.html?scene=done"));
+    write(r, "笔记/状态页/ok-plain.md", 笔记头("状态页", "ok-plain", "不带状态") + "整页：\n" + x块("原型/状态页.html"));
+    write(r, "笔记/手写页/ok-script.md", 笔记头("手写页", "ok-script", "脚本声明") + "手写的状态：\n" + x块("原型/手写页.html?scene=done"));
+    write(r, "笔记/声明页/ok-decl.md", 笔记头("声明页", "ok-decl", "声明页状态") + "声明式的状态：\n" + x块("原型/声明页.page.js?scene=done"));
+    /* 报警告的五条 */
+    write(r, "笔记/状态页/not-manifest.md", 笔记头("状态页", "not-manifest", "不在清单") + "没登记的页：\n" + x块("原型/没有.html"));
+    write(r, "笔记/状态页/no-state.md", 笔记头("状态页", "no-state", "状态没声明") + "没声明的状态：\n" + x块("原型/状态页.html?scene=oops"));
+    write(r, "笔记/状态页/external.md", 笔记头("状态页", "external", "外部地址") + "外链：\n" + x块("https://example.com/x.html?scene=done"));
+    write(r, "笔记/状态页/dotdot.md", 笔记头("状态页", "dotdot", "出根") + "出根的相对地址：\n" + x块("../原型/状态页.html"));
+    write(r, "笔记/状态页/empty.md", 笔记头("状态页", "empty", "空内容") + "空块：\n```x-page\n```\n");
+  });
+  const r = lintRules.体检(root);
+  const 笔记文本 = (名) => fs.readFileSync(path.join(root, "笔记", "状态页", 名), "utf8");
+  该有(r, "x-page：不在清单里的页报警告（行是地址那一行）", "警告", 笔记, "笔记/状态页/not-manifest.md",
+    /^嵌入的页面不在清单里：原型\/没有\.html$/, 行号(笔记文本("not-manifest.md"), "原型/没有.html"));
+  该有(r, "x-page：状态没声明报警告", "警告", 笔记, "笔记/状态页/no-state.md",
+    /^嵌入的状态「oops」在页面 原型\/状态页\.html 里没有声明$/, 行号(笔记文本("no-state.md"), "?scene=oops"));
+  该有(r, "x-page：http(s) 外部地址报警告", "警告", 笔记, "笔记/状态页/external.md",
+    /^嵌入的页面地址不是项目里的页面：https:\/\/example\.com\/x\.html\?scene=done$/, 行号(笔记文本("external.md"), "https://"));
+  该有(r, "x-page：带 .. 的相对地址报警告", "警告", 笔记, "笔记/状态页/dotdot.md",
+    /^嵌入的页面地址不是项目里的页面：\.\.\/原型\/状态页\.html$/, 行号(笔记文本("dotdot.md"), "../原型"));
+  该有(r, "x-page：空内容报警告（行是收尾围栏那一行）", "警告", 笔记, "笔记/状态页/empty.md",
+    /^嵌入的页面地址不是项目里的页面$/, 行号(笔记文本("empty.md"), "```") + 1);
+  不该有(r, "x-page：合法的带状态（data-state）不报", null, 笔记, "笔记/状态页/ok-state.md", /嵌入/);
+  不该有(r, "x-page：合法的不带状态不报", null, 笔记, "笔记/状态页/ok-plain.md", /嵌入/);
+  不该有(r, "x-page：脚本字面比较声明过的状态不报", null, 笔记, "笔记/手写页/ok-script.md", /嵌入/);
+  不该有(r, "x-page：.page.js 的 状态: 块声明过的状态不报", null, 笔记, "笔记/声明页/ok-decl.md", /嵌入/);
+  const n = 类别计数(r, 笔记);
+  check("笔记的 x-page：这一类正好 0 错误 5 警告 0 提示（四条合法的 + 头部 / 文件名都对，没有别的笔记问题）",
+    JSON.stringify(n) === JSON.stringify({ 错误: 0, 警告: 5, 提示: 0 }), JSON.stringify(r.问题.filter((p) => p.类别 === 笔记)));
 }
 
 /* ---------- 9. 体积 ---------- */

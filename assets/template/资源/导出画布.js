@@ -11,6 +11,8 @@
      笔记（第二期）：scene.notes 里是导出时渲染好的正文 HTML（图片 data 地址、
      sandbox="allow-same-origin" 的 srcdoc 片段，没有 allow-scripts），查看器按头部
      位置在卡片上画角标、点角标开只读笔记区（enote- 前缀类名，隐藏规则和画布一致）；
+     正文里的 x-page 页面嵌入块（iframe.note-page-frame）src 是内部记号
+     canvas-page:页路径[?scene=状态]，按记号从页面池挂 srcdoc，和页卡同一套垫片；
      旧格式没有 scene.notes，查看器照常工作。
      约定：下面的查看器脚本字符串里不用反引号和插值（为了能放进本文件的模板字符串），
      也不出现字面的脚本收尾标签（文档里的收尾标签都拆成字符串拼接）。
@@ -860,6 +862,39 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   border: 1px solid rgba(31,31,31,0.14);
   border-radius: var(--radius-sm);
   background: #fff;
+}
+/* x-page 页面嵌入：导出时渲染好的只读块（标题条 + 按页面比例缩放的 iframe）。
+   iframe 的 src 是内部记号（canvas-page:页路径[?scene=状态]），查看器按记号从页面池
+   挂 srcdoc，和页卡同一套（参数垫片 + canvas=1）；嵌入块静置只读、不接鼠标，
+   要体验交互去画布上那张卡。页面没拼进文件时占位说明替代 iframe */
+.enote-body .note-md .note-page {
+  margin: 10px 0;
+  border: 1px solid rgba(31,31,31,0.14);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  overflow: hidden;
+}
+.enote-body .note-md .note-page-head {
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: rgba(31,31,31,0.72);
+  background: rgba(31,31,31,0.05);
+  border-bottom: 1px solid rgba(31,31,31,0.1);
+}
+.enote-body .note-md .note-page-body { position: relative; overflow: hidden; }
+.enote-body .note-md .note-page-frame {
+  display: block;
+  border: 0;
+  background: #fff;
+  pointer-events: none;
+}
+.enote-body .note-md .note-page-missing {
+  padding: 12px 10px;
+  font-size: 13px;
+  line-height: 20px;
+  color: #595959;
 }`;
 
   /* ═══ 查看器脚本（原样进导出文件）═══
@@ -1518,10 +1553,12 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     notePanelBody.innerHTML = '';
   }
   /* srcdoc iframe 高度自适应：load 后读内容高度（allow-same-origin 下读得到，
-     读不到就用 260px、框内滚动）。iframe 没有 allow-scripts，片段里的脚本不会执行 */
+     读不到就用 260px、框内滚动）。iframe 没有 allow-scripts，片段里的脚本不会执行。
+     x-page 页面嵌入块（note-page-frame）不在此列：它的高度按页面比例算，见 mountNotePages */
   function syncNoteFrames() {
     var list = notePanelBody.querySelectorAll('iframe');
     Array.prototype.forEach.call(list, function (f) {
+      if (f.classList.contains('note-page-frame')) return;
       var fit = function () {
         var h = 0;
         try {
@@ -1534,6 +1571,51 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
         if (f.contentDocument && f.contentDocument.readyState === 'complete') fit();
         else f.addEventListener('load', fit);
       } catch (err) { f.addEventListener('load', fit); }
+    });
+  }
+  /* ===== x-page 页面嵌入：笔记区里的 iframe.note-page-frame =====
+     src 是导出时写好的内部记号 canvas-page:页路径[?scene=状态]（资源/画布-导出.js 渲染
+     笔记正文时生成；只有清单里的页面才有尺寸、才会走到 iframe 这一步）。按记号里的
+     页路径从页面池（scene.pages）取打包好的模板挂 srcdoc——和页卡 iframe 完全同一套：
+     @@CANVAS_PARAMS@@ 占位符换成 "?canvas=1[&参数]"（参数垫片让页面读到 scene，
+     canvas=1 激活画布桥；这里没有页卡可换，页面里的跳转消息会被忽略）。
+     页面不在页面池（没打进文件）时不加载任何地址，占位说明替代 iframe。
+     挂上后按 data-w / data-h（页面尺寸）把 iframe 等比缩到笔记区宽度、撑出外框高度 */
+  var NOTE_PAGE_MARK = 'canvas-page:';
+  function mountNotePages() {
+    var list = notePanelBody.querySelectorAll('iframe.note-page-frame');
+    Array.prototype.forEach.call(list, function (f) {
+      if (f._npMounted) return;
+      var src = f.getAttribute('data-np-src') || f.getAttribute('src') || '';
+      if (src.indexOf(NOTE_PAGE_MARK) !== 0) return;
+      f._npMounted = true;
+      var rest = src.slice(NOTE_PAGE_MARK.length);
+      var q = rest.indexOf('?');
+      var pagePath = q >= 0 ? rest.slice(0, q) : rest;
+      var query = q >= 0 ? rest.slice(q + 1) : '';
+      var entry = (scene.pages || {})[pagePath];
+      if (!entry || !entry.html) {
+        var miss = document.createElement('div');
+        miss.className = 'note-page-missing';
+        miss.textContent = String(T.notePageMiss || '这个页面没有拼进导出文件') + '：' + rest;
+        if (f.parentNode) f.parentNode.replaceChild(miss, f);
+        return;
+      }
+      f.removeAttribute('src');
+      var qstr = query ? ('?canvas=1&' + query) : '?canvas=1';
+      var qEsc = JSON.stringify(qstr).slice(1, -1);
+      f.srcdoc = entry.html.replace(PARAM_TOKEN, function () { return qEsc; });
+      var w = Number(f.getAttribute('data-w'));
+      var h = Number(f.getAttribute('data-h'));
+      var box = f.parentElement;
+      if (box && w > 0 && h > 0) {
+        f.style.width = w + 'px';
+        f.style.height = h + 'px';
+        var avail = box.clientWidth || 0;
+        var scale = avail > 0 ? avail / w : 1;
+        f.style.transform = 'scale(' + scale + ')';
+        box.style.height = Math.round(h * scale) + 'px';
+      }
     });
   }
   /* 「卡片 + 笔记区」带进视野（参照实时画布 画布-笔记.js 的 ensurePanelVisible）：
@@ -1573,11 +1655,14 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     var c = item.card;
     noteOpen = item;
     /* 头部文字用 textContent 写（清单文字不拼进 HTML）；正文是导出时渲染好的
-       HTML 字符串（渲染器已把白名单之外的 HTML 全部转义） */
+       HTML 字符串（渲染器已把白名单之外的 HTML 全部转义）。x-page 嵌入块的内部记号
+       先从 src 挪到 data-np-src 再 innerHTML：浏览器不给 src="canvas-page:…" 起一次
+       徒劳的导航，挂 srcdoc 由 mountNotePages 统一做 */
     notePanelCrumb.textContent = item.entry.path || item.entry.name || '';
     notePanelName.textContent = item.entry.name || '';
     notePanelKey.textContent = String(T.noteKeyLine || '组件标识：{key}').split('{key}').join(String(item.entry.key || ''));
-    notePanelBody.innerHTML = '<div class="note-md">' + String(item.entry.html || '') + '</div>';
+    var bodyHtml = String(item.entry.html || '').split('src="' + NOTE_PAGE_MARK).join('data-np-src="' + NOTE_PAGE_MARK);
+    notePanelBody.innerHTML = '<div class="note-md">' + bodyHtml + '</div>';
     notePanel.style.left = (c.x + c.w) + 'px';
     notePanel.style.top = c.y + 'px';
     notePanel.style.width = NOTE_PANEL_W + 'px';
@@ -1585,6 +1670,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
     notePanel.hidden = false;
     notePanelBody.scrollTop = 0;
     syncNoteFrames();
+    mountNotePages();
     ensureNoteVisible(item);
   }
   buildNotePanel();
