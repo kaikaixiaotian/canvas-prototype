@@ -12,10 +12,12 @@
    模型（和原来声明页的节点同形状，拼页面的属性面板不用改）：
      元素  { 源: <元素序号>, 标签 | 组件, 类, 样式, 备注, 属性: { … }, 子级: [ … ] }
      文字  { 源: "<元素序号>.<段序号>", 文本: "…" }（一段去掉首尾空白的直接文字；只有空白的段不成节点）
-     def   { 根（body 元素）, 名称（html[data-page-name]）, 尺寸（html[data-page-size]）, 状态表（html[data-page-states]） }
+     def   { 根（body 元素）, 名称（html[data-page-name]）, 尺寸（html[data-page-size]）, 状态表（html[data-page-states]）,
+             数据块?（{ id: { 值 } }，2.4：<script type="application/json" id="…"> 数据块的 JSON；页面里有数据块才有这一项） }
      子级按源码顺序；slot 子元素也在子级里（属性里带 slot），不另做插槽树。
      拼页面新加的节点没有 源；加内容 / 删除 / 挪动这些结构改动，差异 记成 删除 / 拼装 两种改动，应用 时老块原文本整段搬、新块按 生成 写。
-   def 是纯数据（JSON 来回不变），撤销 / 重做直接存它。 */
+     数据块里的改动（2.4）记成 { 类型: "数据块", 块, 值, 细目, 对应 }，应用 时只换 <script> 和 </script> 之间的内容（见 数据差异 / 数据块一处）。
+     def 是纯数据（JSON 来回不变），撤销 / 重做直接存它。 */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./页面分词.js"));
   else root.页面补丁 = factory(root.页面分词);
@@ -142,6 +144,16 @@
       if (e.属性["data-state"] === undefined) return;
       状态.push({ 序号: i, 名称: e.属性["data-state"], 标题: 标题表[e.属性["data-state"]] || e.属性["data-state"] });
     });
+    /* 数据块（2.4）：<script type="application/json" id="…">，套件里 x-table / x-steps / x-desc / x-tabs 的内容放在这里。
+       script 不进节点树（原样留着），数据块单独记在 def.数据块：{ id: { 值: 解析出来的 JSON } }；
+       解析不了的是 { 错误: 原因 }——拼页面照实显示，但不让改（改了也写不回去）。页面里没有数据块就不写这一项，def 和以前一字不差 */
+    const 块 = {};
+    let 有块 = false;
+    doc.数据块.forEach((rec, id) => {
+      有块 = true;
+      块[id] = rec.ok ? { 值: rec.数据 } : { 错误: "不是合法 JSON：" + String(rec.错误 || "") };
+    });
+    if (有块) def.数据块 = 块;
     return { ok: true, 错误: "", 结构问题: [], def, 状态 };
   }
 
@@ -175,7 +187,8 @@
        { 类型: "删除", 元素 }                 这个元素（连子树）删掉
        { 类型: "拼装", 父, 后, 前, 序, 节点?, 移? }
          在父元素的子级第 序 个位置放一块：节点 = 新加的子树（整段生成），移 = 要挪过来的老节点的 源（原文本整段搬）；
-         后 / 前 = 新顺序里前后紧挨着的不动的兄弟的 源（元素是序号，文字是 "序号.段"），没有就 null——应用时按它们定位 */
+         后 / 前 = 新顺序里前后紧挨着的不动的兄弟的 源（元素是序号，文字是 "序号.段"），没有就 null——应用时按它们定位
+     数据块里的改动（2.4）：{ 类型: "数据块", 块: id, 值, 原值, 细目, 对应 }，见 数据差异 */
   function 属性改动(n, 名, 原值, 新值) {
     let v = 新值 === undefined || 新值 === null || 新值 === "" ? null : String(新值);
     if (布尔属性.has(名) && v === "false") v = null;             /* HTML 布尔属性没有「写成 false」这回事 */
@@ -279,8 +292,106 @@
       if (!同(原def.尺寸, def.尺寸)) ops.push({ 类型: "页面", 名: "尺寸", 原值: 原def.尺寸 || "", 值: def.尺寸 || "" });
       if (!同(原def.状态表, def.状态表)) ops.push({ 类型: "页面", 名: "状态表", 原值: 原def.状态表 || "", 值: def.状态表 || "" });
       结构差异(原def, def).forEach((op) => ops.push(op));
+      数据差异(原def, def).forEach((op) => ops.push(op));
     }
     return ops;
+  }
+
+  /* ——————————————— 数据块的差异（2.4） ———————————————
+     def.数据块 里每一块整体比（JSON 文本）；变了就出一条
+       { 类型: "数据块", 块: id, 值: 改后的整个值, 原值, 细目, 对应 }
+     细目 = 逐项的变化 [{ 路径: "rows.2.name", 原值, 新值 }]（原值 null = 原来没有这一项；新值 null = 删掉了），路径按改后的下标写，
+       改动日志按它一条一格地记；对应 = 顺序或个数变了的数组「改前下标 → 改后下标」，日志里旧条目的下标按它换算（见 本地服务.js 的 记改动）。
+     数组先按内容找最长公共子序列配对（没动的项），剩下的里面改过某几格的项按「相同字段过半」再配一次——挪了位置、改了一格都还认得出是同一项 */
+  const 是普通对象 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const 路径拼 = (前, 段) => (前 === "" ? String(段) : 前 + "." + 段);
+  function 数据差异(原def, def) {
+    const 老 = (原def && 原def.数据块) || {}, 新 = (def && def.数据块) || {}, ops = [];
+    new Set(Object.keys(老).concat(Object.keys(新))).forEach((id) => {
+      const a = 老[id], b = 新[id];
+      if (!a || !b || a.错误 !== undefined || b.错误 !== undefined || a.值 === undefined) return;   /* 读不出来的块不比 */
+      if (JSON.stringify(a.值) === JSON.stringify(b.值)) return;
+      const 细目 = [], 对应 = {};
+      比值(a.值, b.值, "", 细目, 对应);
+      ops.push({ 类型: "数据块", 块: id, 值: b.值, 原值: a.值, 细目, 对应 });
+    });
+    return ops;
+  }
+  function 比值(老, 新, 路, 出, 对应) {
+    if (JSON.stringify(老) === JSON.stringify(新)) return;
+    if (是普通对象(老) && 是普通对象(新)) {
+      new Set(Object.keys(老).concat(Object.keys(新))).forEach((k) => 比值(老[k], 新[k], 路径拼(路, k), 出, 对应));
+      return;
+    }
+    if (Array.isArray(老) && Array.isArray(新)) {
+      const 配 = 数组配对(老, 新);
+      老.forEach((项, i) => {
+        const j = 配.老到新.get(i);
+        if (j !== undefined) 比值(项, 新[j], 路径拼(路, j), 出, 对应);
+      });
+      const 变了 = 老.length !== 新.length || 新.some((项, j) => 配.新到老.get(j) !== j);
+      if (变了) {
+        const 表 = {};
+        配.老到新.forEach((j, i) => { 表[i] = j; });
+        对应[路] = 表;
+      }
+      新.forEach((项, j) => { if (配.新到老.get(j) === undefined) 列叶子(项, 路径拼(路, j), null, 出); });
+      return;
+    }
+    出.push({ 路径: 路, 原值: 老 === undefined ? null : 老, 新值: 新 === undefined ? null : 新 });
+  }
+  /* 新加的项：它里面的每个值各记一条（原值 null） */
+  function 列叶子(值, 路, 原, 出) {
+    if (是普通对象(值)) { Object.keys(值).forEach((k) => 列叶子(值[k], 路径拼(路, k), 原, 出)); return; }
+    if (Array.isArray(值)) { 值.forEach((项, i) => 列叶子(项, 路径拼(路, i), 原, 出)); return; }
+    出.push({ 路径: 路, 原值: 原, 新值: 值 === undefined ? null : 值 });
+  }
+  /* 两个字段的像不像：一样是 1；都是文字时看相邻两字的重叠（「李四」和「李四四」0.67，「李四」和「王五」0）；别的不像 */
+  function 字段相似(a, b) {
+    if (JSON.stringify(a) === JSON.stringify(b)) return 1;
+    if (typeof a !== "string" || typeof b !== "string") return 0;
+    const x = [], y = [], ca = Array.from(a), cb = Array.from(b);
+    for (let i = 0; i + 1 < ca.length; i += 1) x.push(ca[i] + ca[i + 1]);
+    for (let i = 0; i + 1 < cb.length; i += 1) y.push(cb[i] + cb[i + 1]);
+    if (!x.length || !y.length) return 0;
+    let 同 = 0;
+    y.forEach((g) => { if (x.indexOf(g) >= 0) 同 += 1; });
+    return 2 * 同 / (x.length + y.length);
+  }
+  /* 两项的像不像：各字段的相似度取平均。两边都是空（"" / null / 没写）的字段不算数——
+     两行碰巧都有一格空着不算像，否则「删了一行、另加一行」会被当成「改了一行」 */
+  function 相似度(a, b) {
+    if (!是普通对象(a) || !是普通对象(b)) return 0;
+    const 键 = new Set(Object.keys(a).concat(Object.keys(b)));
+    let 和 = 0, 数 = 0;
+    键.forEach((k) => {
+      const 空 = (v) => v === "" || v === null || v === undefined;
+      if (空(a[k]) && 空(b[k])) return;
+      和 += 字段相似(a[k], b[k]);
+      数 += 1;
+    });
+    return 数 ? 和 / 数 : 0;
+  }
+  function 数组配对(老, 新) {
+    const a = 老.map((v) => JSON.stringify(v)), b = 新.map((v) => JSON.stringify(v)), n = a.length, m = b.length;
+    /* 最长公共子序列（按项的内容比），表长 n+1 × m+1 */
+    const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i -= 1) for (let j = m - 1; j >= 0; j -= 1) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const 老到新 = new Map(), 新到老 = new Map();
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) { 老到新.set(i, j); 新到老.set(j, i); i += 1; j += 1; }
+      else if (L[i + 1][j] >= L[i][j + 1]) i += 1;
+      else j += 1;
+    }
+    const 余老 = [], 余新 = [];
+    for (let x = 0; x < n; x += 1) if (!老到新.has(x)) 余老.push(x);
+    for (let y = 0; y < m; y += 1) if (!新到老.has(y)) 余新.push(y);
+    const 候选 = [];
+    余老.forEach((x) => 余新.forEach((y) => { const s = 相似度(老[x], 新[y]); if (s >= 0.5) 候选.push({ x, y, s }); }));
+    候选.sort((p, q) => q.s - p.s || Math.abs(p.x - p.y) - Math.abs(q.x - q.y) || p.x - q.x || p.y - q.y);
+    候选.forEach((c) => { if (!老到新.has(c.x) && !新到老.has(c.y)) { 老到新.set(c.x, c.y); 新到老.set(c.y, c.x); } });
+    return { 老到新, 新到老 };
   }
 
   /* ——————————————— 应用：按改动列表打补丁 ——————————————— */
@@ -660,6 +771,51 @@
     });
     return 改;
   }
+  /* 数据块的内容整个换掉：只动 <script …> 和 </script> 之间的内容，别处一个字节不碰。
+     写法跟着原块走——原来多行（第一项另起一行、有缩进）就还多行，每行缩进 = 原来收尾行的缩进，缩进单位取第一项比收尾行多出来的那一段；
+     原来压成一行的还写一行（紧凑写法）。换行符跟原文（CRLF / LF）。
+     多行的排法按套件用法示例的习惯（写JSON）：短的数组（≤ 60 字符）写一行，别的一个元素一行；
+     对象里都是字符串 / 数字这种值、整行不超过 160 字符的写一行（表格的一行、一个列定义），别的属性一个一行 */
+  function 一行(v) {
+    if (Array.isArray(v)) return "[" + v.map(一行).join(", ") + "]";
+    if (是普通对象(v)) {
+      const 键 = Object.keys(v);
+      return 键.length ? "{ " + 键.map((k) => JSON.stringify(k) + ": " + 一行(v[k])).join(", ") + " }" : "{}";
+    }
+    return JSON.stringify(v);
+  }
+  function 写JSON(v, 单位, 缩进) {
+    if (!是普通对象(v) && !Array.isArray(v)) return JSON.stringify(v);
+    const 紧 = 一行(v);
+    if (Array.isArray(v)) {
+      if (紧.length <= 60) return 紧;
+      const 内 = 缩进 + 单位;
+      return "[\n" + 内 + v.map((x) => 写JSON(x, 单位, 内)).join(",\n" + 内) + "\n" + 缩进 + "]";
+    }
+    const 键 = Object.keys(v);
+    const 都是值 = 键.every((k) => { const x = v[k]; return x === null || typeof x !== "object"; });
+    if (紧.length <= 60 || (都是值 && 紧.length <= 160)) return 紧;
+    const 内 = 缩进 + 单位;
+    return "{\n" + 内 + 键.map((k) => JSON.stringify(k) + ": " + 写JSON(v[k], 单位, 内)).join(",\n" + 内) + "\n" + 缩进 + "}";
+  }
+  function 数据块一处(ctx, op) {
+    const id = String(op.块), rec = ctx.doc.数据块.get(id);
+    if (!rec) throw new Error("页面里没有 id 为「" + id + "」的数据块");
+    const 原 = String(rec.内容), 换 = 换行符(原);
+    /* 内容 = 前导空白 + 正文 + 尾随空白：前导、尾随原样留着（<script> 后面换不换行、</script> 前面缩进多少都跟着原块走） */
+    const 前导 = (原.match(/^\s*/) || [""])[0], 尾随 = (原.match(/\s*$/) || [""])[0];
+    const 核心 = 原.slice(前导.length, 原.length - 尾随.length);
+    const 行 = 核心.split(/\r?\n/);
+    let 文本 = 一行(op.值);
+    if (行.length >= 2) {
+      /* 多行写法：收尾那一行（} 或 ]）的缩进就是正文的基准缩进；缩进单位 = 第一项比它多出来的那一段，看不出来按 2 个空格（Tab 缩进按 1 个 Tab） */
+      const 尾缩 = (行[行.length - 1].match(/^[ \t]*/) || [""])[0], 首缩 = (行[1].match(/^[ \t]*/) || [""])[0];
+      const 单位 = 首缩.length > 尾缩.length && 首缩.slice(0, 尾缩.length) === 尾缩 ? 首缩.slice(尾缩.length) : (首缩.charAt(0) === "\t" ? "\t" : "  ");
+      文本 = 写JSON(op.值, 单位, 尾缩).split("\n").join(换);
+    }
+    const el = rec.元素;
+    return [{ 起点: el.头终点, 终点: el.尾起点, 文本: 前导 + 文本 + 尾随 }];
+  }
   function 应用(源码, ops) {
     源码 = String(源码 || "");
     let doc;
@@ -667,10 +823,11 @@
     const ctx = { 源码, doc };
     const 改 = [], 回退 = [], 错误 = [];
     /* 按元素归组：同一个元素的改动一起定位（样式合并成一次），回退重写子树时也是按元素 */
-    const 组 = {}, 顺序 = [], 页面组 = [], 拼装 = [], 删元素 = [], 删文字 = [];
+    const 组 = {}, 顺序 = [], 页面组 = [], 数据块组 = [], 拼装 = [], 删元素 = [], 删文字 = [];
     (ops || []).forEach((op) => {
       if (!op || typeof op !== "object") return;
       if (op.类型 === "页面") { 页面组.push(op); return; }
+      if (op.类型 === "数据块") { 数据块组.push(op); return; }
       if (op.类型 === "拼装") { 拼装.push(op); return; }
       if (op.类型 === "删除") { (op.段 === undefined ? 删元素 : 删文字).push(op); return; }
       const k = String(op.元素);
@@ -680,6 +837,9 @@
     if (页面组.length) {
       try { 改.push.apply(改, 页面多处(ctx, 页面组)); } catch (err) { 错误.push("页面：" + String(err && err.message || err)); }
     }
+    数据块组.forEach((op) => {
+      try { 改.push.apply(改, 数据块一处(ctx, op)); } catch (err) { 错误.push("数据块：" + String(err && err.message || err)); }
+    });
     for (const k of 顺序) {
       const el = ctx.doc.元素[Number(k)], list = 组[k];
       try {
@@ -869,6 +1029,7 @@
       const 现 = html ? html.属性[字段 === "页面尺寸" ? "data-page-size" : 字段 === "页面状态表" ? "data-page-states" : "data-page-name"] : undefined;
       return 现 === 要 ? { 状态: "生效", 现值: 现 || "" } : { 状态: "被覆盖", 现值: 现 || "" };
     }
+    if (String(条目.标识 || "").indexOf("数据块:") === 0) return 核对数据(doc, 条目);
     const el = 找元素(doc, 条目.标识);
     if (!el) return { 状态: "找不到", 现值: "", 说明: "页面上找不到这个元素" };
     /* 用户加进来的块：还在页面上就算生效（里面的内容另有各字段的记录） */
@@ -897,6 +1058,47 @@
     return a === b ? { 状态: "生效", 现值: 现 } : { 状态: "被覆盖", 现值: 现 };
   }
 
+  /* 数据块里的改动（2.4）：标识 "数据块:<id>"，字段 "数据:<路径>"（路径按 . 分段，数组那一段是下标）。
+     现值 = 这一块 JSON 里这个路径上的值。对不上、或下标已经越界时，在同个数组的其它下标里再找一遍（最多试两万处）：
+     找到一样值的算生效——用户自己在拼页面里挪了行，旧条目的下标由服务端按 对应 换算过，这里是兜底（别处重排了数组）。
+     返回 { 状态, 现值, 说明 } */
+  const 未找到 = Symbol("未找到");
+  function 取路径值(值, 段) {
+    let v = 值;
+    for (const s of 段) {
+      if (v === null || v === undefined) return 未找到;
+      if (Array.isArray(v)) { const k = Number(s); if (!Number.isInteger(k) || k < 0 || k >= v.length) return 未找到; v = v[k]; }
+      else if (typeof v === "object") { if (!(s in v)) return 未找到; v = v[s]; }
+      else return 未找到;
+    }
+    return v;
+  }
+  function 值文本(v) { return v === null || v === undefined ? "" : (typeof v === "string" ? v.trim() : JSON.stringify(v)); }
+  function 核对数据(doc, 条目) {
+    const id = String(条目.标识).slice(4), rec = doc.数据块.get(id);
+    if (!rec || !rec.ok) return { 状态: "找不到", 现值: "", 说明: rec ? "数据块 " + id + " 现在不是合法 JSON" : "页面里没有 id 为 " + id + " 的数据块" };
+    const 段 = String(条目.字段).slice(3).split(".");
+    const 要 = 值文本(条目.新值);
+    const 现 = 取路径值(rec.数据, 段);
+    if (现 !== 未找到 && 值文本(现) === 要) return { 状态: "生效", 现值: 现 };
+    if (要 === "") return 现 === 未找到 ? { 状态: "找不到", 现值: "", 说明: "数据里的这一项不在了" } : { 状态: "被覆盖", 现值: 现 };   /* 空值不去别处找：空格子到处都是 */
+    let 挪到 = null, 试 = 0;
+    (function 找(容器, i, 前) {
+      if (挪到 || 试 > 20000) return;
+      if (i === 段.length) { 试 += 1; if (值文本(容器) === 要) 挪到 = 前; return; }
+      const s = 段[i];
+      if (Array.isArray(容器)) {
+        const k = Number(s);
+        if (Number.isInteger(k) && k >= 0 && k < 容器.length) 找(容器[k], i + 1, 前.concat([k]));
+        for (let j = 0; j < 容器.length && !挪到; j += 1) { if (j === k) continue; 找(容器[j], i + 1, 前.concat([j])); }
+      } else if (容器 && typeof 容器 === "object" && s in 容器) 找(容器[s], i + 1, 前.concat([s]));
+    })(rec.数据, 0, []);
+    if (挪到) return { 状态: "生效", 现值: 条目.新值, 说明: "挪到了 " + 挪到.join(".") };
+    return 现 === 未找到
+      ? { 状态: "找不到", 现值: "", 说明: "数据里的这一项不在了" }
+      : { 状态: "被覆盖", 现值: 现 };
+  }
+
   /* ——————————————— 改动日志文件（项目根 页面改动.js） ——————————————— */
   function 日志头() {
     return "/* 页面改动：拼页面每次保存自动记下来的（文件、元素、字段、原值、新值），verify 会核对这些改动还在不在，被覆盖就报错。\n" +
@@ -918,5 +1120,5 @@
     } catch (err) { return null; }
   }
 
-  return { 布尔属性, 建模, 索引节点, 路径表, 差异, 应用, 结构问题, 序列化, 生成, 预览, 路径, 标识, 找元素, 路径取序号, 核对, 日志文本, 读日志, 样式声明区间, 解析样式, 编码文本, 编码属性值, 核心区间, 解码实体: 分词.解码实体 };
+  return { 布尔属性, 建模, 索引节点, 路径表, 差异, 应用, 结构问题, 序列化, 生成, 预览, 路径, 标识, 找元素, 路径取序号, 核对, 核对数据, 取路径值, 日志文本, 读日志, 样式声明区间, 解析样式, 编码文本, 编码属性值, 核心区间, 解码实体: 分词.解码实体 };
 });

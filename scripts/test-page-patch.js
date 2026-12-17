@@ -556,6 +556,77 @@ check("转发：CLI new-page 的骨架和拼页面新建用的是同一份", 模
   check("存量页面 " + 页们.length + " 个：改一段文字只动那几个字、预览标记不破坏结构（" + 一致 + " 个通过，" + 结构坏 + " 个本来就有结构问题）", 失败.length === 0, 失败.slice(0, 4).join("；"));
 }
 
+/* ———— 2.4 数据块（x-table 这类组件的内容）———— */
+(function 数据块用例() {
+  const 块 = (体) => '<!doctype html>\n<html>\n<body>\n  <x-table src="#t"></x-table>\n  <script type="application/json" id="t">\n' + 体 + '</script>\n  <script type="application/json" id="坏">\n  { 不是 json\n  </script>\n</body>\n</html>\n';
+  const 多行 = "  {\n    \"columns\": [\n      { \"title\": \"姓名\", \"key\": \"name\" },\n      { \"title\": \"状态\", \"key\": \"state\" }\n    ],\n    \"rows\": [\n      { \"name\": \"张三\", \"state\": \"<span class=\\\"tag\\\">待审</span>\" },\n      { \"name\": \"李四\", \"state\": \"\" }\n    ]\n  }\n  ";
+  const 源 = 块(多行);
+  const m = 补丁.建模(源, {});
+  check("建模：数据块记在 def.数据块（值 = 解析出来的 JSON），读不出来的块带 错误；没数据块的页面没有这一项", m.ok && JSON.stringify(m.def.数据块.t) === JSON.stringify({ 值: JSON.parse(多行) }) && /不是合法 JSON/.test(m.def.数据块.坏.错误) && 补丁.建模("<html><body><p>x</p></body></html>", {}).def.数据块 === undefined, JSON.stringify(m.def.数据块));
+  check("没改就没有差异", 补丁.差异(m.def, clone(m.def)).length === 0);
+
+  /* 只改一格：文件里只动那一处，写法（一行一个列定义 / 一行一项、缩进、收尾）一字不差 */
+  const d1 = clone(m.def);
+  d1.数据块.t.值.rows[0].state = "<span class=\"tag\">已审</span>";
+  const ops1 = 补丁.差异(m.def, d1);
+  const out1 = 补丁.应用(源, ops1);
+  check("改一格：差异只有一条「数据块」（带细目），应用后只换了那一格的几个字，其余字节不变", ops1.length === 1 && ops1[0].类型 === "数据块" && ops1[0].块 === "t" && JSON.stringify(ops1[0].细目) === JSON.stringify([{ 路径: "rows.0.state", 原值: "<span class=\"tag\">待审</span>", 新值: "<span class=\"tag\">已审</span>" }]) && JSON.stringify(ops1[0].对应) === "{}" &&
+    out1.ok && out1.文本 === 源.replace("待审", "已审") && out1.文本.split("\n").length === 源.split("\n").length, JSON.stringify(ops1) + "\n" + 中间差异(源, out1.文本).旧 + " → " + 中间差异(源, out1.文本).新);
+
+  /* 加一行 + 删一行 + 改一行里的一格：细目按改后的下标，对应 记「改前 → 改后」；加的项里每个值各一条（原值空） */
+  const d2 = clone(d1);
+  d2.数据块.t.值.rows.splice(1, 1);                                     /* 删掉李四 */
+  d2.数据块.t.值.rows.push({ name: "王五", state: "" });               /* 加王五 */
+  const ops2 = 补丁.差异(m.def, d2), op2 = ops2[0];
+  check("增删行：细目按改后的下标写，对应 记数组的「改前下标 → 改后下标」", ops2.length === 1 && JSON.stringify(op2.对应) === JSON.stringify({ rows: { 0: 0 } }) &&
+    JSON.stringify(op2.细目) === JSON.stringify([{ 路径: "rows.0.state", 原值: "<span class=\"tag\">待审</span>", 新值: "<span class=\"tag\">已审</span>" }, { 路径: "rows.1.name", 原值: null, 新值: "王五" }, { 路径: "rows.1.state", 原值: null, 新值: "" }]), JSON.stringify(op2.细目) + " " + JSON.stringify(op2.对应));
+  const out2 = 补丁.应用(源, ops2);
+  check("增删行：写回的数据块还是原来的写法（一行一项、缩进不变），别处不变", out2.ok && out2.文本.includes("    \"rows\": [\n      { \"name\": \"张三\", \"state\": \"<span class=\\\"tag\\\">已审</span>\" },\n      { \"name\": \"王五\", \"state\": \"\" }\n    ]\n  }\n  ") && out2.文本.startsWith(源.slice(0, 源.indexOf("<script"))), out2.文本.slice(0, 420));
+  check("挪了行还认得出是同一项：改了一格又上移，细目记成「改」而不是「删 + 加」", (() => {
+    const d = clone(m.def);
+    d.数据块.t.值.rows[1].name = "李四四";
+    d.数据块.t.值.rows.unshift(d.数据块.t.值.rows.pop());
+    const op = 补丁.差异(m.def, d)[0];
+    return JSON.stringify(op.对应) === JSON.stringify({ rows: { 0: 1, 1: 0 } }) && op.细目.length === 1 && op.细目[0].路径 === "rows.0.name" && op.细目[0].原值 === "李四" && op.细目[0].新值 === "李四四";
+  })(), "");
+
+  /* 压成一行的数据块：还写一行；CRLF 文件换行符跟着走 */
+  const 单行 = 块('[{ "title": "甲" }, { "title": "乙" }]'), m3 = 补丁.建模(单行, {});
+  const d3 = clone(m3.def);
+  d3.数据块.t.值[1].title = "丙";
+  const out3 = 补丁.应用(单行, 补丁.差异(m3.def, d3));
+  const 紧凑 = 块('[{"title":"甲"},{"title":"乙"}]'), m35 = 补丁.建模(紧凑, {});
+  const d35 = clone(m35.def);
+  d35.数据块.t.值[1].title = "丙";
+  const out35 = 补丁.应用(紧凑, 补丁.差异(m35.def, d35));
+  const cr = 块(多行.replace(/\n/g, "\r\n")).replace(/\n/g, "\r\n"), m4 = 补丁.建模(cr, {});
+  const d4 = clone(m4.def);
+  d4.数据块.t.值.columns[0].title = "名字";
+  const out4 = 补丁.应用(cr, 补丁.差异(m4.def, d4));
+  check("压成一行的数据块改完还写一行（</script> 前后原来不换行就还不换行）；CRLF 文件里换行符不变、没混进 LF", out3.ok && out3.文本.includes('<script type="application/json" id="t">\n[{ "title": "甲" }, { "title": "丙" }]</script>') &&
+    out35.ok && out35.文本.includes('id="t">\n[{ "title": "甲" }, { "title": "丙" }]</script>') && out4.ok && out4.错误 === "" && /名字/.test(out4.文本) && !/(?<!\r)\n/.test(out4.文本), (out3.错误 || "") + " / " + (out35.错误 || "") + " / " + (out4.错误 || "") + " / " + JSON.stringify(out4.文本.slice(40, 140)));
+  check("数据块在文件里找不到了：报错不写（不静默）", 补丁.应用(源.replace('id="t"', 'id="tt"'), ops1).ok === false && /数据块/.test(补丁.应用(源.replace('id="t"', 'id="tt"'), ops1).错误));
+  check("读不出来的数据块不出差异（拼页面也不让改）", (() => { const d = clone(m.def); d.数据块.坏.值 = { a: 1 }; return !补丁.差异(m.def, d).some((o) => o.类型 === "数据块" && o.块 === "坏"); })());
+
+  /* 核对（改动日志的口径） */
+  const 条 = (字段, 新值) => ({ 标识: "数据块:t", 字段, 新值 });
+  const 核 = (文本, e) => 补丁.核对(文本, e);
+  check("核对：这一格还是用户新改的值 → 生效；被别处改了 → 被覆盖；这一项没了 → 找不到", 核(out1.文本, 条("数据:rows.0.state", "<span class=\"tag\">已审</span>")).状态 === "生效" && 核(out1.文本, 条("数据:rows.0.state", "别的")).状态 === "被覆盖" && 核(out1.文本, 条("数据:rows.5.state", "x")).状态 === "找不到" && 核(out1.文本, 条("数据:rows.0.state", "")).状态 === "被覆盖", JSON.stringify([核(out1.文本, 条("数据:rows.0.state", "<span class=\"tag\">已审</span>")), 核(out1.文本, 条("数据:rows.5.state", "x"))]));
+  check("核对：这一项挪了位置（数组别处重排过）同个数组里还有这个值 → 生效并说明挪到哪", 核(out2.文本, 条("数据:rows.2.name", "王五")).状态 === "生效" && /挪到了 rows\.1\.name/.test(核(out2.文本, 条("数据:rows.2.name", "王五")).说明 || ""), JSON.stringify(核(out2.文本, 条("数据:rows.2.name", "王五"))));
+  check("核对：数据块本身没了 / 不是 JSON → 找不到并说明原因", 核(源.replace('id="t"', 'id="tt"'), 条("数据:rows.0.name", "x")).状态 === "找不到" && /数据块/.test(核(源.replace('id="t"', 'id="tt"'), 条("数据:rows.0.name", "x")).说明) && 核(out1.文本.replace('"name": "张三"', '"name": '), 条("数据:rows.0.name", "x")).状态 === "找不到" && /不是合法 JSON/.test(核(out1.文本.replace('"name": "张三"', '"name": '), 条("数据:rows.0.name", "x")).说明));
+  check("核对：数字、开关这类不是文字的值按文本比（120 和 \"120\" 算一样）", (() => {
+    const 源5 = 块('[{ "w": 120, "on": true }]'), m5 = 补丁.建模(源5, {}), d5 = clone(m5.def);
+    d5.数据块.t.值[0].w = 130;
+    const o = 补丁.应用(源5, 补丁.差异(m5.def, d5));
+    return 核(o.文本, { 标识: "数据块:t", 字段: "数据:0.w", 新值: "130" }).状态 === "生效" && 核(o.文本, { 标识: "数据块:t", 字段: "数据:0.w", 新值: "120" }).状态 === "被覆盖" && 核(o.文本, { 标识: "数据块:t", 字段: "数据:0.on", 新值: "true" }).状态 === "生效";
+  })(), "");
+  const 存量 = 读文件("assets/template/原型/示例-首页.html"), m6 = 补丁.建模(存量, {}), d6 = clone(m6.def);
+  d6.数据块.成员数据.值.columns[0].title = "成员（改）";
+  const out6 = 补丁.应用(存量, 补丁.差异(m6.def, d6));
+  const 回 = 补丁.建模(out6.文本, {}).def.数据块;
+  check("模板示例首页的数据块：改一个列标题后，文件里只有那一处变了，写法一字不差", out6.ok && out6.文本 === 存量.replace('"title": "成员", "key": "name"', '"title": "成员（改）", "key": "name"') && JSON.stringify(回.成员数据.值) === JSON.stringify(d6.数据块.成员数据.值), (中间差异(存量, out6.文本).前) + "：" + 中间差异(存量, out6.文本).旧 + " → " + 中间差异(存量, out6.文本).新);
+})();
+
 const failed = results.filter((r) => !r.ok);
 console.log("\n合计 " + results.length + " 条，通过 " + (results.length - failed.length) + "，失败 " + failed.length);
 process.exit(failed.length ? 1 : 0);

@@ -7,6 +7,9 @@
    2. 内容走插槽，参数走属性；重复的数据（表格的行、步骤条）放数据块——
       <script type="application/json" id="申请数据">[…]</script>，组件写 src="#申请数据" 引用；
    3. 颜色、字号、间距只用 令牌.css 的变量；参数只给档位和对齐方式，不收任意 CSS 值。
+   4. 组件里由参数或数据块生成的文字，元素上标 data-x-路径：值是 "@参数名"（这一段显示的是哪个参数）或 "rows.2.name" 这样的数据路径
+      （显示的是数据块里的哪一项）。拼页面的预览桥据此做到「点哪一格就选中哪一项」——不给不懂代码的人只看到一个 <x-table>；
+      页面运行时没有别的作用，项目自己的组件也可以照这个约定标。
    套件是引擎的一部分（资源/ 随 upgrade 更新），项目里不要改它；项目特有的组件照旧放 原型/组件/<分类>/<标签名>/。 */
 (function () {
   "use strict";
@@ -160,8 +163,8 @@
     S.mount(h,
       '<div class="x-page-head">' +
         '<div class="x-page-head__main">' +
-          '<slot name="title">' + (title ? '<h1 class="x-page-head__title">' + S.esc(title) + '</h1>' : '') + '</slot>' +
-          '<slot name="desc">' + (desc ? '<p class="x-page-head__desc">' + S.esc(desc) + '</p>' : '') + '</slot>' +
+          '<slot name="title">' + (title ? '<h1 class="x-page-head__title" data-x-路径="@title">' + S.esc(title) + '</h1>' : '') + '</slot>' +
+          '<slot name="desc">' + (desc ? '<p class="x-page-head__desc" data-x-路径="@desc">' + S.esc(desc) + '</p>' : '') + '</slot>' +
         '</div>' +
         '<div class="x-page-head__actions"><slot name="actions"></slot></div>' +
       '</div>');
@@ -180,7 +183,7 @@
   define("x-card", class extends HTMLElement { connectedCallback() { var h = this; S.ready(h, function () {
     var title = S.attr(h, "title");
     var head = title || S.hasSlot(h, "actions")
-      ? '<div class="card__head"><span class="card__title">' + S.esc(title) + '</span>' +
+      ? '<div class="card__head"><span class="card__title"' + (title ? ' data-x-路径="@title"' : '') + '>' + S.esc(title) + '</span>' +
         '<span class="x-card__actions"><slot name="actions"></slot></span></div>'
       : '';
     if (S.bool(h.getAttribute("compact"), false)) h.setAttribute("data-compact", "");
@@ -215,10 +218,10 @@
     if (span > 1) h.style.gridColumn = "span " + span;
     S.mount(h,
       '<div class="x-field">' +
-        (label ? '<label class="x-field__label">' + S.esc(label) +
+        (label ? '<label class="x-field__label" data-x-路径="@label">' + S.esc(label) +
           (S.bool(h.getAttribute("required"), false) ? '<em class="x-field__req" aria-hidden="true">*</em>' : '') + '</label>' : '') +
         '<div class="x-field__control"><slot></slot></div>' +
-        (hint ? '<p class="x-field__hint">' + S.esc(hint) + '</p>' : '') +
+        (hint ? '<p class="x-field__hint" data-x-路径="@hint">' + S.esc(hint) + '</p>' : '') +
       '</div>');
   }); } });
 
@@ -234,25 +237,26 @@
     var dl = h.firstChild;
     dl.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))";
     /* 每一行自己是「标签 | 值」的两列小栅格；标签列宽度相同，行与行之间自然对齐 */
-    function addRow(label, value) {
+    function addRow(label, value, i) {
       var row = h.ownerDocument.createElement("div");
       row.className = "x-desc__row";
       row.style.gridTemplateColumns = lw + "px minmax(0, 1fr)";
       row.innerHTML = "<dt></dt><dd></dd>";
       row.firstChild.textContent = label === undefined || label === null ? "" : label;
+      if (i !== undefined) { row.firstChild.setAttribute("data-x-路径", i + ".label"); row.lastChild.setAttribute("data-x-路径", i + ".value"); }
       row.lastChild.appendChild(value);
       dl.appendChild(row);
     }
     if (h.hasAttribute("src")) {
       var list = S.list(h, S.data(h));
       if (!list) return;
-      list.forEach(function (it) {
+      list.forEach(function (it, i) {
         var label = it && typeof it === "object" ? it.label : it;
         var value = it && typeof it === "object" ? it.value : "";
         var dd = h.ownerDocument.createElement("div");
         /* 值里可以写 HTML（标签、图标） */
         dd.innerHTML = value === undefined || value === null ? "" : String(value);
-        addRow(label, dd);
+        addRow(label, dd, i);
       });
       S.fillIcons(h);
       return;
@@ -272,9 +276,9 @@
     var hint = S.attr(h, "hint");
     h.innerHTML =
       '<div class="x-stat">' +
-        '<span class="x-stat__label">' + S.esc(S.attr(h, "label")) + '</span>' +
-        '<strong class="x-stat__value">' + S.esc(S.attr(h, "value")) + '</strong>' +
-        (hint ? '<span class="x-stat__hint">' + S.esc(hint) + '</span>' : '') +
+        '<span class="x-stat__label" data-x-路径="@label">' + S.esc(S.attr(h, "label")) + '</span>' +
+        '<strong class="x-stat__value" data-x-路径="@value">' + S.esc(S.attr(h, "value")) + '</strong>' +
+        (hint ? '<span class="x-stat__hint" data-x-路径="@hint">' + S.esc(hint) + '</span>' : '') +
       '</div>';
   }); } });
 
@@ -283,13 +287,13 @@
   define("x-steps", class extends HTMLElement { connectedCallback() { var h = this; S.ready(h, function () {
     var list = S.list(h, S.data(h));
     if (!list) return;
-    h.innerHTML = '<ol class="x-steps" data-direction="' + S.pick(h.getAttribute("direction"), ["horizontal", "vertical"], "vertical") + '">' + list.map(function (it) {
+    h.innerHTML = '<ol class="x-steps" data-direction="' + S.pick(h.getAttribute("direction"), ["horizontal", "vertical"], "vertical") + '">' + list.map(function (it, i) {
       it = it && typeof it === "object" ? it : { title: it };
       var state = S.pick(it.state, ["done", "current", "todo"], "todo");
-      return '<li class="x-steps__item is-' + state + '">' +
+      return '<li class="x-steps__item is-' + state + '" data-x-路径="' + i + '.state">' +
         '<span class="x-steps__dot" aria-hidden="true">' + (state === "done" ? '<i data-icon="check"></i>' : '') + '</span>' +
-        '<span class="x-steps__text"><strong class="x-steps__title">' + S.esc(it.title) + '</strong>' +
-        (it.desc ? '<span class="x-steps__desc">' + S.esc(it.desc) + '</span>' : '') + '</span>' +
+        '<span class="x-steps__text"><strong class="x-steps__title" data-x-路径="' + i + '.title">' + S.esc(it.title) + '</strong>' +
+        (it.desc ? '<span class="x-steps__desc" data-x-路径="' + i + '.desc">' + S.esc(it.desc) + '</span>' : '') + '</span>' +
       '</li>';
     }).join("") + '</ol>';
     S.fillIcons(h);
@@ -305,22 +309,23 @@
     if (!cols.length) { S.fail(h, "数据块里要有 columns（列）：{ \"columns\": [{ \"title\": \"姓名\", \"key\": \"name\" }], \"rows\": [] }"); return; }
     if (!rows.length) {
       h.innerHTML = '<div class="x-table-wrap"><div class="x-empty x-table__empty">' +
-        '<p class="x-empty__title">' + S.esc(S.attr(h, "empty", "暂无数据")) + '</p></div></div>';
+        '<p class="x-empty__title" data-x-路径="@empty">' + S.esc(S.attr(h, "empty", "暂无数据")) + '</p></div></div>';
       return;
     }
     h.innerHTML = '<div class="x-table-wrap"><table class="table x-table"><thead><tr>' +
-      cols.map(function (c) {
+      cols.map(function (c, i) {
         c = c && typeof c === "object" ? c : { key: String(c) };
         var st = [];
         if (c.width) st.push("width:" + S.num(c.width, 0) + "px");
         if (c.align) st.push("text-align:" + S.pick(c.align, ["left", "center", "right"], "left"));
-        return '<th' + (st.length ? ' style="' + st.join(";") + '"' : '') + '>' + S.esc(c.title || c.key || "") + '</th>';
+        return '<th' + (st.length ? ' style="' + st.join(";") + '"' : '') + ' data-x-路径="columns.' + i + '.title">' + S.esc(c.title || c.key || "") + '</th>';
       }).join("") + '</tr></thead><tbody>' +
-      rows.map(function (r) {
+      rows.map(function (r, ri) {
         r = r && typeof r === "object" ? r : {};
         return '<tr>' + cols.map(function (c) {
           var v = r[c.key];
-          return '<td' + (c.align ? ' style="text-align:' + S.pick(c.align, ["left", "center", "right"], "left") + '"' : '') + '>' +
+          return '<td' + (c.align ? ' style="text-align:' + S.pick(c.align, ["left", "center", "right"], "left") + '"' : '') +
+            ' data-x-路径="rows.' + ri + '.' + S.esc(c.key) + '">' +
             (v === undefined || v === null ? "" : v) + '</td>';
         }).join("") + '</tr>';
       }).join("") + '</tbody></table></div>';
@@ -332,9 +337,9 @@
     var desc = S.attr(h, "desc");
     S.mount(h,
       '<div class="x-empty">' +
-        '<i data-icon="' + S.esc(S.attr(h, "icon", "search")) + '" class="x-empty__icon"></i>' +
-        '<p class="x-empty__title">' + S.esc(S.attr(h, "title", "暂无数据")) + '</p>' +
-        (desc ? '<p class="x-empty__desc">' + S.esc(desc) + '</p>' : '') +
+        '<i data-icon="' + S.esc(S.attr(h, "icon", "search")) + '" class="x-empty__icon" data-x-路径="@icon"></i>' +
+        '<p class="x-empty__title" data-x-路径="@title">' + S.esc(S.attr(h, "title", "暂无数据")) + '</p>' +
+        (desc ? '<p class="x-empty__desc" data-x-路径="@desc">' + S.esc(desc) + '</p>' : '') +
         (S.hasSlot(h, "") ? '<div class="x-empty__actions"><slot></slot></div>' : '') +
       '</div>');
   }); } });
@@ -347,9 +352,9 @@
     var page = Math.min(S.num(h.getAttribute("page"), 1, 1), pages);
     h.innerHTML =
       '<div class="x-pager">' +
-        '<span class="x-pager__info">共 ' + total + ' 条</span>' +
+        '<span class="x-pager__info" data-x-路径="@total">共 ' + total + ' 条</span>' +
         '<button type="button" class="btn btn--ghost btn--sm"' + (page <= 1 ? " disabled" : "") + '><i data-icon="back"></i>上一页</button>' +
-        '<span class="x-pager__page">第 ' + page + ' / ' + pages + ' 页</span>' +
+        '<span class="x-pager__page" data-x-路径="@page">第 ' + page + ' / ' + pages + ' 页</span>' +
         '<button type="button" class="btn btn--ghost btn--sm"' + (page >= pages ? " disabled" : "") + '>下一页<i data-icon="arrow-right"></i></button>' +
       '</div>';
     S.fillIcons(h);
@@ -361,7 +366,7 @@
     S.mount(h,
       '<header class="x-nav">' +
         '<span class="x-nav__side"><slot name="left">' + back + '</slot></span>' +
-        '<span class="x-nav__title ellipsis">' + S.esc(S.attr(h, "title")) + '</span>' +
+        '<span class="x-nav__title ellipsis" data-x-路径="@title">' + S.esc(S.attr(h, "title")) + '</span>' +
         '<span class="x-nav__side"><slot name="right"></slot></span>' +
       '</header>');
   }); } });
@@ -375,7 +380,7 @@
     var close = S.bool(h.getAttribute("close"), false);
     S.mount(h,
       '<div class="modal x-dialog__box" style="min-width:0;width:' + width + 'px;max-width:min(' + width + 'px, calc(100vw - 96px))">' +
-        '<div class="modal__head"><span class="x-dialog__title">' + S.esc(S.attr(h, "title")) + '</span>' +
+        '<div class="modal__head"><span class="x-dialog__title" data-x-路径="@title">' + S.esc(S.attr(h, "title")) + '</span>' +
           (close ? '<button type="button" class="btn btn--ghost btn--icon x-dialog__close" aria-label="关闭"><i data-icon="close"></i></button>' : '') +
         '</div>' +
         '<div class="modal__body"><slot></slot></div>' +
@@ -401,7 +406,7 @@
       var value = t.value === undefined || t.value === null ? "" : String(t.value);
       var on = act !== "" && (value === act || idx === i);
       return '<button type="button" class="tab' + (on ? " is-active" : "") + '"' +
-        (t.go ? ' data-go="' + S.esc(t.go) + '"' : "") + '>' + S.esc(t.title === undefined ? "" : t.title) + '</button>';
+        (t.go ? ' data-go="' + S.esc(t.go) + '"' : "") + ' data-x-路径="' + i + '.title">' + S.esc(t.title === undefined ? "" : t.title) + '</button>';
     }).join("") + '</div>';
   }); } });
 
@@ -434,7 +439,7 @@
     S.mount(h,
       '<div class="x-shell__root" data-size="' + size + '">' +
         '<aside class="x-shell__side">' +
-          '<div class="x-shell__brand"><span class="x-shell__logo"></span><span class="x-shell__label ellipsis">' + S.esc(S.attr(h, "title", cfg.title || "")) + '</span></div>' +
+          '<div class="x-shell__brand"><span class="x-shell__logo"></span><span class="x-shell__label ellipsis" data-x-路径="@title">' + S.esc(S.attr(h, "title", cfg.title || "")) + '</span></div>' +
           '<nav class="x-shell__nav" aria-label="菜单">' + items + '</nav>' +
         '</aside>' +
         '<div class="x-shell__main">' +

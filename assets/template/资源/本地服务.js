@@ -76,6 +76,8 @@
                                                                      顺手更新 页面索引.js 的这一页（记录行 + 「改动」段）、记 页面改动.js
        POST /api/canvas/preview      { 文件, 内容 }                 → 暂存没保存的页面文本，
                                                                      /原型/<名>.html?__预览=<编号> 返回它（不落盘）
+       GET  /api/canvas/pages        （请求头带令牌）                → { ok, 页面: [{ 文件, 名称 }] }：现扫 原型/ 和 标注/，
+                                                                     拼清单据此列出还没进 页面索引.js 的新页面
        细节见各处理函数前的注释。
 
    线上运行模式（环境变量 CANVAS_DATA_DIR 非空时启用；部署到 ZCode Sites 用）：
@@ -569,6 +571,10 @@ if (require.main === module) {
         handlePagePreview(req, res);          /* 2.3：拼页面暂存没保存的页面文本，给即时预览用 */
         return true;
       }
+      if (pathname === "/api/canvas/pages") {
+        handlePageList(req, res);             /* 2.4：列目录里现有的页面文件，拼清单据此显示没进索引的新页面 */
+        return true;
+      }
       if (pathname === "/api/notes" || pathname.startsWith("/api/notes/")) {
         handleNotesApi(req, res, pathname);   /* 笔记接口：自己回响应（含 403 / 404 / 405），绝不落回静态文件 */
         return true;
@@ -799,7 +805,8 @@ if (require.main === module) {
   }
 
   /* 2.3：POST /api/canvas/save-page —— 页面拼装台写 HTML 页（轻改：文字 / 外观 / 参数 / 属性 / 标识；
-     2.4 起加上拼装：加内容 / 删除 / 挪动 / 状态浮层，改动列表里多出 删除、拼装 两种，老块原文本整段搬）。
+     2.4 起加上拼装：加内容 / 删除 / 挪动 / 状态浮层，改动列表里多出 删除、拼装 两种，老块原文本整段搬；
+     2.4 起加上数据块：x-table 这类组件的内容在 <script type="application/json"> 里，改动列表里的 数据块 一种只换那一段内容）。
      安全边界：Origin → 令牌 → POST → ≤ 2 MB → 文件只允许 原型/<名称>.html → 拒绝符号链接 / 目录逃逸 → 原子写。
      两种请求：
        新建  { 文件, 内容, 新建: true }   同名页面（.html / .page.js）已存在就 409，不覆盖
@@ -1100,6 +1107,27 @@ if (require.main === module) {
         const 曾删 = 条.find((e) => e.文件 === rel && e.字段 === "删除" && e.标识 === id.标识);
         if (曾删) { 条.splice(条.indexOf(曾删), 1); 记 += 1; continue; }   /* 删掉的块又加回来（撤销删除）：两清 */
         记一条(id.标识, id.标签, id.行, { 字段: "新增" }, "", id.标签);
+      } else if (op.类型 === "数据块") {
+        /* 数据块（2.4）：一格一条，标识 "数据块:<id>"、字段 "数据:<路径>"。数组重排 / 增删项时旧条目的下标按 对应 换算，
+           被删掉的项的条目一起去掉；新加的项不记「新增」，它里面填了内容的格子各记一条（原值空）；清空的格子把旧条目去掉 */
+        const did = String(op.块), 标识 = "数据块:" + did;
+        for (let i = 条.length - 1; i >= 0; i -= 1) {
+          const e = 条[i];
+          if (e.文件 !== rel || e.标识 !== 标识) continue;
+          const 路 = 换数据下标(String(e.字段 || "").slice(3), op.对应 || {});
+          if (路 === null) { 条.splice(i, 1); 记 += 1; } else e.字段 = "数据:" + 路;
+        }
+        const 用 = doc.元素.find((x) => x.标签 !== "script" && String(x.属性.src || "") === "#" + did);
+        const 标签 = 用 ? 用.标签 : "数据块", 行 = 用 ? 用.行 : 0;
+        (op.细目 || []).forEach((d) => {
+          const 字段 = { 字段: "数据:" + d.路径 };
+          if (d.新值 === null || d.新值 === undefined || d.新值 === "") {
+            const 旧 = 条.find((e) => e.文件 === rel && e.标识 === 标识 && e.字段 === 字段.字段);
+            if (旧) { 条.splice(条.indexOf(旧), 1); 记 += 1; }
+            return;
+          }
+          记一条(标识, 标签, 行, 字段, 值文本(d.原值), 值文本(d.新值));
+        });
       } else {
         const 字段 = 改动字段(op);
         if (!字段) continue;
@@ -1114,6 +1142,87 @@ if (require.main === module) {
     }
     if (记) notesLib.writeAtomic(日志文件, pagePatch.日志文本(日志), "utf8");
     return { 文本: 记 ? "记了 " + 记 + " 条改动" : "", 生效: 条.filter((e) => e.文件 === rel && e.状态 !== "已放弃").length };
+  }
+  /* 数据块日志条目的路径按 对应（数组路径 → { 改前下标: 改后下标 }，数组路径按改后的下标写）换算：
+     外层数组先换，换完再换里层的。某一段所在的项被删了返回 null（这条不要了）。没动的数组不在 对应 里 */
+  function 换数据下标(路径, 对应) {
+    const 段 = String(路径).split(".");
+    const 键们 = Object.keys(对应).sort((a, b) => a.split(".").length - b.split(".").length);
+    for (const 键 of 键们) {
+      const 前 = 键 === "" ? [] : 键.split(".");
+      if (前.length >= 段.length || 前.some((s, i) => s !== 段[i])) continue;
+      const 老 = 段[前.length];
+      const 映 = 对应[键];
+      if (!(老 in 映)) return null;
+      段[前.length] = String(映[老]);
+    }
+    return 段.join(".");
+  }
+
+  /* 2.4：GET /api/canvas/pages —— 列出 原型/ 和 标注/ 里现有的页面文件。拼清单的页面库读的是 页面索引.js
+     （上次同步扫出来的），AI 新生成、还没跑同步的页面在索引里没有，搜也搜不到。这里按同步脚本同一套规则现扫目录：
+     只认 原型/、标注/ 的直接子级；_ 或 . 开头的不算；.html 和 .page.js 都算页面；名称 data-page-name → <title> → 文件名。
+     只读不写（登记进索引还是同步脚本的事）。拼清单拿它和索引一比，多出来的标「未登记」。
+     安全边界同其它 /api/canvas/*：Origin → 令牌 → GET。线上模式数据目录覆盖层里的页面也算（和保存的落点一致）。 */
+  function handlePageList(req, res) {
+    try {
+      if (!originAllowed(req, port, ONLINE)) {
+        sendJson(res, 403, { ok: false, 错误: "Forbidden：Origin 不符" });
+        req.resume();
+        return;
+      }
+      if (!safeEqualBuffers(req.headers["x-canvas-token"] || "", token)) {
+        sendJson(res, 403, { ok: false, 错误: "Forbidden：令牌不对" });
+        req.resume();
+        return;
+      }
+      if (req.method !== "GET") {
+        sendJson(res, 405, { ok: false, 错误: "GET Only：/api/canvas/pages" });
+        req.resume();
+        return;
+      }
+      const 根们 = ONLINE && DATA_DIR && DATA_DIR !== ROOT ? [DATA_DIR, ROOT] : [ROOT];
+      const 页面 = [], 见过 = new Set();
+      for (const 根 of 根们) {
+        for (const 目录 of ["原型", "标注"]) {
+          let 项 = [];
+          try { 项 = fs.readdirSync(path.join(根, 目录), { withFileTypes: true }); } catch (err) { 项 = []; }
+          for (const it of 项) {
+            if (!it.isFile() || it.name.startsWith("_") || it.name.startsWith(".") || !/\.(html|page\.js)$/i.test(it.name)) continue;
+            const rel = 目录 + "/" + it.name;
+            if (见过.has(rel)) continue;                                  /* 覆盖层里有的优先，项目原件里同名的不再列 */
+            见过.add(rel);
+            页面.push({ 文件: rel, 名称: 页面名称(path.join(根, 目录, it.name), rel) });
+          }
+        }
+      }
+      页面.sort((a, b) => (a.文件 < b.文件 ? -1 : a.文件 > b.文件 ? 1 : 0));
+      sendJson(res, 200, { ok: true, 页面 });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, 错误: String(err && err.message || err) });
+    }
+  }
+  /* 页面名称：data-page-name → <title> → 文件名（和同步脚本同一个口径）；.page.js 读 名称: '…'。只读文件开头 64 KB，注释里的不算 */
+  function 页面名称(abs, rel) {
+    const base = rel.replace(/^.*\//, "").replace(/\.(html|page\.js)$/i, "");
+    let text = "";
+    try {
+      const fd = fs.openSync(abs, "r");
+      try {
+        const buf = Buffer.alloc(64 * 1024);
+        text = buf.toString("utf8", 0, fs.readSync(fd, buf, 0, buf.length, 0));
+      } finally { fs.closeSync(fd); }
+    } catch (err) { return base; }
+    if (/\.page\.js$/i.test(rel)) {
+      const m = text.replace(/\/\*[\s\S]*?\*\//g, "").match(/名称:\s*'([^']*)'/);
+      return m && m[1] ? m[1] : base;
+    }
+    const 无注释 = text.replace(/<!--[\s\S]*?-->/g, "");
+    const html = 无注释.match(/<html\b[^>]*>/i);
+    const 名 = html ? (html[0].match(/data-page-name\s*=\s*(?:"([^"]*)"|'([^']*)')/i) || []) : [];
+    if (名[1] || 名[2]) return 名[1] || 名[2];
+    const t = 无注释.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    return t && t[1].replace(/\s+/g, " ").trim() || base;
   }
 
   /* 2.3：拼页面的即时预览不落盘——保存前的页面文本暂存在服务内存里，预览 iframe 按页面自己的地址取：

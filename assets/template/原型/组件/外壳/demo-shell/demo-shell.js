@@ -52,7 +52,7 @@
       this.innerHTML =
         '<div class="demo-shell__root" data-size="' + size + '">' +
           '<aside class="demo-shell__side">' +
-            '<div class="demo-shell__brand"><span class="demo-shell__logo"></span><span class="demo-shell__label ellipsis">' + title + '</span></div>' +
+            '<div class="demo-shell__brand"><span class="demo-shell__logo"></span><span class="demo-shell__label ellipsis" data-x-路径="@title">' + title + '</span></div>' +
             '<nav class="demo-shell__nav" aria-label="' + title + '菜单">' + items + '</nav>' +
           '</aside>' +
           '<div class="demo-shell__main">' +

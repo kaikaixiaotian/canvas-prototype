@@ -24,6 +24,9 @@ function check(name, ok, detail) {
   console.log((ok ? "通过 " : "失败 ") + name + (detail !== undefined && !ok ? "  （" + String(detail).slice(0, 240) + "）" : ""));
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* 页面里的下拉都走了美化下拉（原生 select 藏起来了，触发钮和弹层是它的兄弟 / 子节点）。选值仍然写原生 select：
+   force 跳过「可见」检查，change 照常触发；美化下拉自己的界面另有专门的用例（见 下拉 一节） */
+const 选 = (locator, value) => locator.selectOption(value, { force: true });
 
 function copyTree(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
@@ -119,6 +122,21 @@ async function main() {
     const 搜后可见 = await page.locator("#palette .comp-card:visible").count(), 搜后常用 = await page.locator("#basics button:visible").count();
     await page.fill("#librarySearch", ""); await sleep(100);
     check("搜索内容或组件：只留名字对得上的", 搜后可见 === 1 && 搜后常用 === 0, 搜后可见 + " / " + 搜后常用);
+    /* 2.4：搜索是模糊匹配（资源/工作台公共.js 的 模糊匹配）——拼音首字母、多个词都要对上 */
+    const 可见组件 = () => page.locator("#palette .comp-card:visible").evaluateAll((els) => els.map((e) => e.getAttribute("data-tag")));
+    await page.fill("#librarySearch", "sjbg"); await sleep(150);
+    const 拼音搜 = await 可见组件();
+    await page.fill("#librarySearch", "bd"); await sleep(150);
+    const 首字母搜 = await 可见组件();
+    await page.fill("#librarySearch", "卡片 card"); await sleep(150);
+    const 两词搜 = await 可见组件();
+    await page.fill("#librarySearch", "成员列表"); await sleep(150);
+    const 搜不到 = await 可见组件();
+    const 搜不到提示 = await page.locator("#palette .wb-empty--search").textContent().catch(() => "");
+    await page.fill("#librarySearch", ""); await sleep(100);
+    check("模糊搜索：拼音首字母能搜到（sjbg → 数据表格 x-table；bd → 表单 x-form / 表单字段 x-field）", 拼音搜.join() === "x-table" && 首字母搜.slice(0, 2).sort().join() === "x-field,x-form", 拼音搜.join() + " / " + 首字母搜.join());
+    check("模糊搜索：空格隔开的几个词都要对上（卡片 card → 只剩 x-card）", 两词搜.join() === "x-card", 两词搜.join());
+    check("模糊搜索：没有对得上的就提示换个说法", 搜不到.length === 0 && 搜不到提示.includes("换个说法"), 搜不到.join() + " / " + 搜不到提示);
     await page.click('[data-left-tab="outline"]'); await sleep(100);
     check("状态浮层列出来（中文标题），状态元素在结构里带标记", (await page.locator("#sceneBar .scene-chip").allTextContents()).some((t) => t.includes("完成态")) && (await page.locator("#outline .outline-row__tag", { hasText: "状态 done" }).count()) === 1);
     await page.locator("#sceneBar .scene-chip", { hasText: "完成态" }).click();
@@ -163,18 +181,18 @@ async function main() {
     const fontSel = page.locator('#styleControls select[data-sk="font-size"]');
     const fontOpts = await fontSel.locator("option").allTextContents();
     check("外观下拉同时写中文说明和原始值（字号只用套件令牌的档位）", fontOpts.some((t) => t.includes("标题") && t.includes("20px")) && !fontOpts.some((t) => t.includes("22px")), fontOpts.join(" | "));
-    await fontSel.selectOption("20px");
+    await 选(fontSel, "20px");
     await sleep(700);
     const fontSize = await page.evaluate(() => { const b = document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"]'); return b ? getComputedStyle(b).fontSize : ""; });
     check("点选外观直接改样式（不用写 CSS）", fontSize === "20px", fontSize);
 
     /* ③ 普通元素属性：按钮的跳转是下拉（中文 + 动作名） */
     await page.click('[data-tab="params"]');
-    await page.waitForSelector("#tabContent [data-ctx-card] select", { timeout: 5000 });
+    await page.waitForSelector("#tabContent [data-ctx-card] select", { timeout: 5000, state: "attached" });
     const routeSel = page.locator("#tabContent [data-ctx-card]").first().locator("select");
     const routeOpts = await routeSel.locator("option").allTextContents();
     check("元素属性用下拉选择，清单里的页面名称与页名并列（跳转写目标页名）", routeOpts.some((t) => t.includes("不跳转")) && routeOpts.some((t) => t.includes("示例 · 首页") && t.includes("示例-首页")) && routeOpts.some((t) => t.includes("示例-详情")), routeOpts.join(" | "));
-    await routeSel.selectOption("示例-首页");
+    await 选(routeSel, "示例-首页");
     await sleep(500);
     const routeLine = await page.locator("#tabContent [data-ctx-card]").first().locator(".prop-value").textContent();
     check("选中跳转后写进 data-go（目标页名）并显示文件写法（HTML 属性写法）", routeLine.includes('data-go="示例-首页"'), routeLine);
@@ -204,30 +222,75 @@ async function main() {
     await 按钮行().click(); await sleep(250);
     await page.click('[data-tab="advanced"]'); await sleep(250);
     check("高级里的样式类名是下拉选择", await page.evaluate(() => document.getElementById("pClass").tagName === "SELECT"));
+    /* 2.4：页面里所有下拉都走美化下拉；美化下拉自己——选项多时带筛选框（模糊匹配）、弹层里能滚动、页面滚动才关 */
+    check("页面里的下拉都走了美化下拉（原生 select 藏在包裹层里，触发钮是它的兄弟）", await page.evaluate(() => {
+      const all = Array.from(document.querySelectorAll("select"));
+      return all.length >= 6 && all.every((s) => !!s._wb美化 && s.parentNode.classList.contains("wb-select") && s.parentNode.querySelector(".wb-select__btn"));
+    }), await page.evaluate(() => Array.from(document.querySelectorAll("select")).filter((s) => !s._wb美化).map((s) => s.id || s.className).join()));
+    const 下拉 = await page.evaluate(() => {
+      const T = window.工作台;
+      const host = document.createElement("div");
+      host.id = "ddProbe";
+      host.style.cssText = "position:fixed;left:20px;top:20px;width:260px;z-index:9999;background:#fff;padding:8px";
+      const s = document.createElement("select");
+      ["首页", "成员列表", "登录页", "设置页", "订单详情", "订单列表", "数据看板", "审批流程", "消息中心", "个人资料", "系统设置", "help", "card", "list", "table", "form", "dialog", "tabs", "steps", "pager", "nav", "empty", "banner", "desc", "shell", "grid", "row", "col", "stat"].forEach((n, i) => { const o = document.createElement("option"); o.value = "v" + i; o.textContent = n; s.appendChild(o); });
+      host.appendChild(s);
+      document.body.appendChild(host);
+      T.美化下拉(s);
+      const wrap = s.parentNode, btn = wrap.querySelector(".wb-select__btn"), pop = wrap.querySelector(".wb-select__pop");
+      btn.click();
+      const 开 = { 隐: pop.hidden, 有筛选: !!pop.querySelector(".wb-select__search"), 行: pop.querySelectorAll(".wb-select__opt").length };
+      pop.dispatchEvent(new Event("scroll"));                                   /* 弹层自己滚动：不该关 */
+      const 滚后没关 = !pop.hidden;
+      document.dispatchEvent(new Event("scroll"));                              /* 页面滚动：该关 */
+      const 页滚后关 = pop.hidden;
+      btn.click();
+      const 搜索 = pop.querySelector(".wb-select__search");
+      搜索.value = "cy"; 搜索.dispatchEvent(new Event("input", { bubbles: true }));
+      const 首字母筛 = Array.from(pop.querySelectorAll(".wb-select__opt")).filter((r) => !r.hidden).map((r) => r.textContent);
+      搜索.value = "dingdan liebiao"; 搜索.dispatchEvent(new Event("input", { bubbles: true }));
+      const 全不匹配 = !!pop.querySelector(".wb-select__empty");
+      搜索.value = ""; 搜索.dispatchEvent(new Event("input", { bubbles: true }));
+      搜索.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      搜索.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      return { 开, 滚后没关, 页滚后关, 首字母筛, 全不匹配, 值: s.value, 文: s.options[s.selectedIndex].textContent, 关了: pop.hidden, 钮文: btn.textContent, 焦点在钮: document.activeElement === btn };
+    });
+    check("美化下拉：选项 ≥ 10 个时弹层带筛选框，弹层里滚动不关、页面滚动才关", 下拉.开.隐 === false && 下拉.开.有筛选 && 下拉.开.行 === 29 && 下拉.滚后没关 && 下拉.页滚后关, JSON.stringify(下拉));
+    check("美化下拉：筛选框里打拼音首字母只剩对得上的（cy → 成员列表）；对不上提示没有匹配", 下拉.首字母筛.join() === "成员列表" && 下拉.全不匹配, JSON.stringify(下拉));
+    check("美化下拉：上下键走到的那一项回车选中，写回原生 select、弹层关闭、焦点回到触发钮", 下拉.文 === "成员列表" && 下拉.值 === "v1" && 下拉.关了 && 下拉.钮文 === "成员列表" && 下拉.焦点在钮, JSON.stringify(下拉));
+    const 真滚 = await page.evaluate(() => { const btn = document.querySelector("#ddProbe .wb-select__btn"); btn.click(); return true; });
+    const 弹层框 = await page.locator("#ddProbe .wb-select__pop").boundingBox();
+    await page.mouse.move(弹层框.x + 60, 弹层框.y + 120);
+    await page.mouse.wheel(0, 240);
+    await sleep(250);
+    const 滚轮 = await page.evaluate(() => { const pop = document.querySelector("#ddProbe .wb-select__pop"); return { 顶: pop.scrollTop, 隐: pop.hidden }; });
+    check("美化下拉：鼠标滚轮能在弹层里滚动（滚过以后弹层还开着）", 真滚 && 滚轮.顶 > 0 && 滚轮.隐 === false, JSON.stringify(滚轮));
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { const p = document.getElementById("ddProbe"); if (p) p.remove(); });
     const clsOpts = await page.locator("#pClass option").allTextContents();
     check("样式类下拉每项写中文说明 + 原始类名", clsOpts.some((t) => t.includes("不使用样式类")) && clsOpts.some((t) => t.includes("主按钮") && t.includes("btn btn--primary")), clsOpts.slice(0, 4).join(" | "));
-    await page.selectOption("#pClass", "btn btn--danger"); await sleep(850);
+    await 选(page.locator("#pClass"), "btn btn--danger"); await sleep(850);
     check("选样式类后画面立刻生效", (await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll('[data-note="btn-detail"].btn--danger').length)) >= 1);
     await page.click("#btnAddExt"); await sleep(200);
     const attrSel = page.locator("#extList .ext-row").last().locator(".ext-key");
     const attrOpts = await attrSel.locator("option").allTextContents();
     check("额外属性用下拉选原始属性名 + 中文注释", attrOpts.some((t) => t.includes("测试标识") && t.includes("data-testid")), attrOpts.slice(0, 5).join(" | "));
-    await attrSel.selectOption("data-testid"); await sleep(250);
+    await 选(attrSel, "data-testid"); await sleep(250);
     await page.locator("#extList .ext-row").last().locator(".ext-val-wrap input").fill("save-btn"); await sleep(850);
     check("选好属性名并填值后写进页面", await page.evaluate(() => !!document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"][data-testid="save-btn"]')));
     await page.click("#btnAddStyle"); await sleep(200);
     const styleKeySel = page.locator("#styleList .style-row").last().locator(".ext-key");
     const styleKeyOpts = await styleKeySel.locator("option").allTextContents();
     check("自定义样式逐条下拉（样式名带中文说明 + 原始写法）", styleKeyOpts.some((t) => t.includes("外边距") && t.includes("margin")) && styleKeyOpts.some((t) => t.includes("鼠标样式") && t.includes("cursor")), styleKeyOpts.slice(0, 5).join(" | "));
-    await styleKeySel.selectOption("margin"); await sleep(250);
+    await 选(styleKeySel, "margin"); await sleep(250);
     await page.locator("#styleList .style-row").last().locator('[data-style-val="text"]').fill("8px 0"); await sleep(900);
     const marginTop = await page.evaluate(() => getComputedStyle(document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"]')).marginTop);
     check("填样式值后画面立刻生效（margin: 8px 0）", marginTop === "8px", marginTop);
     await page.click("#btnAddStyle"); await sleep(200);
-    await page.locator("#styleList .style-row").last().locator(".ext-key").selectOption("cursor"); await sleep(250);
+    await 选(page.locator("#styleList .style-row").last().locator(".ext-key"), "cursor"); await sleep(250);
     const cursorSel = page.locator("#styleList .style-row").last().locator('[data-style-val="select"]');
     check("选了有预设的样式名后值控件变成下拉（中文 + 原始值）", (await cursorSel.locator("option").allTextContents()).some((t) => t.includes("手型") && t.includes("pointer")));
-    await cursorSel.selectOption("pointer"); await sleep(900);
+    await 选(cursorSel, "pointer"); await sleep(900);
     const cursorVal = await page.evaluate(() => getComputedStyle(document.getElementById("preview").contentDocument.querySelector('[data-note="btn-detail"]')).cursor);
     check("下拉选样式值后画面立刻生效（鼠标手型）", cursorVal === "pointer", cursorVal);
     await page.click("#btnAutoNote"); await sleep(700);
@@ -316,11 +379,11 @@ async function main() {
     const pKeySel = page.locator("#extList .ext-row").last().locator(".ext-key");
     const pKeyOpts = await pKeySel.locator("option").allTextContents();
     check("组件额外参数下拉写中文 + 原始参数名", pKeyOpts.some((t) => t.includes("显示状态") && t.includes("state")) && pKeyOpts.some((t) => t.includes("标题") && t.includes("title")), pKeyOpts.slice(0, 6).join(" | "));
-    await pKeySel.selectOption("state");
+    await 选(pKeySel, "state");
     await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("state") === "ok");
     const extraValSel = page.locator("#extList .ext-row").last().locator(".ext-val-wrap select");
     check("选到枚举参数后值控件自动变成下拉，并带上默认值", (await extraValSel.count()) === 1 && (await extraValSel.inputValue()) === "ok" && ((await previewAttrs(page, '[data-note="list"]')) || {}).state === "ok");
-    await extraValSel.selectOption("empty");
+    await 选(extraValSel, "empty");
     await 等预览(page, () => (document.getElementById("preview").contentDocument.querySelector('[data-note="list"]') || {}).getAttribute("state") === "empty");
     check("改额外参数下拉的值后预览同步", ((await previewAttrs(page, '[data-note="list"]')) || {}).state === "empty");
 
@@ -506,6 +569,69 @@ async function main() {
     await sleep(900);
     check("保存后拼页面显示「已与文件同步」、画面与文件一致", (await page.locator("#saveState").textContent()).includes("已与文件同步") && (await page.locator("#previewBadge").textContent()).includes("与文件一致"), await page.locator("#saveState").textContent() + " / " + await page.locator("#previewBadge").textContent());
 
+    /* ⑦b 2.4：组件里的内容也能点、能改——x-table 的内容在数据块里，以前只能选到 <x-table> 整个组件。
+       点画面里的某一格 → 选中组件、右侧「内容」里是表格编辑器、焦点落在那一格；改完画面更新；保存只动数据块里的那几行 */
+    {
+      const 块id = "成员数据", 数据 = 补丁.建模(盘, {}).def.数据块[块id].值, 行数 = 数据.rows.length, 键 = 数据.columns[0].key;
+      const 表框 = await 等预览框('[data-note="member-table"] td[data-x-路径]');
+      const 格 = 表框.locator('[data-note="member-table"] td[data-x-路径]');
+      const 标了 = await 格.evaluateAll((els) => els.map((e) => e.getAttribute("data-x-路径")));
+      const 第二格路径 = "rows.0." + 数据.columns[1].key;
+      await 格.nth(1).click(); await sleep(450);
+      const 选中后 = await page.evaluate(() => {
+        const a = document.activeElement;
+        return { 焦点: a && a.getAttribute ? a.getAttribute("data-数据路径") : null, 有编辑器: !!document.getElementById("dataEditor"), 提示: document.getElementById("selHint").textContent, 格数: document.querySelectorAll("#dataEditor [data-数据路径]").length, 表头: Array.from(document.querySelectorAll("#dataEditor .data-grid th")).slice(1, -1).map((t) => t.textContent) };
+      });
+      const 高亮 = await 表框.evaluate(() => { const el = document.querySelector(".画布预览选中"); return el ? { 格: el.getAttribute("data-x-路径"), 标签: el.tagName } : null; });
+      check("点表格里的某一格：选中的是 x-table 组件，预览里只框那一格（不是整个组件），每一格都标着数据路径", 标了.length === 行数 * 数据.columns.length && 标了[0] === "rows.0." + 键 &&
+        (await page.locator("#nodeRaw").textContent()) === "组件 x-table" && 高亮 && 高亮.标签 === "TD" && 高亮.格 === 第二格路径, JSON.stringify({ 标了: 标了.slice(0, 3), 高亮, raw: await page.locator("#nodeRaw").textContent() }));
+      check("右侧「内容」里是表格编辑器（表头 = 各列的标题），焦点落在点的那一格上", 选中后.有编辑器 && 选中后.格数 === 行数 * 数据.columns.length + 数据.columns.length * 4 && 选中后.表头.join() === 数据.columns.map((c) => c.title).join() &&
+        选中后.焦点 === 第二格路径 && 选中后.提示.includes("rows.0." + 数据.columns[1].key), JSON.stringify(选中后));
+      const 旧值 = String(数据.rows[0][数据.columns[1].key]);
+      await page.fill('#dataEditor [data-数据路径="' + 第二格路径 + '"]', "改过的格子");
+      await waitPreview(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.body.textContent.includes("改过的格子"); });
+      check("改格子里的文字：画面立刻更新，焦点还在那一格（边打边写不重画面板）", (await previewText(page)).includes("改过的格子") && (await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("data-数据路径"))) === 第二格路径, 旧值);
+      /* 外面只包着一层标签的格子（<span class="tag">在职</span>）：输入框里只露文字，改完标签原样包回去 */
+      const 状态路径 = "rows.0." + 数据.columns[2].key, 状态原 = String(数据.rows[0][数据.columns[2].key]);
+      const 状态框 = await page.evaluate((p) => { const c = document.querySelector('#dataEditor [data-数据路径="' + p + '"]'); return c ? { 值: c.value, 保标签: c.hasAttribute("data-保标签"), 类型: c.tagName } : null; }, 状态路径);
+      await page.fill('#dataEditor [data-数据路径="' + 状态路径 + '"]', "已离职");
+      await waitPreview(page, () => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && !!fr.contentDocument.querySelector('[data-note="member-table"] .tag:not(.tag--success)'); });
+      check("带标签的格子只露文字（在职），改完标签还在：写成 <span class=\"tag tag--success\">已离职</span>", 状态框 && 状态框.值 === "在职" && 状态框.保标签 && 状态框.类型 === "INPUT" &&
+        await page.evaluate(() => { const t = document.getElementById("preview").contentDocument.querySelector('[data-note="member-table"] td .tag'); return !!t && t.className === "tag tag--success" && t.textContent === "已离职"; }), JSON.stringify(状态框) + " / " + 状态原);
+      await page.click('#dataEditor [data-数据操作="加行"]'); await sleep(450);
+      const 新行路径 = "rows." + 行数 + "." + 键;
+      const 加行后 = await page.evaluate((p) => ({ 行: document.querySelectorAll("#dataEditor .data-grid tbody tr[data-行]").length, 焦点: document.activeElement && document.activeElement.getAttribute("data-数据路径") === p, 提示: document.getElementById("selHint").textContent }), 新行路径);
+      await page.fill('#dataEditor [data-数据路径="' + 新行路径 + '"]', "新加的一行");
+      await 等预览(page, (n) => { const fr = document.getElementById("preview"); return fr && fr.contentDocument && fr.contentDocument.querySelectorAll('[data-note="member-table"] tbody tr').length === n; }, 行数 + 1);
+      check("「加一行」：编辑器和画面都多一行，焦点落在新行的第一格", 加行后.行 === 行数 + 1 && 加行后.焦点 && (await page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll('[data-note="member-table"] tbody tr').length)) === 行数 + 1, JSON.stringify(加行后));
+      const [resp数据] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/canvas/save-page"), { timeout: 20000 }).then((r) => r.json()),
+        page.click("#btnSave"),
+      ]);
+      await sleep(600);
+      const 盘数据 = fs.readFileSync(页文件, "utf8");
+      const 块 = (t) => { const m = t.match(/<script type="application\/json" id="成员数据">([\s\S]*?)<\/script>/); return m ? m[1] : null; };
+      const 块后 = 块(盘数据), 值后 = 补丁.建模(盘数据, {}).def.数据块[块id].值;
+      const 块外一样 = 盘数据.replace(块(盘数据), "") === 盘.replace(块(盘), "");
+      const 块行前 = 块(盘).split("\n"), 块行后 = 块后.split("\n");
+      const 块内改动行 = 块行后.filter((l) => 块行前.indexOf(l) === -1);
+      /* 动了的行（按「文件里还有没有这一行」比，别的行里一样的写法不算）：第 1 行的「部门」那一格、原来最后一行不带逗号的收尾；
+         多出来的是「部门」「状态」两格的新写法和新加的那一行（「状态」那一行别的行里也有同样的写法，所以不算少） */
+      check("保存：只动了数据块里的内容，数据块以外一个字节不变；没改的行连写法都一字不差", resp数据.ok === true && 块外一样 && 块行前.filter((l) => 块行后.indexOf(l) === -1).length === 2 && 块内改动行.length === 3 && 块后.includes('"dept": "改过的格子"') && 块后.includes('"state": "<span class=\\"tag tag--success\\">已离职</span>"'),
+        (resp数据.错误 || "") + "\n少的：" + JSON.stringify(块行前.filter((l) => 块行后.indexOf(l) === -1)) + "\n多的：" + JSON.stringify(块内改动行));
+      check("保存后的数据块读回来和编辑的一致（多了一行、两格是新值），写法还是文件原来的（一行一个列定义，长的一行一项展开）",
+        值后.rows.length === 行数 + 1 && 值后.rows[行数][键] === "新加的一行" && 值后.rows[0][数据.columns[1].key] === "改过的格子" && 值后.rows[0][数据.columns[2].key] === "<span class=\"tag tag--success\">已离职</span>" &&
+        /^    \{ "title": "成员", "key": "name" \},$/m.test(块后) && /^      "action": "<button/m.test(块后), 块后.slice(0, 200));
+      const 日志数据 = 补丁.读日志(fs.readFileSync(path.join(WORK, "页面改动.js"), "utf8"));
+      const 数据条 = (日志数据 && 日志数据.改动 || []).filter((e) => e.标识 === "数据块:" + 块id);
+      const 格条 = 数据条.find((e) => e.字段 === "数据:" + 第二格路径), 新行条 = 数据条.find((e) => e.字段 === "数据:" + 新行路径);
+      check("改动日志：数据块里的改动一格一条（标识「数据块:成员数据」，字段是数据路径），按日志核对保存后的文件每条都生效",
+        数据条.length === 3 && !!格条 && 格条.原值 === 旧值.trim() && 格条.新值 === "改过的格子" && !!新行条 && 新行条.原值 === "" && 新行条.新值 === "新加的一行" && 数据条.every((e) => e.文件 === 页 && e.标签 === "x-table" && 补丁.核对(盘数据, e).状态 === "生效"),
+        JSON.stringify(数据条.map((e) => [e.字段, e.原值, e.新值, 补丁.核对(盘数据, e).状态])));
+      check("改动核对：别处把用户改的格子冲掉了就报「被覆盖」（verify 的口径）", 补丁.核对(盘数据.replace("改过的格子", "agent 重写的"), 格条).状态 === "被覆盖");
+      盘 = 盘数据;
+    }
+
     /* ⑧ 文件在别处改过：保存被拒（409），不覆盖别人的改动 */
     fs.writeFileSync(页文件, 盘.replace("</body>", "<!-- 别处改过 -->\n</body>"), "utf8");
     await 行({ hasText: "零代码改过的文字" }).click(); await sleep(250);
@@ -555,6 +681,34 @@ async function main() {
     const dupErr = await page.locator("#newError").textContent();
     check("同名页面被拒绝（不覆盖）", dupErr.includes("同名"), dupErr);
     await page.click("#btnCancelNew");
+
+    /* ⑪ 2.4：拼清单的页面库——目录里有、还没进 页面索引.js 的页面（AI 新生成、没跑同步）也列出来（标「未登记」），
+       搜索是模糊匹配（拼音首字母）。接口是本地服务的 GET /api/canvas/pages（按同步脚本同一套规则现扫 原型/ 和 标注/） */
+    {
+      const 名字 = "AI新生成的订单页", 文件 = path.join(WORK, "原型", 名字 + ".html");
+      fs.writeFileSync(文件, "<!doctype html>\n<html data-page-name=\"" + 名字 + "\">\n<head><meta charset=\"utf-8\"><title>订单中心</title></head>\n<body></body>\n</html>\n", "utf8");
+      const 无令牌 = await page.evaluate(async () => (await fetch("/api/canvas/pages")).status);
+      const 接口 = await page.evaluate(async () => { const r = await fetch("/api/canvas/pages", { headers: { "x-canvas-token": window.画布本地服务.令牌 } }); return { 状态: r.status, 体: await r.json() }; });
+      check("本地服务 GET /api/canvas/pages：令牌不对 403；带令牌按同步规则列出 原型/、标注/ 的页面和名称（data-page-name 优先），组件目录里的不算",
+        无令牌 === 403 && 接口.状态 === 200 && 接口.体.ok && 接口.体.页面.some((p) => p.文件 === "原型/" + 名字 + ".html" && p.名称 === 名字) &&
+        接口.体.页面.some((p) => p.文件 === "标注/示例-首页-标注.html") && 接口.体.页面.some((p) => p.文件 === "原型/验收新页.html" && p.名称 === "验收新页") && !接口.体.页面.some((p) => p.文件.indexOf("/组件/") >= 0),
+        JSON.stringify(接口.体).slice(0, 300));
+      const 台 = await ctx.newPage();
+      const 台错 = [];
+      台.on("pageerror", (e) => 台错.push(String(e).slice(0, 180)));
+      await 台.goto(url + "/资源/拼装台.html", { waitUntil: "domcontentloaded" });
+      await 台.waitForFunction(() => document.querySelector("#library .lib-item.is-unregistered"), null, { timeout: 15000 }).catch(() => {});
+      await sleep(400);
+      const 库 = await 台.evaluate((n) => Array.from(document.querySelectorAll("#library .lib-item")).map((t) => ({ 文件: t.dataset.file, 字: t.querySelector("small").textContent, 未登记: t.classList.contains("is-unregistered"), 题: t.title })).filter((x) => x.文件.indexOf(n) >= 0 || x.未登记), 名字);
+      check("拼清单的页面库列出了目录里有、索引里没有的页面，并标「未登记」（鼠标停上去说明怎么回事）", 库.length === 1 && 库[0].文件 === "原型/" + 名字 + ".html" && 库[0].未登记 && 库[0].题.includes("没跑过同步"), JSON.stringify(库));
+      const 全 = await 台.evaluate(() => document.querySelectorAll("#library .lib-item").length);
+      await 台.fill("#pageSearch", "dd"); await sleep(250);
+      const 搜 = await 台.evaluate(() => ({ 数: document.querySelectorAll("#library .lib-item").length, 计数: document.getElementById("libraryCount").textContent, 文件: Array.from(document.querySelectorAll("#library .lib-item")).map((t) => t.dataset.file) }));
+      check("拼清单的搜索是模糊匹配：打「dd」（订单的拼音首字母）能搜到没登记的新页面", 搜.数 === 1 && 搜.文件[0] === "原型/" + 名字 + ".html" && 搜.计数 === "1" && 全 >= 4, JSON.stringify(搜) + " / " + 全);
+      check("拼清单打开、搜索全程无未捕获错误", 台错.length === 0, 台错.slice(0, 3).join("；"));
+      await 台.close();
+      fs.unlinkSync(文件);
+    }
 
     check("全程无未捕获错误", errors.length === 0, errors.slice(0, 3).join("；"));
   } finally {

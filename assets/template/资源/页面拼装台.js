@@ -10,7 +10,10 @@
      引号写法、没动过的字节原样保留；服务端同时把每条用户改动记进 页面改动.js，verify 据此核对有没有被覆盖。
    2.4 拼装功能补齐：左边「添加内容」（常用内容 + 项目组件）点一下加、拖进画面按落点放（容器里 / 它后面），
      页面结构里拖动排序，上移 / 下移 / 复制 / 删除，新增 / 删除状态浮层。结构改动也走同一份补丁：
-     老块原文本整段搬、新块按文件的缩进写，加进来的块记「新增」、删掉的块记「删除」。 */
+     老块原文本整段搬、新块按文件的缩进写，加进来的块记「新增」、删掉的块记「删除」。
+   2.4 组件里的内容也能改：x-table / x-steps 这类组件的内容在数据块里（<script type="application/json">），以前只能选到组件本身。
+     现在数据块进 def.数据块，「内容」tab 里按表格 / 列表 / 字段画编辑器；组件里由参数、数据生成的文字标着 data-x-路径
+     （资源/套件/套件.js），点画面里的哪一格就对到哪一格（资源/预览桥.js 把路径带回来）。 */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -128,7 +131,7 @@
     var oldSel = selected;
     def = JSON.parse(text);
     selected = null;
-    if (oldSel && locate(oldSel.path).node) selected = { node: locate(oldSel.path).node, path: oldSel.path };
+    if (oldSel && locate(oldSel.path).node) selected = { node: locate(oldSel.path).node, path: oldSel.path, 内部: oldSel.内部 || null };
     toast("已" + (to === undoStack ? "重做" : "撤销") + "上一步");
     同步状态(); renderAll(); previewNow(false);
   }
@@ -174,7 +177,7 @@
     var w = $("preview").contentWindow;
     if (!w) return;
     try {
-      if (selected) w.postMessage({ type: "画布预览高亮", 路径: selected.path }, "*");
+      if (selected) w.postMessage({ type: "画布预览高亮", 路径: selected.path, 内部: selected.内部 || null }, "*");
       else w.postMessage({ type: "画布预览清除" }, "*");
     } catch (err) { /* 预览还没就绪 */ }
   }
@@ -295,6 +298,7 @@
       var o = document.createElement("option"); o.value = p.文件; o.textContent = T.选项文字(p.名称, baseName(p.文件)); sel.appendChild(o);
     });
     if (wanted && 页面列表.some(function (p) { return p.文件 === wanted; })) sel.value = wanted;
+    T.刷新下拉(sel);
     return 页面列表;
   }
   function 建模(text) { return 补丁.建模(text, { 组件登记: window.组件登记 || {} }); }
@@ -466,6 +470,7 @@
       /* 同步顶部页面下拉里的文字 */
       var opt = $("pageSelect").querySelector('option[value="' + (window.CSS && CSS.escape ? CSS.escape(currentFile) : currentFile) + '"]');
       if (opt) opt.textContent = T.选项文字(trim(v) || baseName(currentFile), baseName(currentFile));
+      T.刷新下拉($("pageSelect"));
       updateDirty(); renderLint(); schedulePreview();
     });
     $("pageName").addEventListener("blur", function () { this._hist = false; this.value = trim(this.value); });
@@ -516,12 +521,16 @@
       }
     }
   }
+  /* opts.内部（2.4）：点的是组件里由参数 / 数据块生成的那一段（预览桥带来的 data-x-路径）——"@参数名" 打开「参数」tab、
+     "rows.2.name" 打开「内容」tab 里的数据编辑器，并把那一项滚到眼前、给焦点。高亮也只框那一块（见 highlight） */
   function selectPath(path, opts) {
     opts = opts || {};
     var loc = locate(path);
     if (!loc.node) { clearSelection(); return; }
-    selected = { node: loc.node, path: path };
+    var 内部 = opts.内部 ? String(opts.内部) : "";
+    selected = { node: loc.node, path: path, 内部: 内部 || null, 待聚焦: !!内部 };
     if (opts.tab) currentTab = opts.tab;
+    else if (内部) currentTab = 内部.charAt(0) === "@" ? "params" : "content";
     renderBreadcrumb(); renderOutline(); renderInspector(); highlight();
     updateHint();
   }
@@ -532,16 +541,21 @@
     var hint = $("selHint");
     if (!def) { hint.textContent = "正在读取页面…"; 插入说明(); return; }
     if (!selected) { hint.textContent = "在画面里点一下要改的那一块，或点左边「页面结构」里的一行；点空白处回到页面设置。"; 插入说明(); return; }
-    hint.textContent = "已选中：" + nodeDisplayName(selected.node) + "。" + (selected.path.length ? "左边「页面结构」里高亮的那一行就是它。" : "");
+    var 里 = selected.内部 ? "，改的是其中的「" + (selected.内部.charAt(0) === "@" ? 参数名显示(selected.内部.slice(1)) : "数据 " + selected.内部) + "」" : "";
+    hint.textContent = "已选中：" + nodeDisplayName(selected.node) + 里 + "。" + (selected.path.length ? "左边「页面结构」里高亮的那一行就是它。" : "");
     插入说明();
   }
+  function 参数名显示(key) {
+    var node = selected && selected.node, rules = 组件信息(node) && 组件信息(node).属性规则;
+    return 参数中文(key, rules && rules[key] ? 规范规则(rules[key]) : null);
+  }
 
-  /* 预览 iframe 里点了哪一块 */
+  /* 预览 iframe 里点了哪一块（内部 = 组件里的某一段 / 某一格，见 资源/预览桥.js） */
   window.addEventListener("message", function (e) {
     var d = e.data; if (!d || typeof d.type !== "string") return;
     if (d.type !== "画布预览选中") return;
     if (!d.路径 || !d.路径.length) { clearSelection(); return; }
-    selectPath(d.路径);
+    selectPath(d.路径, { 内部: d.内部 });
   });
 
   /* ---------- 显隐 ---------- */
@@ -694,10 +708,17 @@
     });
   }
   function filterLibrary() {
-    var q = trim($("librarySearch").value).toLowerCase();
-    Array.prototype.forEach.call(document.querySelectorAll("#basics .basic-card, #palette .comp-card"), function (c) {
-      c.hidden = !!q && (c.dataset.search || "").indexOf(q) < 0;
+    var q = trim($("librarySearch").value);
+    var cards = Array.prototype.slice.call(document.querySelectorAll("#basics .basic-card, #palette .comp-card"));
+    /* 模糊匹配（子串 / 按顺序的字 / 拼音首字母，见 工作台公共.js）：对上的按得分排前面，没输入时保持原顺序 */
+    var 命中 = q ? T.模糊匹配(cards.map(function (c) { return { 卡: c, 文本: c.dataset.search || "" }; }), q).map(function (x) { return x.卡; }) : cards;
+    cards.forEach(function (c) { c.hidden = 命中.indexOf(c) < 0; });
+    Array.prototype.forEach.call(document.querySelectorAll("#basics, #palette"), function (host) {
+      var 旧 = host.querySelector(".wb-empty--search");
+      if (旧) 旧.remove();
+      if (q && !命中.some(function (c) { return c.parentNode === host; })) host.appendChild(el("div", "wb-empty wb-empty--search", "没有匹配的内容。换个说法试试，拼音首字母也行。"));
     });
+    命中.forEach(function (c) { c.parentNode.appendChild(c); });
   }
   $("librarySearch").addEventListener("input", filterLibrary);
   Array.prototype.forEach.call(document.querySelectorAll("[data-left-tab]"), function (btn) {
@@ -928,6 +949,13 @@
     else if (currentTab === "params") renderParamsTab(host, node);
     else if (currentTab === "advanced") renderAdvancedTab(host, node);
     else renderContentTab(host, node);
+    美化全部下拉(host);
+    聚焦内部();
+  }
+  /* 页面里所有 <select> 都走统一的美化下拉（原生 select 仍是唯一事实源，事件绑定不用改）。
+     面板每重画一次、行里的值控件换一次都调一遍；已经美化过的跳过 */
+  function 美化全部下拉(scope) {
+    Array.prototype.forEach.call((scope || document).querySelectorAll("select"), function (s) { T.美化下拉(s); });
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (b) {
     b.addEventListener("click", function () { currentTab = b.getAttribute("data-tab"); renderTabs(); renderTabPanel(); });
@@ -937,11 +965,15 @@
   function renderContentTab(host, node) {
     var entry = 组件信息(node);
     var tt = 文本目标(node);
+    var 数据 = entry ? 数据块信息(node) : null;
     var html = "";
     if (entry) {
       var 插槽说明 = entry.插槽 && entry.插槽.length ? " · 里面有 " + entry.插槽.length + " 个插槽（" + entry.插槽.map(function (s) { return s.名称 || "默认"; }).join("、") + "），放进去的内容在左边「页面结构」里" : "";
-      html += '<div class="callout" style="margin-bottom:10px">' + 图标("info", 14) + '<span><b>' + esc(entry.描述 || node.组件) + "</b>" + 插槽说明 + ' <span class="mono">组件 ' + esc(node.组件) + "</span></span></div>";
+      var 数据说明 = 数据 ? " · 表格里的字、步骤名这些内容在数据块里，下面直接改；点画面里的哪一格就对到哪一格" : "";
+      html += '<div class="callout" style="margin-bottom:10px">' + 图标("info", 14) + '<span><b>' + esc(entry.描述 || node.组件) + "</b>" + 插槽说明 + 数据说明 + ' <span class="mono">组件 ' + esc(node.组件) + "</span></span></div>";
     }
+    /* 内容全在数据块里的组件（x-table）没有「直接写的文字」：不放一张空卡片，下面直接是数据编辑器 */
+    if (tt || !(node.组件 && 数据)) {
     html += '<section class="wb-card"><h3 class="wb-card__title">显示的文字</h3><label class="wb-field">';
     if (tt) {
       var 说明 = tt.node === node
@@ -950,7 +982,7 @@
       html += '<textarea id="pText" rows="3" placeholder="输入要显示的文字">' + esc(tt.node.文本 || "") + "</textarea>";
       html += '<small class="wb-help">' + 说明 + "</small>";
     } else if (node.组件) {
-      html += '<div class="wb-empty">这个组件没有可以直接改的文字。它里面的标题、内容在左边「页面结构」里展开后选中修改。</div>';
+      html += '<div class="wb-empty">这个组件没有可以直接改的文字。它的标题这些在「参数」里改；放进去的内容在左边「页面结构」里展开后选中修改。</div>';
     } else {
       html += '<textarea id="pText" rows="3" disabled placeholder="这一块没有可以直接改的文字"></textarea><small class="wb-help">' +
         (node.标签 === "img" ? "图片没有文字。想改图片说明，到「参数」里改「图片说明」。"
@@ -962,6 +994,8 @@
     html += "</label>";
     if (tt) html += '<div class="wb-help" id="textCount" style="margin-top:4px">当前 ' + String(tt.node.文本 || "").length + " 个字</div>";
     html += "</section>";
+    }
+    if (数据) html += 数据编辑器HTML(数据);
     host.innerHTML = html;
 
     var ta = $("pText");
@@ -976,6 +1010,271 @@
         afterEdit({ noInspector: true });
       });
     }
+  }
+
+  /* ---------- 数据块编辑（2.4）：x-table / x-steps / x-desc / x-tabs 这类组件的内容在数据块里 ----------
+     组件写 src="#数据块 id"，数据是页面里的 <script type="application/json" id="…">（不进节点树，建模 时记在 def.数据块）。
+     按登记表里这个组件的 数据 规格（资源/套件/<标签>.json 的 数据.字段）画编辑器，没登记的字段按实际有的键也画出来：
+       { columns, rows }   表格：每格一个输入框，行尾上移 / 下移 / 删行，下面加行；表头、键、列宽、对齐收在「列设置」里
+       数组                列表：一项一张小卡片（上移 / 下移 / 删除），下面加一项
+       对象                字段表
+     每个控件带 data-数据路径（"rows.2.name"）；改了写回 def.数据块[id]，预览、保存、改动日志和别的改动走同一条路
+     （差异 → 应用 → 记改动，见 资源/页面补丁.js 的 数据差异）。事件挂在 #tabContent 上统一处理，面板重画不用重绑 */
+  function 是对象(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+  function 数据块信息(node) {
+    var src = node && node.属性 ? String(node.属性.src || "") : "";
+    var m = /^#([\w\-.\u4e00-\u9fa5]+)$/.exec(src);
+    if (!m || !def || !def.数据块 || !def.数据块[m[1]]) return null;
+    var rec = def.数据块[m[1]], entry = 组件信息(node);
+    return { id: m[1], 值: rec.错误 !== undefined ? undefined : rec.值, 错误: rec.错误 || "", 规格: entry && 是对象(entry.数据) ? entry.数据 : null };
+  }
+  /* 单元格的值里可以写 HTML（<span class="tag">待审批</span>）。给不懂代码的人只露文字：外面只包着一层标签、里面是纯文字的，
+     输入框里只显示文字，改完原样包回去（标签、颜色不变）；更复杂的（里面还有标签）就显示整段，照原样改 */
+  function 单层标签(v) { return typeof v === "string" ? /^<([a-z][\w-]*)(\s[^<>]*)?>([^<>]*)<\/\1>\s*$/i.exec(v.trim()) : null; }
+  function 能只改文字(v) { return typeof v !== "string" || v.indexOf("<") < 0 || !!单层标签(v); }
+  function 显示文字(v) { var m = 单层标签(v); return m ? m[3] : v === undefined || v === null ? "" : String(v); }
+  function 写回文字(原, 文字) { var m = 单层标签(原); return m ? "<" + m[1] + (m[2] || "") + ">" + 文字 + "</" + m[1] + ">" : 文字; }
+  /* 一个值的输入控件。延迟 = 改完（失焦 / 回车）才写回：键名这种边打边写会把别处带乱的用 */
+  function 字段控件HTML(名, 值, 路, 规则, 延迟) {
+    var r = 规范规则(规则 || {}), t = r.类型, 属 = ' data-数据路径="' + esc(路) + '"' + (延迟 ? ' data-数据延迟="1"' : "");
+    if (t === "enum") {
+      var opts = 选项列表(r), 有 = opts.some(function (o) { return o.值 === String(值); });
+      return "<select" + 属 + ' data-数据类型="enum" aria-label="' + esc(名) + '">' +
+        (值 === undefined || 值 === null || 值 === "" || !有 ? '<option value="">（不写）</option>' : "") +
+        (值 !== undefined && 值 !== null && 值 !== "" && !有 ? '<option value="' + esc(值) + '" selected>' + esc(值) + "（当前值）</option>" : "") +
+        opts.map(function (o) { return '<option value="' + esc(o.值) + '"' + (String(值) === o.值 ? " selected" : "") + ">" + esc(o.中文) + (o.中文 !== o.值 ? " · " + esc(o.值) : "") + "</option>"; }).join("") + "</select>";
+    }
+    if (t === "boolean") return '<label class="wb-switch"><input type="checkbox"' + 属 + ' data-数据类型="boolean"' + (值 === true ? " checked" : "") + ' aria-label="' + esc(名) + '"><span class="wb-switch__track"></span></label>';
+    if (t === "number") return '<input type="number"' + 属 + ' data-数据类型="number" value="' + esc(值 === undefined || 值 === null ? "" : 值) + '" aria-label="' + esc(名) + '">';
+    if (r.多行 || (typeof 值 === "object" && 值 !== null) || !能只改文字(值)) {
+      return "<textarea" + 属 + ' rows="2" spellcheck="false" aria-label="' + esc(名) + '">' + esc(typeof 值 === "string" ? 值 : 值 === undefined || 值 === null ? "" : JSON.stringify(值)) + "</textarea>";
+    }
+    return '<input type="text"' + 属 + ' value="' + esc(显示文字(值)) + '"' + (单层标签(值) ? ' data-保标签="1"' : "") + ' aria-label="' + esc(名) + '">';
+  }
+  function 字段名(k, 规则) {
+    var r = 规范规则(规则 || {});
+    if (r.名称) return r.名称;
+    if (r.说明 && r.说明.length <= 10 && r.说明.indexOf("；") < 0) return r.说明;
+    return 参数中文(k, r);
+  }
+  function 字段说明(k, 规则) { var r = 规范规则(规则 || {}); return r.说明 && r.说明 !== 字段名(k, 规则) ? esc(r.说明) : ""; }
+  /* 一行里带上标签的控件 */
+  function 字段HTML(k, 值, 路, 规则, 延迟) {
+    return '<label class="data-field" title="' + 字段说明(k, 规则) + '"><span>' + esc(字段名(k, 规则)) + (参数中文(k, 规范规则(规则 || {})) !== k ? ' <small class="raw">' + esc(k) + "</small>" : "") + "</span>" + 字段控件HTML(字段名(k, 规则), 值, 路, 规则, 延迟) + "</label>";
+  }
+  function 项操作HTML(数组路, i, 长, 动词) {
+    var 属 = ' data-数组="' + esc(数组路) + '" data-下标="' + i + '"';
+    return '<button type="button" class="icon-btn" data-数据操作="上移"' + 属 + ' title="上移"' + (i === 0 ? " disabled" : "") + ">" + 图标("up", 13) + "</button>" +
+      '<button type="button" class="icon-btn" data-数据操作="下移"' + 属 + ' title="下移"' + (i === 长 - 1 ? " disabled" : "") + ">" + 图标("down", 13) + "</button>" +
+      '<button type="button" class="icon-btn" data-数据操作="删项"' + 属 + ' title="删掉这一' + (动词 || "项") + '" aria-label="删掉这一' + (动词 || "项") + '">' + 图标("trash", 13) + "</button>";
+  }
+  /* 数组：一项一张卡片。数组路 是这个数组在数据里的路径（根数组是空串），字段表 是规格里给每一项的字段 */
+  function 列表HTML(数组, 数组路, 字段表, 名) {
+    var h = '<div class="data-items">';
+    if (!数组.length) h += '<div class="wb-empty">还没有' + esc(名) + '。点下面加一个。</div>';
+    数组.forEach(function (项, i) {
+      var 项路 = (数组路 ? 数组路 + "." : "") + i;
+      h += '<div class="data-item" data-项="' + esc(项路) + '"><div class="data-item__head"><b>' + esc(名) + " " + (i + 1) + '</b><span class="data-item__ops">' + 项操作HTML(数组路, i, 数组.length, 名) + "</span></div>" + 项内容HTML(项, 项路, 字段表) + "</div>";
+    });
+    return h + "</div>" + '<button type="button" class="wb-btn wb-btn--sm" data-数据操作="加项" data-数组="' + esc(数组路) + '">＋ 加一个' + esc(名) + "</button>";
+  }
+  function 项内容HTML(项, 项路, 字段表) {
+    if (!是对象(项) && !Array.isArray(项)) return '<div class="data-fields">' + 字段HTML("内容", 项, 项路, 字段表.值 || null) + "</div>";
+    var 键 = [];
+    Object.keys(字段表 || {}).forEach(function (k) { if (!(k in 项)) 键.push([k, undefined]); else 键.push([k, 项[k]]); });
+    Object.keys(项).forEach(function (k) { if (!字段表 || !(k in 字段表)) 键.push([k, 项[k]]); });
+    var 子路 = function (k) { return 项路 ? 项路 + "." + k : String(k); };
+    return '<div class="data-fields">' + 键.map(function (p) {
+      var k = p[0], v = p[1], r = (字段表 || {})[k];
+      if (Array.isArray(v)) return '<div class="data-nested"><span class="data-field__名">' + esc(字段名(k, r)) + "</span>" + 列表HTML(v, 子路(k), 规范规则(r).字段 || {}, 字段名(k, r)) + "</div>";
+      if (是对象(v)) return '<div class="data-nested"><span class="data-field__名">' + esc(字段名(k, r)) + "</span>" + 项内容HTML(v, 子路(k), 规范规则(r).字段 || {}) + "</div>";
+      return 字段HTML(k, v, 子路(k), r);
+    }).join("") + "</div>";
+  }
+  /* 表格 { columns, rows }：rows 的每一项是对象，键就是 columns 里的 key，所以列定义就是它的字段表 */
+  function 表格HTML(数据, 名) {
+    var 值 = 数据.值, 列 = Array.isArray(值.columns) ? 值.columns : [], 行 = Array.isArray(值.rows) ? 值.rows : [];
+    var h = '<div class="data-grid-wrap"><table class="data-grid"><thead><tr><th class="data-grid__num">#</th>' +
+      列.map(function (c) { return "<th>" + esc(显示文字(c && c.title) || (c && c.key) || "（未命名的列）") + "</th>"; }).join("") + '<th class="data-grid__ops">行</th></tr></thead><tbody>';
+    if (!行.length) h += '<tr><td class="data-grid__empty" colspan="' + (列.length + 2) + '">还没有数据行，点下面「加一行」。</td></tr>';
+    行.forEach(function (r, ri) {
+      h += '<tr data-行="' + ri + '"><td class="data-grid__num">' + (ri + 1) + "</td>";
+      列.forEach(function (c) {
+        var k = c && c.key !== undefined && c.key !== null ? String(c.key) : "";
+        h += "<td>" + (k ? 字段控件HTML(显示文字(c.title) || k, 是对象(r) ? r[k] : undefined, "rows." + ri + "." + k, null) : '<span class="wb-help">这一列没有「键」</span>') + "</td>";
+      });
+      h += '<td class="data-grid__ops"><span class="data-item__ops">' + 项操作HTML("rows", ri, 行.length, "行") + "</span></td></tr>";
+    });
+    h += "</tbody></table></div>";
+    h += '<div class="data-foot"><button type="button" class="wb-btn wb-btn--sm" data-数据操作="加行">＋ 加一行</button><span class="wb-help">' + 行.length + " 行 · " + 列.length + " 列</span></div>";
+    h += '<details class="wb-details data-cols-box"><summary>列设置（表头文字、对应键、列宽、对齐）</summary><div class="data-cols">';
+    列.forEach(function (c, i) {
+      h += '<div class="data-col">' + 字段HTML("表头", c && c.title, "columns." + i + ".title", { 类型: "string" }) +
+        字段HTML("键", c && c.key, "columns." + i + ".key", { 类型: "string", 说明: "行里对应的是哪个键；改了它，各行里的键跟着改" }, true) +
+        字段HTML("列宽", c && c.width, "columns." + i + ".width", { 类型: "number" }) +
+        字段HTML("对齐", c && c.align, "columns." + i + ".align", { 类型: "enum", 选项: ["left", "center", "right"] }) +
+        '<button type="button" class="icon-btn data-col__del" data-数据操作="删列" data-下标="' + i + '" title="删掉这一列（各行里对应的值一起删）" aria-label="删掉这一列">' + 图标("trash", 13) + "</button></div>";
+    });
+    h += "</div>" + '<button type="button" class="text-btn" data-数据操作="加列">＋ 加一列</button></details>';
+    /* columns / rows 之外的顶层字段（别的组件可能带着）也列出来 */
+    var 其它 = Object.keys(值).filter(function (k) { return k !== "columns" && k !== "rows"; });
+    if (其它.length) h += '<div class="data-fields" style="margin-top:10px">' + 其它.map(function (k) { return 字段HTML(k, 值[k], k, (数据.规格 && 数据.规格.字段 && 数据.规格.字段[k]) || null); }).join("") + "</div>";
+    return h;
+  }
+  function 数据编辑器HTML(数据) {
+    var h = '<section class="wb-card" id="dataEditor"><h3 class="wb-card__title">' + (数据.错误 ? "数据块" : "内容") + ' <span class="raw">数据块 #' + esc(数据.id) + "</span></h3>";
+    if (数据.错误) return h + '<div class="wb-error">这个数据块读不出来，暂时不能在这里改：' + esc(数据.错误) + "</div></section>";
+    var 值 = 数据.值, 规格 = 数据.规格 || {}, 字段表 = 是对象(规格.字段) ? 规格.字段 : {};
+    h += '<p class="wb-help">点画面里的哪一格，这里就对到哪一格；改完画面马上更新。</p>';
+    if (是对象(值) && Array.isArray(值.columns)) h += 表格HTML(数据, "行");
+    else if (Array.isArray(值)) h += 列表HTML(值, "", 字段表, "项");
+    else if (是对象(值)) h += 项内容HTML(值, "", 字段表);
+    else h += '<div class="wb-empty">这个数据块的内容不是表格 / 列表 / 字段，暂时不能在这里改。</div>';
+    return h + "</section>";
+  }
+
+  /* ---------- 数据块的写回 ---------- */
+  function 路径段(路) { return String(路).split("."); }
+  function 写数据(id, 路, 值) {
+    var 块 = def && def.数据块 && def.数据块[id];
+    if (!块 || 块.错误 !== undefined) return;
+    var 段 = 路径段(路), 容 = 块.值;
+    for (var i = 0; i < 段.length - 1; i += 1) {
+      var s = 段[i], 下 = 容;
+      if (Array.isArray(容)) 下 = 容[Number(s)];
+      else if (是对象(容)) 下 = 容[s];
+      if (!下 || typeof 下 !== "object") return;
+      容 = 下;
+    }
+    var 末 = 段[段.length - 1];
+    if (Array.isArray(容)) 容[Number(末)] = 值;
+    else if (是对象(容)) {
+      if (值 === undefined) delete 容[末]; else 容[末] = 值;
+    }
+  }
+  function 读数据(id, 路) {
+    var 块 = def && def.数据块 && def.数据块[id];
+    if (!块 || 块.错误 !== undefined) return undefined;
+    var v = 块.值, 段 = 路径段(路);
+    for (var i = 0; i < 段.length; i += 1) {
+      if (v === null || v === undefined) return undefined;
+      if (Array.isArray(v)) { var k = Number(段[i]); if (!(k >= 0 && k < v.length)) return undefined; v = v[k]; }
+      else if (是对象(v)) { if (!(段[i] in v)) return undefined; v = v[段[i]]; }
+      else return undefined;
+    }
+    return v;
+  }
+  /* 新加的一项：规格里是文字的字段给空串，其余不写（组件按默认显示） */
+  function 新项(字段表) {
+    var 项 = {};
+    Object.keys(字段表 || {}).forEach(function (k) { if (规范规则(字段表[k]).类型 === "string") 项[k] = ""; });
+    return 项;
+  }
+  /* 控件里的文字 → 数据值 */
+  function 控件值(ctl, 原) {
+    var t = ctl.getAttribute("data-数据类型");
+    if (t === "boolean") return ctl.checked;
+    if (t === "number") { var n = Number(ctl.value); return String(ctl.value).trim() === "" ? "" : isFinite(n) ? n : ctl.value; }
+    if (ctl.tagName === "TEXTAREA" && (typeof 原 === "object" && 原 !== null)) { try { return JSON.parse(ctl.value); } catch (err) { return 原; } }
+    if (ctl.tagName === "TEXTAREA" && !能只改文字(ctl.value)) return ctl.value;
+    return ctl.hasAttribute("data-保标签") ? 写回文字(原, ctl.value) : ctl.value;
+  }
+  function 数据输入(e, 收尾) {
+    var ctl = e.target.closest ? e.target.closest("[data-数据路径]") : null;
+    if (!ctl || !selected) return;
+    var 信息 = 数据块信息(selected.node);
+    if (!信息 || 信息.值 === undefined) return;
+    var 路 = ctl.getAttribute("data-数据路径"), 延迟 = ctl.hasAttribute("data-数据延迟"), 类型 = ctl.getAttribute("data-数据类型") || "";
+    if (延迟 && !收尾) return;                                     /* 延迟的只认收尾 */
+    /* 边打边写的控件：change 是 input 之后再来一次，不用重算；下拉（美化下拉只发 change）和开关例外 */
+    if (!延迟 && 收尾 && ctl.tagName !== "SELECT" && ctl.type !== "checkbox") return;
+    var 原 = 读数据(信息.id, 路);
+    var 值 = 控件值(ctl, 原);
+    if ((类型 === "enum" || 类型 === "number") && 值 === "") 值 = undefined;   /* 「不写」：把这个键去掉，不留空串 */
+    if (JSON.stringify(值) === JSON.stringify(原)) return;
+    if (ctl._hist !== true) { remember(true); ctl._hist = true; }
+    if (!延迟) ctl.addEventListener("blur", function 清() { ctl._hist = false; }, { once: true });
+    写数据(信息.id, 路, 值);
+    /* 列的「键」改了：各行里对应的键跟着改，数据不断档 */
+    var mk = /^columns\.(\d+)\.key$/.exec(路);
+    if (mk && 收尾 && 是对象(信息.值) && Array.isArray(信息.值.rows) && typeof 原 === "string" && typeof 值 === "string" && 值) {
+      信息.值.rows.forEach(function (r) { if (是对象(r) && 原 in r) { r[值] = r[原]; delete r[原]; } });
+      selected.待聚焦 = true; selected.内部 = 路;
+      afterEdit({ inspector: true });
+      return;
+    }
+    afterEdit({ noInspector: true });
+  }
+  function 数据操作(e) {
+    var btn = e.target.closest ? e.target.closest("[data-数据操作]") : null;
+    if (!btn || btn.disabled || !selected) return;
+    var 信息 = 数据块信息(selected.node);
+    if (!信息 || 信息.值 === undefined) return;
+    var op = btn.getAttribute("data-数据操作"), 路 = btn.getAttribute("数据-数组") || "", i = Number(btn.getAttribute("数据-下标"));
+    var 块 = 信息.值, 表 = 路径段(路).reduce(function (v, s) { return v === undefined ? v : Array.isArray(v) ? v[Number(s)] : v[s]; }, 块);
+    var 目标 = "";
+    if (op === "加行" && 是对象(块) && Array.isArray(块.rows)) {
+      块.rows.push(新项按列(块.columns || []));
+      目标 = "rows." + (块.rows.length - 1);
+    } else if (op === "加列" && 是对象(块) && Array.isArray(块.columns)) {
+      var 用 = {}, n = 块.columns.length + 1, 键 = "col" + n;
+      (块.columns || []).forEach(function (c) { if (c && c.key !== undefined) 用[String(c.key)] = true; });
+      while (用[键]) { n += 1; 键 = "col" + n; }
+      块.columns.push({ title: "新列", key: 键 });
+      目标 = "columns." + (块.columns.length - 1) + ".title";
+    } else if (!Array.isArray(表)) return;
+    else if (op === "上移" && i > 0) { 表.splice(i - 1, 0, 表.splice(i, 1)[0]); 目标 = 项路径(路, i - 1); }
+    else if (op === "下移" && i < 表.length - 1) { 表.splice(i + 1, 0, 表.splice(i, 1)[0]); 目标 = 项路径(路, i + 1); }
+    else if (op === "删项") { 表.splice(i, 1); 目标 = 表.length ? 项路径(路, Math.min(i, 表.length - 1)) : ""; }
+    else if (op === "加项") { 表.push(新项(规格字段(信息, 路))); 目标 = 项路径(路, 表.length - 1); }
+    else if (op === "删列" && 是对象(块) && Array.isArray(块.columns)) {
+      var 键2 = (块.columns[i] || {}).key;
+      块.columns.splice(i, 1);
+      if (键2 !== undefined && 键2 !== null) (块.rows || []).forEach(function (r) { if (是对象(r)) delete r[键2]; });
+      目标 = 块.columns.length ? "columns." + Math.min(i, 块.columns.length - 1) + ".title" : "";
+    } else return;
+    remember(true);
+    selected.内部 = 目标 || null;
+    selected.待聚焦 = !!目标;
+    afterEdit({ inspector: true });
+  }
+  /* 规格里某个数组的每一项有哪些字段（规格.字段 一路按 数据.字段 往下找；数组段是下标，不改变当前的字段表） */
+  function 规格字段(信息, 路) {
+    var 表 = 信息.规格 && 是对象(信息.规格.字段) ? 信息.规格.字段 : {};
+    路径段(路).forEach(function (s) { if (表[s]) 表 = 规范规则(表[s]).字段 || {}; else if (!/^\d+$/.test(s)) 表 = {}; });
+    return 表;
+  }
+  /* 表格新行：每个列键给空串 */
+  function 新项按列(列) {
+    var 项 = {};
+    列.forEach(function (c) { if (c && c.key !== undefined && c.key !== null) 项[String(c.key)] = ""; });
+    return 项;
+  }
+  /* 数组里第 i 项的路径（表格行是 rows.i） */
+  function 项路径(数组路, i) { return (数组路 ? 数组路 + "." : "") + i; }
+  /* 面板画好以后对到 selected.内部 那一项（点画面里的某一格、加了一行）：滚到可见、给焦点、闪一下。
+     内部 是 "@参数名" 时找参数卡片（data-prop-key），是数据路径时找那个控件；路径只到某一项（加了一行）就找它里面第一个 */
+  function 聚焦内部() {
+    if (!selected || !selected.待聚焦 || !selected.内部) return;
+    selected.待聚焦 = false;
+    var 内 = selected.内部, host = $("tabContent"), 目标 = null;
+    function 选(选择器) { try { return host.querySelector(选择器); } catch (err) { return null; } }
+    if (内.charAt(0) === "@") {
+      var 卡 = 选('[data-prop-key="' + 内.slice(1).replace(/"/g, '\\"') + '"]');
+      目标 = 卡 ? (卡.querySelector(".prop-pill.active, [data-ctl]") || 卡) : null;
+    } else {
+      目标 = 选('[data-数据路径="' + 内.replace(/"/g, '\\"') + '"]');
+      if (!目标) {
+        var 项 = 选('[data-项="' + 内.replace(/"/g, '\\"') + '"]') || 选('[data-行="' + 内.replace(/^rows\./, "") + '"]');
+        目标 = 项 ? 项.querySelector("[data-数据路径]") : null;
+      }
+    }
+    if (!目标) return;
+    if (目标.scrollIntoView) 目标.scrollIntoView({ block: "center" });
+    var 可聚焦 = 目标.matches && 目标.matches("select") && 目标.parentNode ? (目标.parentNode.querySelector(".wb-select__btn") || 目标) : 目标;
+    try { 可聚焦.focus({ preventScroll: true }); } catch (err) { 可聚焦.focus(); }
+    可聚焦.classList.add("is-target");
+    setTimeout(function () { 可聚焦.classList.remove("is-target"); }, 1800);
   }
 
   /* ---------- 外观 tab ---------- */
@@ -1188,7 +1487,7 @@
     var help = rule.说明 && rule.说明 !== cn ? rule.说明 : "";
     var type名 = type === "enum" ? "单选" : type === "boolean" ? "开关" : type === "number" ? "数字" : type === "color" ? "颜色" : type === "json" ? "JSON" : "文字";
     var canReset = info.explicit && (rule.默认 === undefined || info.val !== info.def);
-    return '<div class="prop-card" data-prop-card="' + idx + '">' +
+    return '<div class="prop-card" data-prop-card="' + idx + '" data-prop-key="' + esc(key) + '">' +
       '<div class="prop-card__head"><div><div class="prop-card__title">' + esc(cn) + (rule.必填 ? ' <span class="badge badge--danger">必填</span>' : "") + ' <span class="badge">' + type名 + "</span></div>" +
       '<span class="prop-card__raw">参数名 · ' + esc(key) + "</span></div>" +
       '<button type="button" class="text-btn" data-reset' + (canReset ? "" : " hidden") + ">恢复默认</button></div>" +
@@ -1350,7 +1649,7 @@
   function 元素卡片HTML(field, node) {
     var attrs = node.属性 || {}, own = Object.prototype.hasOwnProperty.call(attrs, field.key) && attrs[field.key] !== undefined && attrs[field.key] !== "";
     var val = own ? String(attrs[field.key]) : "";
-    return '<div class="prop-card" data-ctx-card>' +
+    return '<div class="prop-card" data-ctx-card data-prop-key="' + esc(field.key) + '">' +
       '<div class="prop-card__head"><div><div class="prop-card__title">' + esc(field.中文) + ' <span class="badge">属性</span></div><span class="prop-card__raw">属性名 · ' + esc(field.key) + "</span></div>" +
       '<button type="button" class="text-btn" data-reset' + (own ? "" : " hidden") + ">清除</button></div>" +
       '<div class="prop-control">' + 元素控件HTML(field, val) + "</div>" +
@@ -1545,7 +1844,7 @@
       }
       if (initVal !== undefined && initVal !== "") { 写属性(node, nk, initVal); afterEdit({ noInspector: true }); }
       row.setAttribute("data-key", nk);
-      var wrap = row.querySelector(".ext-val-wrap"); wrap.innerHTML = 额外值控件HTML(node, nk, entry, false); 绑值控件();
+      var wrap = row.querySelector(".ext-val-wrap"); wrap.innerHTML = 额外值控件HTML(node, nk, entry, false); 绑值控件(); 美化全部下拉(wrap);
       say("已选中「" + (entry ? "参数" : "属性") + " " + nk + "」" + (initVal !== undefined && initVal !== "" ? "，当前值 " + initVal : "，填个值就会写进页面") + "（保存后生效）");
     });
     绑值控件();
@@ -1680,7 +1979,7 @@
       if (opts && opts.length && (ctlVal === "" || !opts.some(function (o) { return o[0] === ctlVal; }))) ctlVal = opts[0][0];
       row.setAttribute("data-key", nk);
       var wrap = row.querySelector(".ext-val-wrap");
-      wrap.innerHTML = 样式值控件HTML(nk, ctlVal, false); 绑值();
+      wrap.innerHTML = 样式值控件HTML(nk, ctlVal, false); 绑值(); 美化全部下拉(wrap);
       设样式(node, nk, ctlVal);
       afterEdit({ noInspector: true });
       say("已选样式「" + (样式属性中文[nk] || nk) + "（" + nk + "）」" + (ctlVal !== "" ? "，当前值 " + ctlVal : "，填个值就会生效") + "（保存后生效）");
@@ -1818,7 +2117,7 @@
       rawText = text; def = got.def; sourceDef = clone(def); sceneList = got.状态;
       savedJSON = JSON.stringify(def);
       undoStack = []; redoStack = []; lastHistoryAt = 0;
-      selected = keepPath && locate(keepPath).node ? { node: locate(keepPath).node, path: keepPath } : null;
+      selected = keepPath && locate(keepPath).node ? { node: locate(keepPath).node, path: keepPath, 内部: selected && selected.内部 || null } : null;
       renderAll(); previewLoaded = false; previewNow(true);
       $("previewBadge").textContent = "已保存到文件"; $("previewBadge").className = "preview-badge";
       if (!quiet) {
@@ -1990,6 +2289,11 @@
 
   var 自动缩放 = true;
   bindPagePanel(); buildLibrary(); 插入说明();
+  美化全部下拉(document);   /* 页面上写死的下拉（页面、尺寸、新建对话框里的） */
+  /* 数据块编辑器的输入和按钮都挂在面板容器上统一处理（面板每次重画，逐个绑会丢） */
+  $("tabContent").addEventListener("input", function (e) { 数据输入(e, false); });
+  $("tabContent").addEventListener("change", function (e) { 数据输入(e, true); });
+  $("tabContent").addEventListener("click", function (e) { 数据操作(e); });
   var qp = "";
   try { qp = new URLSearchParams(location.search).get("页") || ""; } catch (err) { qp = ""; }
   var wanted = qp.replace(/^\.\.\//, "");

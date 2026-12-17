@@ -36,7 +36,7 @@
       this.innerHTML =
         '<section class="demo-list">' +
           '<header class="demo-list__head">' +
-            '<h2 class="demo-list__title ellipsis">' + title + '</h2>' +
+            '<h2 class="demo-list__title ellipsis" data-x-路径="@title">' + title + '</h2>' +
             '<span class="demo-list__actions"><slot name="actions"></slot></span>' +
           '</header>' +
           '<div class="demo-list__body">' +

@@ -108,12 +108,93 @@
   }
   function 下拉选项(值, 中文, 原始, 说明, 次) { return { 值: 值, 中文: 中文, 原始: 原始 === undefined ? 值 : 原始, 说明: 说明, 次: 次 }; }
 
+  /* ---------- 模糊匹配（页面库、组件库、下拉里的筛选共用一份） ----------
+     查询按空格拆成几个词，每个词都要对上；一个词对一段文字的打分：
+       子串 100 起（越靠前、文字越短越高）＞ 按顺序出现的字 60 起 ＞ 拼音首字母 50 起（查询是纯英文字母时）＞ 字有重叠 20 起（容错）
+     例：「cy」「cyb」能搜到「成员列表」，「shouye」不行（只有首字母，不带全拼表），「成员 列表」两个词都要求对上。
+     拼音首字母用 Intl.Collator("zh") 比较 23 个声母边界字得到，不带的字表、不查接口；环境里没有中文排序（自检不过）就只按前几种匹配。
+     模糊匹配(项, 查询) → 对上的那些项，按得分从高到低（项是字符串，或带 文本 字段的对象；查询为空原样返回） */
+  var 首字母函数 = null;
+  function 首字母(ch) {
+    if (首字母函数) return 首字母函数(ch);
+    var 取 = null;
+    try {
+      var c = new Intl.Collator("zh");
+      var 界 = "啊芭擦搭蛾发噶哈击喀垃妈拿哦啪期然撒塌挖昔压匝", 母 = "ABCDEFGHJKLMNOPQRSTWXYZ";
+      var 依次 = true;
+      for (var i = 1; i < 界.length; i += 1) if (c.compare(界.charAt(i - 1), 界.charAt(i)) >= 0) { 依次 = false; break; }
+      if (依次) {
+        var 缓 = {};
+        取 = function (ch2) {
+          if (ch2 in 缓) return 缓[ch2];
+          var out = "Z";
+          for (var k = 0; k < 界.length; k += 1) if (c.compare(ch2, 界.charAt(k)) < 0) { out = k ? 母.charAt(k - 1) : ""; break; }
+          缓[ch2] = out;
+          return out;
+        };
+      }
+    } catch (err) { 取 = null; }
+    首字母函数 = 取 || function () { return ""; };
+    return 首字母函数(ch);
+  }
+  function 双字(s) {
+    var out = [], a = Array.from(s);
+    for (var i = 0; i + 1 < a.length; i += 1) out.push(a[i] + a[i + 1]);
+    return out;
+  }
+  function 词分(text, term) {
+    var t = String(text).toLowerCase(), q = String(term).toLowerCase();
+    if (!q) return 1;
+    var at = t.indexOf(q);
+    if (at >= 0) return 100 + Math.max(0, 20 - at) - Math.min(20, t.length - q.length);
+    var j = 0, 上 = -1, 间隔 = 0;
+    for (var i = 0; i < t.length && j < q.length; i += 1) {
+      if (t.charAt(i) !== q.charAt(j)) continue;
+      if (上 >= 0) 间隔 += i - 上 - 1;
+      上 = i; j += 1;
+    }
+    if (j === q.length) return 60 - Math.min(30, 间隔);
+    if (/^[a-z]+$/.test(q)) {
+      var py = "", 字 = Array.from(String(text));
+      for (var k = 0; k < 字.length; k += 1) py += 字[k].charCodeAt(0) > 255 ? 首字母(字[k]) : 字[k].toLowerCase();
+      var p2 = py.toLowerCase().indexOf(q);
+      if (p2 >= 0) return 50 - Math.min(20, p2);
+    }
+    var a = 双字(t), b = 双字(q);
+    if (a.length && b.length) {
+      var 同 = 0;
+      b.forEach(function (g) { if (a.indexOf(g) >= 0) 同 += 1; });
+      var 相似 = 2 * 同 / (a.length + b.length);
+      if (相似 >= 0.5) return 20 + 相似 * 20;
+    }
+    return 0;
+  }
+  function 模糊匹配(项, 查询) {
+    var 词 = String(查询 || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    var 出 = [];
+    (项 || []).forEach(function (it) {
+      var text = typeof it === "string" ? it : (it && it.文本) || "";
+      var 分 = 0;
+      for (var i = 0; i < 词.length; i += 1) {
+        var s = 词分(text, 词[i]);
+        if (!s) return;
+        分 += s;
+      }
+      出.push({ 项: it, 分: 分, 长: String(text).length, 序: 出.length });
+    });
+    出.sort(function (a, b) { return b.分 - a.分 || a.长 - b.长 || a.序 - b.序; });
+    return 出.map(function (x) { return x.项; });
+  }
+
   /* ---------- 美化下拉：原生 <select> 仍是唯一事实源，外面包一层统一好看的自定义界面 ----------
      - 触发钮显示当前选中项文字；点开是自定义弹层（统一样式、悬停 / 选中 / 禁用态、可滚动）；
-     - 选择时把值写回 <select> 并触发 change，既有 onchange 逻辑一行不用改；
+     - 选择时把值写回 <select> 并触发 change（冒泡的，和原生一样），既有 onchange 逻辑一行不用改；
      - 弹层是 <select> 包裹层的子节点、position:fixed（配合偏移补偿，对话框遮罩的 backdrop-filter
        也不影响定位），包裹层被重建时弹层随之销毁，不泄漏；
-     - 弹层每次打开都按 <select> 当前选项重画；填下拉() 重新填选项后经 _wbSelUpd 自动同步。 */
+     - 弹层每次打开都按 <select> 当前选项重画；填下拉() 重新填选项后经 _wbSelUpd 自动同步；
+       别处直接改了选项（innerHTML、option 的文字、disabled）由 MutationObserver 同步，select.value 改了调 刷新下拉()。
+     - 选项 ≥ 10 个时弹层顶上带筛选框（模糊匹配），打开就能打字筛；上下键在筛出来的行里走，回车选中。
+     - 弹层里可以滚动（页面滚动才关弹层，弹层自己滚动不关）。 */
   var 弹层序号 = 0;
   function 美化下拉(select) {
     if (!select || select._wb美化) return select;
@@ -137,15 +218,19 @@
       btn.textContent = op ? op.textContent : "";
       btn.classList.toggle("is-empty", !op || op.value === "");
       btn.classList.toggle("is-raw", !!(op && op.classList.contains("wb-raw-value")));
+      btn.disabled = !!select.disabled;
       btn.title = btn.textContent;
     }
     function 外点(e) { if (!pop.contains(e.target) && !btn.contains(e.target)) 关闭(); }
+    /* 页面滚了要关弹层（按钮走了，弹层还停在原地就错了）；弹层自己内部的滚动不算——
+       以前不分开，列表一滚就被当成页面滚动，弹层立刻关掉，长列表根本滚不动 */
+    function 滚动(e) { if (pop.contains(e.target)) return; 关闭(); }
     function 关闭() {
       if (!打开) return;
       打开 = false; pop.hidden = true; btn.setAttribute("aria-expanded", "false");
       document.removeEventListener("mousedown", 外点, true);
       window.removeEventListener("resize", 关闭);
-      window.removeEventListener("scroll", 关闭, true);
+      window.removeEventListener("scroll", 滚动, true);
     }
     function 定位() {
       /* 先贴到 (0,0) 探测「固定定位真正的原点」：遇到 backdrop-filter / transform 这类
@@ -166,6 +251,7 @@
       pop.style.top = (y - offY) + "px";
       pop.style.visibility = "";
     }
+    function 可选行() { return 行表.filter(function (row) { return !row.hidden && !select.options[row._i].disabled; }); }
     function 亮活动() {
       行表.forEach(function (row, i) { row.classList.toggle("active", i === 活动序); });
       if (活动序 >= 0 && 行表[活动序]) {
@@ -173,9 +259,21 @@
         btn.setAttribute("aria-activedescendant", 行表[活动序].id);
       }
     }
+    /* 选项多（≥ 10 个）时弹层顶上带一个筛选框：边打边筛，和页面库、组件库用同一个模糊匹配（子串 / 按顺序的字 / 拼音首字母） */
+    var 搜索框 = null;
     function 画弹层() {
       pop.innerHTML = "";
       行表 = [];
+      搜索框 = null;
+      if (select.options.length >= 10) {
+        搜索框 = el("input", "wb-select__search");
+        搜索框.type = "text";
+        搜索框.placeholder = "打几个字筛选（支持拼音首字母）";
+        搜索框.setAttribute("aria-label", "筛选选项");
+        搜索框.autocomplete = "off";
+        搜索框.addEventListener("input", function () { 筛选(this.value); });
+        pop.appendChild(搜索框);
+      }
       Array.prototype.forEach.call(select.options, function (op, i) {
         var row = el("div", "wb-select__opt"
           + (op.disabled ? " is-dis" : "") + (op.selected ? " is-sel" : "")
@@ -188,9 +286,21 @@
         if (次) row.appendChild(el("span", "wb-select__opt-sub", 次));
         if (op.selected && !op.disabled) row.appendChild(el("span", "wb-select__tick", "✓"));
         row._i = i;
+        row._文本 = op.textContent + " " + (次 || "");
         row.onclick = function () { if (!op.disabled) 选中(i); };
         行表.push(row); pop.appendChild(row);
       });
+    }
+    function 筛选(q) {
+      var 词 = String(q || "").trim();
+      var 命中 = 词 ? 模糊匹配(行表.map(function (row) { return { 行: row, 文本: row._文本 }; }), 词).map(function (x) { return x.行; }) : null;
+      行表.forEach(function (row) { row.hidden = !!词 && 命中.indexOf(row) < 0; });
+      var 旧 = pop.querySelector(".wb-select__empty");
+      if (旧) 旧.remove();
+      var 可 = 可选行();
+      if (词 && !可.length) pop.appendChild(el("div", "wb-select__empty", "没有匹配的选项"));
+      活动序 = 可.length ? 可[0]._i : -1;
+      亮活动();
     }
     function 选中(i) {
       var op = select.options[i];
@@ -198,44 +308,61 @@
       var changed = select.value !== op.value;
       select.value = op.value;
       刷新按钮(); 关闭();
-      if (changed) select.dispatchEvent(new Event("change"));
+      if (changed) select.dispatchEvent(new Event("change", { bubbles: true }));   /* 和原生一样冒泡：挂在容器上的统一处理才收得到 */
       btn.focus();
     }
     function 打开弹层() {
       if (select.disabled || select.options.length === 0) return;
       画弹层();
+      /* 活动行：选中的那一项（它可见、可用时），否则第一个可用的 */
       活动序 = -1;
-      Array.prototype.some.call(select.options, function (op, i) { if (!op.disabled) { 活动序 = i; return true; } return false; });
+      var 选中序 = -1;
+      Array.prototype.forEach.call(select.options, function (op, i) { if (op.selected && !op.disabled && 选中序 < 0) 选中序 = i; });
+      if (选中序 >= 0 && !行表[选中序].hidden) 活动序 = 选中序;
+      else { var 可 = 可选行(); 活动序 = 可.length ? 可[0]._i : -1; }
       打开 = true; pop.hidden = false; 定位(); 亮活动();
       btn.setAttribute("aria-expanded", "true");
       document.addEventListener("mousedown", 外点, true);
       window.addEventListener("resize", 关闭);
-      window.addEventListener("scroll", 关闭, true);
+      window.addEventListener("scroll", 滚动, true);
+      /* 带筛选框时光标直接落进去，打开就能打字 */
+      if (搜索框) { 搜索框.value = ""; 搜索框.focus(); }
+    }
+    function 挪动(dir) {
+      var 可 = 可选行();
+      if (!可.length) return;
+      var 位 = 可.indexOf(行表[活动序]);
+      if (位 < 0) 活动序 = dir > 0 ? 可[0]._i : 可[可.length - 1]._i;
+      else 活动序 = 可[(位 + dir + 可.length) % 可.length]._i;
+      亮活动();
     }
     function 键盘(e) {
+      var 在筛选框 = !!搜索框 && e.target === 搜索框;
       if (!打开) {
-        if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); 打开弹层(); }
+        if (!在筛选框 && (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); e.stopPropagation(); 打开弹层(); }
         return;
       }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault(); e.stopPropagation();
-        var dir = e.key === "ArrowDown" ? 1 : -1, n = select.options.length;
-        for (var k = 1; k <= n; k++) {
-          var i = (活动序 + dir * k + n * 2) % n;
-          if (!select.options[i].disabled) { 活动序 = i; 亮活动(); break; }
-        }
-      } else if (e.key === "Enter" || e.key === " ") {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); 挪动(e.key === "ArrowDown" ? 1 : -1); }
+      else if (e.key === "Enter" || (e.key === " " && !在筛选框)) {
         e.preventDefault(); e.stopPropagation();
         if (活动序 >= 0) 选中(活动序);
-      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); 关闭(); }
+      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); 关闭(); btn.focus(); }
       else if (e.key === "Tab") { 关闭(); }
     }
-    btn.addEventListener("keydown", 键盘);
+    /* 键盘事件绑在包裹层上：触发钮和弹层里的筛选框都在里面 */
+    wrap.addEventListener("keydown", 键盘);
     btn.addEventListener("click", function () { if (打开) 关闭(); else 打开弹层(); });
     刷新按钮();
     select._wbSelUpd = function () { 刷新按钮(); if (打开) { 画弹层(); 定位(); } };
+    /* 别处直接改了选项（innerHTML 重建、改某个 option 的文字、改 disabled）也同步到按钮：
+       不用每处都记得调 刷新下拉 */
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(function () { select._wbSelUpd(); }).observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ["selected", "disabled"] });
+    }
     return select;
   }
+  /* 选项被程序改了以后（改了 select.value、换了 option 文字）同步一下触发钮 */
+  function 刷新下拉(select) { if (select && select._wbSelUpd) select._wbSelUpd(); }
   /* 让被美化的下拉获得焦点：焦点落在触发钮上（select 本体已隐藏） */
   function 聚焦下拉(select) {
     if (select && select._wb美化) { var btn = select.parentNode.querySelector(".wb-select__btn"); if (btn) btn.focus(); }
@@ -374,6 +501,6 @@
     return sw;
   }
 
-  window.工作台 = { 图标: 图标, 选项文字: 选项文字, 填下拉: 填下拉, 下拉选项: 下拉选项, 美化下拉: 美化下拉, 聚焦下拉: 聚焦下拉, 对话框: 对话框, 确认: 确认, 输入: 输入, 提示: 提示, 色板: 色板, 开关: 开关, 归一色: 归一色,
+  window.工作台 = { 图标: 图标, 选项文字: 选项文字, 填下拉: 填下拉, 下拉选项: 下拉选项, 模糊匹配: 模糊匹配, 美化下拉: 美化下拉, 刷新下拉: 刷新下拉, 聚焦下拉: 聚焦下拉, 对话框: 对话框, 确认: 确认, 输入: 输入, 提示: 提示, 色板: 色板, 开关: 开关, 归一色: 归一色,
     记住: 记住, 忘掉: 忘掉, 转义: 转义, 文件基名: 文件基名, 文件参数: 文件参数, 名称非法: 名称非法, el: el };
 })();

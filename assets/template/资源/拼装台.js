@@ -140,9 +140,30 @@
   }
 
   /* ---------- 页面库 ---------- */
+  /* 目录里有、但还没进 页面索引.js 的页面（AI 新生成的页面没跑过同步就是这样）：由本地服务的 /api/canvas/pages 现扫目录得来，
+     没有服务（直接双击打开）就是空的。列进页面库并标「未登记」，不用等同步也能搜到、能拖进流程 */
+  var 未登记页面 = [];
   function 全部页面() {
-    var pages = (window.页面索引 && window.页面索引.页面) || {};
-    return Object.keys(pages).sort().map(function (file) { return { 文件: file, 名称: pages[file].名称 || T.文件基名(file) }; });
+    var pages = (window.页面索引 && window.页面索引.页面) || {}, out = [];
+    Object.keys(pages).forEach(function (file) { out.push({ 文件: file, 名称: pages[file].名称 || T.文件基名(file) }); });
+    未登记页面.forEach(function (p) { if (!pages[p.文件]) out.push({ 文件: p.文件, 名称: p.名称 || T.文件基名(p.文件), 未登记: true }); });
+    out.sort(function (a, b) { return a.文件 < b.文件 ? -1 : a.文件 > b.文件 ? 1 : 0; });
+    return out;
+  }
+  function 刷新页面库() {
+    if (!有服务) return;
+    var 表 = (window.页面索引 && window.页面索引.页面) || {};
+    fetch("/api/canvas/pages", { cache: "no-store", headers: { "x-canvas-token": window.画布本地服务.令牌 } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j.ok || !Array.isArray(j.页面)) return;
+        /* 页面库只放原型页（标注页在流程里是另一类，用「标注」下拉选）；索引里已有的不算 */
+        var 下 = j.页面.filter(function (p) { return p.文件.indexOf("原型/") === 0 && !表[p.文件]; });
+        var 变了 = JSON.stringify(下) !== JSON.stringify(未登记页面);
+        未登记页面 = 下;
+        if (变了) { 存在性 = {}; renderLibrary(); if (sel) fillForm(); }
+      })
+      .catch(function () { /* 列不出来就只按索引显示 */ });
   }
   function 建快照索引() { 快照图 = {}; if (!快照表) return; Object.keys(快照表).forEach(function (k) { var b = k.split("?")[0]; if (!快照图[b]) 快照图[b] = 快照表[k]; }); }
   function 缩略图地址(file) {
@@ -165,17 +186,21 @@
     });
   }
   function renderLibrary() {
-    var host = $("library"), q = ($("pageSearch").value || "").trim().toLowerCase();
+    var host = $("library"), q = ($("pageSearch").value || "").trim();
     if (!host) return;
     host.innerHTML = "";
-    var list = 全部页面().filter(function (p) { return !q || (p.名称 + " " + p.文件).toLowerCase().indexOf(q) >= 0; });
+    /* 搜索是模糊匹配（子串 / 按顺序的字 / 拼音首字母，见 工作台公共.js 的 模糊匹配）；没输入时按文件名顺序列全部 */
+    var 候选 = 全部页面().map(function (p) { return { 文件: p.文件, 名称: p.名称, 未登记: p.未登记, 文本: p.名称 + " " + T.文件基名(p.文件) + " " + p.文件 }; });
+    var list = q ? T.模糊匹配(候选, q) : 候选;
     $("libraryCount").textContent = String(list.length);
-    if (!list.length) { host.appendChild(T.el("div", "lib-empty", "没有匹配的页面。可以点下面的「去拼一个新页面」。")); return; }
+    if (!list.length) { host.appendChild(T.el("div", "lib-empty", "没有匹配的页面。换个说法试试（拼音首字母也行），或点下面的「去拼一个新页面」。")); return; }
     list.forEach(function (p) {
       var missing = 存在性[p.文件] === false, used = 当前流程已有(p.文件);
-      var tile = T.el("div", "lib-item" + (missing ? " is-missing" : "") + (used ? " is-used" : ""));
+      var tile = T.el("div", "lib-item" + (missing ? " is-missing" : "") + (used ? " is-used" : "") + (p.未登记 ? " is-unregistered" : ""));
       tile.setAttribute("role", "listitem"); tile.draggable = !missing; tile.dataset.file = p.文件; tile.tabIndex = 0;
-      tile.title = missing ? "找不到这个页面文件：" + p.文件 : "点一下加到流程末尾，或拖到中间的步骤列表里" + (used ? "（这条流程里已经有它）" : "");
+      tile.title = missing ? "找不到这个页面文件：" + p.文件
+        : p.未登记 ? "目录里有这个页面文件，但还没进 页面索引.js（没跑过同步）。可以先加进流程；保存后跑一次同步（sync / verify）就登记了"
+        : "点一下加到流程末尾，或拖到中间的步骤列表里" + (used ? "（这条流程里已经有它）" : "");
       tile.appendChild(缩略图元素(p.文件, "lib-item__thumb"));
       var info = T.el("div", "lib-item__text");
       var name = T.el("b", "", p.名称); name.title = p.名称; info.appendChild(name);
@@ -963,10 +988,11 @@
   window.addEventListener("beforeunload", function (e) { if (hasChanges) { e.preventDefault(); e.returnValue = ""; } });
   window.addEventListener("focus", function () {
     状态缓存 = {};   /* 回到本页时页面文件可能已在「拼页面」里改过：状态列表重新读 */
+    刷新页面库();    /* 也可能多了新页面（AI 生成的）：目录里现扫一遍 */
     if (!有服务) return;
     var prev = window.页面索引;
     var s = document.createElement("script"); s.src = "../页面索引.js?t=" + Date.now();
-    s.onload = function () { s.remove(); var now = window.页面索引; if (now && prev && now.生成时间 === prev.生成时间) window.页面索引 = prev; else { 存在性 = {}; renderLibrary(); if (sel) fillForm(); } };
+    s.onload = function () { s.remove(); var now = window.页面索引; if (now && prev && now.生成时间 === prev.生成时间) window.页面索引 = prev; else { 存在性 = {}; renderLibrary(); if (sel) fillForm(); } 刷新页面库(); };
     s.onerror = function () { s.remove(); window.页面索引 = prev; };
     document.head.appendChild(s);
   });
@@ -978,6 +1004,7 @@
   var 预览偏好 = T.记住("mf-preview");
   setPreview(预览偏好 === null ? window.innerWidth >= 1360 : 预览偏好 === "1");
   renderLibrary(); renderList(); fillForm(); showLint(); updateState();
+  刷新页面库();
   say(清单.流程框.length ? "清单已读取：点左侧页面加步骤，或按住步骤拖动调整顺序" : "清单已读取：先点「新建流程」开始");
   setTimeout(function () { loadAndPreview(false); }, 0);
 })();
