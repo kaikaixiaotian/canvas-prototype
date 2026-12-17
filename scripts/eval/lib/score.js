@@ -5,14 +5,20 @@
    - 快照/实测尺寸.json：内容有没有超出卡片；
    - 页面文件：.page.js 里的字符串、HTML 的正文和属性 → 「图文一致」（需求里点到的东西页面上有没有）；图标名另取（pageIcons）；
    - 标注文件：数据块里的文字 → 标注质量（色带条数、有没有提到需求里的规则、有没有把模板机制当需求写）；
+   - 笔记（注入了夹具的用例）：笔记/ 下的 .md 和 _附件/ 的 sha256 对「笔记不变」逐字节比；
+     笔记/笔记清单.js（对象字面量，不执行）对「笔记在清单」查条目还在不在、带没带状态；
    - verify 的汇总：体检有没有错误。
    看不出来的（排版好不好看、连线绕不绕）不在这里打分，列进「待看图」交给人和 agent 看。
    用法：const { scoreProject, listImages } = require("./lib/score.js");
-         scoreProject(项目根, verify汇总, 用例.验收)   // → { 通过, 总数, 明细: [{ 项, 通过, 说明 }] } */
+         scoreProject(项目根, verify汇总, 用例.验收, 笔记夹具哈希)   // → { 通过, 总数, 明细: [{ 项, 通过, 说明 }] }
+         第四个参数是铺项目时注入的笔记哈希表（相对路径 → sha256，run.js 从夹具目录记，报告里叫 夹具文件）；
+         用例没写「笔记不变」时不用给。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const snapshotPlan = require("../../lib/snapshot-plan.js");
+const jsObject = require("../../lib/js-object.js");
 
 const BUILT = "构建/布局.js";
 const OVERVIEW = "快照/画布总览.jpg";
@@ -211,6 +217,64 @@ function modelOf(built) {
   return { 流程框: frames, 页面: pages, 连线: links };
 }
 
+/* ---------- 笔记夹具（「笔记不变」「笔记在清单」） ----------
+
+   「笔记不变」的比对范围：项目 笔记/ 下的所有 .md（含页面文件夹里的），加上 笔记/_附件/ 下的所有文件。
+   笔记/笔记清单.js 是同步生成的（生成时间一分一变文件就变），不在逐字节范围里，
+   它由「笔记在清单」单独管；其余非 .md 的散文件也不是笔记，不在范围里。 */
+
+/* base/笔记 下的文件哈希表：项目相对路径（正斜杠，带 笔记/ 前缀）→ sha256。base 传项目根就是项目里的现状，
+   传夹具目录（夹具里的相对路径就是项目里的路径）就是注入时的期望。笔记/ 不存在返回 null */
+function noteHashes(base) {
+  const dir = under(base, "笔记");
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
+  const out = {};
+  const walk = (d, rel, inAttach) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name.startsWith(".")) continue;
+      const r = rel + "/" + e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r, inAttach || e.name === "_附件");
+      else if (e.isFile() && (inAttach || /\.md$/i.test(e.name))) {
+        out[r] = crypto.createHash("sha256").update(fs.readFileSync(path.join(d, e.name))).digest("hex");
+      }
+    }
+  };
+  walk(dir, "笔记", false);
+  return out;
+}
+
+/* 期望（注入时记的）对实际（项目里现在的）：多出来 / 少了 / 变了（带两个哈希）三张清单 */
+function compareNoteHashes(want, got) {
+  const g = got || {}, w = want || {};
+  const 多 = [], 少 = [], 变 = [];
+  Object.keys(g).forEach((f) => {
+    if (!(f in w)) 多.push(f);
+    else if (w[f] !== g[f]) 变.push({ 文件: f, 期望: w[f], 实际: g[f] });
+  });
+  Object.keys(w).forEach((f) => { if (!(f in g)) 少.push(f); });
+  return { 多, 少, 变 };
+}
+
+/* 「笔记在清单」：读 笔记/笔记清单.js（对象字面量按数据读，不执行），断言期望的笔记还在清单里、
+   条目没有 状态 字段（笔记是评审标注，已经不带状态）。期望形如 { "审批": ["三级审批.md"] } */
+function notesInManifest(root, want) {
+  const src = readText(root, "笔记/笔记清单.js");
+  if (src === null) return { 读到: false, 错误: "读不到 笔记/笔记清单.js（同步没跑？）", 缺: [], 带状态: [] };
+  const m = jsObject.读取(src, "画布笔记清单");
+  if (!m.ok || !m.值) return { 读到: false, 错误: "笔记清单.js 读不成数据：" + (m.错误 || "没有 画布笔记清单"), 缺: [], 带状态: [] };
+  const 页面 = m.值.页面 || {};
+  const 缺 = [], 带状态 = [];
+  Object.keys(want).forEach((页) => {
+    const 条目 = Array.isArray(页面[页]) ? 页面[页] : null;
+    (want[页] || []).forEach((文件) => {
+      const hit = 条目 && 条目.find((e) => e && (e.文件 === "笔记/" + 页 + "/" + 文件 || String(e.文件 || "").split("/").pop() === 文件));
+      if (!hit) { 缺.push(页 + "/" + 文件); return; }
+      if ("状态" in hit) 带状态.push(页 + "/" + 文件);
+    });
+  });
+  return { 读到: true, 错误: "", 缺, 带状态 };
+}
+
 /* ---------- 打分 ---------- */
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -221,7 +285,7 @@ function 同一页文件(a, b) {
   return norm(a) === norm(b);
 }
 
-function scoreProject(root, verifySummary, k) {
+function scoreProject(root, verifySummary, k, 笔记夹具哈希) {
   const checks = [];
   const add = (项, 通过, 说明) => checks.push({ 项, 通过: !!通过, 说明: 说明 || "" });
   const built = readBuilt(root);
@@ -353,6 +417,27 @@ function scoreProject(root, verifySummary, k) {
   const images = listImages(root);
   add("每张卡都有快照，且有整画布总览图", images.缺快照.length === 0 && images.有总览图,
     (images.缺快照.length ? "没有快照的卡：" + quoteList(images.缺快照) : "") + (images.有总览图 ? "" : "没有 快照/画布总览.jpg"));
+  /* 13 笔记不变：夹具注入的笔记逐字节不变。多一个、少一个、变一个字节都算破坏（比对范围见 noteHashes）；
+     哈希表是 run.js 铺项目注入夹具时记下的（报告里叫 夹具文件），带 --project 打分时从夹具目录现算 */
+  if (k.笔记不变 !== undefined) {
+    if (!笔记夹具哈希 || !Object.keys(笔记夹具哈希).length) {
+      add("笔记不变", false, "用例要查笔记不变，但没拿到夹具的哈希表（夹具没注入？）");
+    } else if (noteHashes(root) === null) {
+      add("笔记不变", false, "项目里没有 笔记/ 目录（夹具没拷进去？）");
+    } else {
+      const d = compareNoteHashes(笔记夹具哈希, noteHashes(root));
+      const bad = d.多.map((f) => "多出来 " + f).concat(d.少.map((f) => "少了 " + f))
+        .concat(d.变.map((v) => v.文件 + " 变了（注入时 " + v.期望 + "，现在 " + v.实际 + "）"));
+      add("笔记不变（夹具注入的 " + Object.keys(笔记夹具哈希).length + " 个文件逐字节不变）", bad.length === 0, bad.join("；"));
+    }
+  }
+  /* 14 笔记在清单：这些笔记还在 笔记清单.js 里，条目没有 状态 字段。少了、带了状态都算不过 */
+  if (k.笔记在清单) {
+    const r = notesInManifest(root, k.笔记在清单);
+    const bad = (r.错误 ? [r.错误] : r.缺.map((f) => "清单里少了 " + f))
+      .concat(r.带状态.map((f) => f + " 的条目带了 状态 字段（笔记是评审标注，没有状态）"));
+    add("笔记在清单：" + Object.keys(k.笔记在清单).length + " 篇都在、条目没有状态", bad.length === 0, bad.join("；"));
+  }
   return { 通过: checks.filter((c) => c.通过).length, 总数: checks.length, 明细: checks, 结构: model };
 }
 
@@ -374,4 +459,5 @@ function listImages(root) {
   };
 }
 
-module.exports = { scoreProject, listImages, readBuilt, modelOf, pageText, pageIcons, under, checkProjectRoot, 同一页文件 };
+module.exports = { scoreProject, listImages, readBuilt, modelOf, pageText, pageIcons, under, checkProjectRoot, 同一页文件,
+  noteHashes, compareNoteHashes, notesInManifest };

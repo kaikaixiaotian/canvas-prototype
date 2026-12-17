@@ -6,7 +6,12 @@
                                          得了满分说明这条用例分辨不出这次改动，尺子有问题；
      有做好的成品（基线 字段）            再出一条成品得分：成品铺在当前模板上（new 出空项目再盖上），跑 verify，按「验收」打分。
                                          改需求的用例的成品 = 起点成品 + 基线目录（只存改过的文件）；
-     没有成品的用例（全新项目、还没跑过）  报「待跑」并打印需求，等 agent 做完带 --project 来打分。
+     没有成品（基线 字段）的用例          报「待跑」并打印需求，等 agent 做完带 --project 来打分。
+                                         起点是存量项目的也一样待跑：先铺一个起点项目（带夹具）交给它做。
+   用例带「夹具」（scripts/eval/fixtures/ 下的目录名）时，铺完成品、跑 verify 之前把夹具目录原样拷进项目根
+   （夹具里的相对路径就是项目里的路径），拷完跑一次同步让 笔记/笔记清单.js 生成出来；每个文件的 sha256
+   记进报告（夹具文件），「笔记不变」验收项按它逐字节比。带 --session 时报告的往返里多列一项
+   「读笔记的命令」（命令行调 prototype-cli notes 的次数和命令文本，只列出不判分）。
    报告：out/eval/<时间戳>/报告.json，最近一次的另存一份 out/eval/最新报告.json。
    退出码：0 = 没有比基线低、没有低于 --min、尺子没失灵；1 = 有一样不满足。
    用法：
@@ -32,6 +37,7 @@ const HERE = __dirname;
 const REPO = path.join(HERE, "..", "..");
 const CASES = path.join(HERE, "cases");
 const BASELINE = path.join(HERE, "baseline");
+const FIXTURES = path.join(HERE, "fixtures");
 const OUT_HOME = path.join(REPO, "out", "eval");
 const LATEST = "最新报告.json";
 
@@ -166,6 +172,23 @@ async function materialize(layers, dest, opts) {
   }
 }
 
+/* 把用例点名的夹具（scripts/eval/fixtures/ 下的目录）原样拷进项目根：夹具里的相对路径就是项目里的路径
+   （评审笔记 夹具带的是 笔记/<页面名>/*.md，铺的时候盖完成品、跑 verify 之前做）。
+   拷贝走 copyTree（fs.copyFileSync，字节不变）；每个文件的 sha256 记进 rec.夹具文件（相对路径 → 哈希），
+   「笔记不变」验收项拿它对项目现状逐字节比。拷完跑一次同步，让 笔记/笔记清单.js 生成出来——
+   清单是同步生成的文件，不在逐字节范围里，它由「笔记在清单」验收项管。 */
+async function injectFixture(root, name, rec) {
+  const src = under(FIXTURES, name);
+  if (!fs.existsSync(src) || !fs.statSync(src).isDirectory()) {
+    throw new Error("没有这个夹具：scripts/eval/fixtures/" + name + "（夹具目录名要和用例里的「夹具」一致）");
+  }
+  copyTree(src, root);
+  rec.夹具 = name;
+  rec.夹具文件 = scoreLib.noteHashes(src);
+  const sync = require("../lib/sync-core.js").syncIndex(root, {});
+  if (sync.code !== 0) throw new Error("夹具注入后的同步没跑成：" + (sync.行 || []).join(" / "));
+}
+
 /* 在本进程里跑一条 CLI 命令，收走它的输出（--json 的结果在 console.log 里） */
 async function cliJson(args) {
   const keep = { log: console.log, error: console.error };
@@ -214,21 +237,32 @@ function layersOf(c) {
 }
 const pct = (r) => (r.总分 ? Math.round((r.得分 / r.总分) * 100) : 0);
 
-/* 铺好 layers 这几份成品。同一个组合只铺一次、verify 只跑一遍（E1 的成品 E1 自己和 E3 / E5 的改动前核对共用） */
-async function projectFor(ctx, layers) {
-  const key = layers.join("+");
+/* 铺好 layers 这几份成品。同一个组合（含同一种夹具）只铺一次、verify 只跑一遍
+   （E1 的成品 E1 自己和 E3 / E5 的改动前核对共用；E6 的带夹具组合另铺一份） */
+async function projectFor(ctx, layers, fixture) {
+  const key = layers.join("+") + (fixture ? "+" + fixture : "");
   if (!ctx.projects[key]) {
     const root = under(ctx.work, key);
     await materialize(layers.map((n) => under(BASELINE, n)), root);
-    ctx.projects[key] = { root, measured: null };
+    const rec = { root, measured: null, 夹具: "", 夹具文件: null };
+    if (fixture) await injectFixture(root, fixture, rec);
+    ctx.projects[key] = rec;
   }
   return ctx.projects[key];
 }
 
-/* 一个项目按「验收」打分，结果写进 r。mode：agent 成品（命令行给的项目）/ 基线成品 / 起点成品（改动前核对） */
+/* 一个项目按「验收」打分，结果写进 r。mode：agent 成品（命令行给的项目）/ 基线成品 / 起点成品（改动前核对）。
+   shared 是铺出来的项目记录（改动前核对和成品共用一份度量）；--project 的项目没有记录，
+   夹具哈希从夹具目录现算（注入是逐字节拷贝，两边一样） */
 async function scoreIt(r, c, mode, proj, shared) {
   r.模式 = mode;
   r.项目 = proj;
+  const 夹具哈希 = shared ? shared.夹具文件 : (c.夹具 ? scoreLib.noteHashes(under(FIXTURES, c.夹具)) : null);
+  if (c.夹具) {
+    if (!夹具哈希) throw new Error("没有这个夹具：scripts/eval/fixtures/" + c.夹具);
+    r.夹具 = c.夹具;
+    r.夹具文件 = 夹具哈希;
+  }
   if (shared && shared.measured) r.度量 = shared.measured;
   else {
     r.度量 = await measure(proj);
@@ -242,7 +276,7 @@ async function scoreIt(r, c, mode, proj, shared) {
     体检: lint ? lint.汇总 : null,
     出图: m.summary.render ? { 画布图: m.summary.render.画布图, 新截: m.summary.render.新截, 缺快照: m.summary.render.缺快照 } : null,
   };
-  const sc = scoreLib.scoreProject(proj, m.summary, c.验收 || {});
+  const sc = scoreLib.scoreProject(proj, m.summary, c.验收 || {}, 夹具哈希);
   r.得分 = sc.通过;
   r.总分 = sc.总数;
   r.百分比 = pct(r);
@@ -254,7 +288,8 @@ async function scoreIt(r, c, mode, proj, shared) {
     缺快照: images.缺快照,
     快照: images.快照.map((s) => ({ 卡: s.卡, 文件: s.文件 })),
   };
-  r.人工检查 = 人工检查.slice();
+  /* 用例在 参考.人工检查 里补的条目接在固定的四条后面（E7：对话里是否逐条汇报了笔记的要求和改法） */
+  r.人工检查 = 人工检查.concat((c.参考 && c.参考.人工检查) || []);
   if (mode === "起点成品") {
     r.尺子 = r.得分 === r.总分 ? "失灵：还没按需求改就得了满分，这条用例分辨不出这次改动" : "分得出：改动前 " + r.得分 + "/" + r.总分;
   }
@@ -267,8 +302,8 @@ async function scoreIt(r, c, mode, proj, shared) {
 
 /* 一条用例 → 报告里的几条结果：
      带了 --project：只给这个项目打分；
-     起点是存量项目：先出一条「改动前核对」（起点成品直接打分，不该得满分）；
-     有做好的成品：再出一条成品得分 */
+     有做好的成品：起点是存量项目的先出一条「改动前核对」（起点成品直接打分，不该得满分），再出一条成品得分；
+     没有成品（基线 字段）：报「待跑」——起点是存量项目的也是待跑（先铺起点项目带夹具交给它做） */
 async function runCase(c, opts, ctx) {
   const base = { 名称: c.名称, 需求: c.需求, 用例文件: c.用例文件 };
   const L = layersOf(c);
@@ -277,27 +312,28 @@ async function runCase(c, opts, ctx) {
     await scoreIt(r, c, "agent 成品", opts.project, null);
     return [r];
   }
+  if (!L.product) {
+    return [Object.assign({ 编号: c.编号 }, base, {
+      模式: "待跑",
+      跳过原因: (L.start
+        ? "这条用例还没有成品。评测脚本不跑 agent：先铺一个起点项目（起点成品 " + L.start + (c.夹具 ? " + 夹具「" + c.夹具 + "」" : "") + "），"
+          + "开一个新会话，把下面的需求连同项目根交给它按 SKILL.md 做一遍，再带 --project <项目根>（有会话编号再带 --session）跑一次。"
+        : "这条用例还没有成品。评测脚本不跑 agent：开一个新会话，把下面的需求交给它按 SKILL.md 做一遍，再带 --project <项目根>（有会话编号再带 --session）跑一次。"),
+    })];
+  }
   const out = [];
   if (L.start) {
-    const shared = await projectFor(ctx, [L.start]);
-    const r = Object.assign({ 编号: c.编号 }, base, { 来源: "起点成品（" + L.start + "，还没按需求改）铺在当前模板上" });
+    const shared = await projectFor(ctx, [L.start], c.夹具);
+    const r = Object.assign({ 编号: c.编号 }, base, { 来源: "起点成品（" + L.start + "，还没按需求改）铺在当前模板上" + (c.夹具 ? "，注入夹具（" + c.夹具 + "）" : "") });
     await scoreIt(r, c, "起点成品", shared.root, shared);
     out.push(r);
   }
-  if (L.product) {
-    const shared = await projectFor(ctx, L.product);
-    const r = Object.assign({ 编号: c.编号 }, base, { 来源: L.product.length > 1
-      ? "起点成品（" + L.product[0] + "）盖上改动过的文件（" + L.product[1] + "）"
-      : "基线成品（" + L.product[0] + "）铺在当前模板上" });
-    await scoreIt(r, c, "基线成品", shared.root, shared);
-    out.push(r);
-  }
-  if (!out.length) {
-    out.push(Object.assign({ 编号: c.编号 }, base, {
-      模式: "待跑",
-      跳过原因: "这条用例还没有成品。评测脚本不跑 agent：开一个新会话，把下面的需求交给它按 SKILL.md 做一遍，再带 --project <项目根>（有会话编号再带 --session）跑一次。",
-    }));
-  }
+  const shared = await projectFor(ctx, L.product, c.夹具);
+  const r = Object.assign({ 编号: c.编号 }, base, { 来源: (L.product.length > 1
+    ? "起点成品（" + L.product[0] + "）盖上改动过的文件（" + L.product[1] + "）"
+    : "基线成品（" + L.product[0] + "）铺在当前模板上") + (c.夹具 ? "，注入夹具（" + c.夹具 + "）" : "") });
+  await scoreIt(r, c, "基线成品", shared.root, shared);
+  out.push(r);
   return out;
 }
 
@@ -311,6 +347,7 @@ function printReport(rep) {
     say("");
     say((r.模式 === "起点成品" ? r.编号 + "（改动前核对）" : r.编号) + "  " + r.名称 + "  " + head + (r.和基线比 ? "  " + r.和基线比 : "") + (r.尺子 ? "  " + r.尺子 : ""));
     say("    来源：" + (r.跳过原因 || r.错误 || r.来源) + (r.项目 ? "\n    项目：" + r.项目 : ""));
+    if (r.夹具) say("    夹具：" + r.夹具 + "，" + Object.keys(r.夹具文件 || {}).length + " 个文件（哈希见报告里的 夹具文件）");
     if (r.模式 === "待跑") { say("    需求：" + r.需求); return; }
     if (r.模式 === "出错") return;
     (r.明细 || []).forEach((d) => say("    " + (d.通过 ? "✔ " : "✘ ") + d.项 + (d.说明 && !d.通过 ? "  —— " + d.说明 : "")));
@@ -329,6 +366,9 @@ function printReport(rep) {
         Object.keys(t.按工具).map((k) => k + " " + t.按工具[k]).join("、") + "），读文件和查目录 " + t.读文件和查目录 +
         "；token 合计 " + t.token合计.toLocaleString("en-US") + "（输入 " + t.token.输入.toLocaleString("en-US") + "，其中缓存读 " +
         t.token.缓存读.toLocaleString("en-US") + "，输出 " + t.token.输出.toLocaleString("en-US") + "）");
+      const notesCmd = t.读笔记的命令 || { 次数: 0, 命令: [] };
+      say("    读笔记的命令 " + notesCmd.次数 + " 次（prototype-cli notes，只列出不判分）" +
+        notesCmd.命令.map((cmd) => "\n      $ " + cmd).join(""));
       say("    口径：" + t.口径);
     }
   }
@@ -376,5 +416,5 @@ async function main(argv) {
   return bad.length ? 1 : 0;
 }
 
-module.exports = { main, measure, materialize, parseArgs, projectRoot };
+module.exports = { main, measure, materialize, injectFixture, parseArgs, projectRoot };
 if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => { console.error("评测失败：" + (err && err.message || err)); process.exitCode = 1; });

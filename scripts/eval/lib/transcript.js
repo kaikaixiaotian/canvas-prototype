@@ -6,10 +6,12 @@
      工具调用   工具一共调了几次，按工具名分开数；其中 Read / Bash 里带 cat、ls、grep 的算「读文件和查目录」
      token      各次调用相加：输入（日志里的 inputTokens，含缓存命中）、其中缓存读、缓存写、输出。
                 token 只能在 agent 的运行环境里记，所以评测脚本是「给一份会话记录、算一遍」，不自己去跑 agent。
+     读笔记的命令  工具调用的命令行里调 prototype-cli 的 notes（只读列出）的次数，命令文本原样列出（截前 200 个字符）。
+                只列出来给人看，不做自动判分——agent 有没有在对话里逐条汇报，脚本看不出来。
    用法：const t = require("./lib/transcript.js");
          t.metrics("sess_xxxxxxxx-…", { 轮: "turn_xxxxxxxx" })   // → 见 metrics 的返回
          t.firstPrompt("sess_xxxxxxxx-…", "turn_…")               // 这一轮用户说的第一句话（需求原文）
-         t.slim / t.pick / t.promptOf                             一行记录、挑轮、取需求原文：test.js 拿它们钉口径 */
+         t.slim / t.pick / t.promptOf / t.readNoteCommands        一行记录、挑轮、取需求原文、数读笔记的命令：test.js 拿它们钉口径 */
 "use strict";
 const os = require("os");
 const path = require("path");
@@ -19,6 +21,10 @@ const readline = require("readline");
 const DIR = path.join(os.homedir(), ".zcode", "cli", "rollout");
 const SESSION_RE = /^(sess_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|session_[0-9a-f]{32})$/i;
 const READISH = /\b(cat|ls|grep|find|head|tail|wc|type|dir|sed -n)\b/i;
+/* 「读笔记的命令」：工具调用的命令行里调 prototype-cli 的 notes（只读列出）。路径带引号（prototype-cli.js" notes）、
+   省扩展名（prototype-cli notes）都算同一件事；后面的子命令必须是 notes，别的（verify、lint…）不算 */
+const NOTES_READ_RE = /prototype-cli(\.js)?"?\s+notes\b/;
+const COMMAND_CLIP = 200;   /* 列出的命令文本截到前 200 个字符，报告里够看就行 */
 
 function logFile(sessionId) {
   const id = String(sessionId || "").trim();
@@ -87,6 +93,16 @@ function pick(calls, opts) {
     (!o.轮 || c.turn === o.轮) && (!o.起 || c.startedAt >= o.起) && (!o.止 || c.startedAt <= o.止));
 }
 
+/* 「读笔记的命令」：命令行里调 prototype-cli notes 的命令文本，按调用顺序，截前 200 个字符。
+   只列出来给人看：次数和写法说明 agent 是怎么读笔记的，不判对错 */
+function readNoteCommands(calls) {
+  const out = [];
+  (calls || []).forEach((c) => (c.tools || []).forEach((t) => {
+    if (NOTES_READ_RE.test(t.命令 || "")) out.push(String(t.命令).slice(0, COMMAND_CLIP));
+  }));
+  return out;
+}
+
 async function metrics(sessionId, opts) {
   const calls = pick(await readCalls(sessionId), opts);
   const byTool = {};
@@ -100,6 +116,7 @@ async function metrics(sessionId, opts) {
     });
     Object.keys(token).forEach((k) => { token[k] += c.usage[k]; });
   });
+  const 读笔记的命令 = readNoteCommands(calls);
   const 轮 = Array.from(new Set(calls.map((c) => c.turn).filter(Boolean)));
   return {
     会话: String(sessionId).trim(),
@@ -108,11 +125,13 @@ async function metrics(sessionId, opts) {
     工具调用,
     按工具: byTool,
     读文件和查目录,
+    读笔记的命令: { 次数: 读笔记的命令.length, 命令: 读笔记的命令 },
     token,
     token合计: token.输入 + token.缓存写 + token.输出,
     起: calls.length ? calls[0].startedAt : "",
     止: calls.length ? calls[calls.length - 1].startedAt : "",
-    口径: "模型调用 = 调模型的次数；工具调用按工具名分；token 为各次调用相加，输入含缓存命中的部分",
+    口径: "模型调用 = 调模型的次数；工具调用按工具名分；token 为各次调用相加，输入含缓存命中的部分；" +
+      "读笔记的命令 = 命令行里调 prototype-cli notes 的次数，命令文本截前 200 个字符，只列出不判分",
   };
 }
 
@@ -136,4 +155,4 @@ async function listTurns(sessionId) {
   return Array.from(map.values());
 }
 
-module.exports = { metrics, firstPrompt, listTurns, slim, pick, promptOf };
+module.exports = { metrics, firstPrompt, listTurns, slim, pick, promptOf, readNoteCommands };
