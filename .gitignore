@@ -1,4 +1,5 @@
-# 依赖与锁文件（跑浏览器测试时安装 Playwright）
+# 依赖与锁文件（node_modules 不进仓库；scripts/ 下的旧锁文件不进；
+# 仓库根的 package-lock.json 提交——编辑器打包依赖锁版本，保证产物可复现）
 node_modules/
 scripts/package-lock.json
 

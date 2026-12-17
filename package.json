@@ -1,0 +1,14 @@
+{
+  "name": "canvas-prototype",
+  "private": true,
+  "description": "画布原型仓库。依赖全是开发期工具：编辑器内核打包（esbuild + Milkdown kit）、浏览器测试（Playwright）。项目运行时不装东西、不联网，Milkdown 的打包产物提交在 assets/template/资源/编辑器/milkdown/。",
+  "devDependencies": {
+    "@milkdown/crepe": "7.25.0",
+    "@milkdown/kit": "7.25.0",
+    "esbuild": "0.25.12",
+    "micromark-util-chunked": "2.0.1",
+    "micromark-util-classify-character": "2.0.1",
+    "micromark-util-resolve-all": "2.0.1",
+    "playwright": "1.66.0"
+  }
+}

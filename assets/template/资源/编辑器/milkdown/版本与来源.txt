@@ -1,0 +1,26 @@
+MilkdownKit：笔记区所见即所得编辑器的第三方内核（预编译产物）。
+
+来源：https://github.com/Milkdown/milkdown（Milkdown kit，MIT）。许可证见同目录「第三方许可证.txt」。
+入口：scripts/editor-entry.mjs（只有导出）。打包：node scripts/build-editor.js。
+我们的适配代码在 资源/笔记适配.js（格式适配与装配），改适配不用重新打包；只有升级 Milkdown 才重新打包。
+产物里带 Vue 运行时（只在 Milkdown 的界面组件内部使用，我们的代码不碰它）：
+这是硬规则「不引入运行时框架」的唯一例外（重构方案第 7 节拍板 N1）。
+
+打包日期：2026-12-18（本地日期）
+产物体积：milkdown-kit.js 727KB（gzip 237KB）、milkdown-components.css 12KB
+
+主要依赖：
+- @milkdown/kit@7.25.0
+- @milkdown/crepe@7.25.0
+- vue@3.5.47
+- prosemirror-view@1.44.4
+- prosemirror-model@1.25.13
+- prosemirror-state@1.4.4
+- unified@11.0.5
+- remark-parse@11.0.0
+- remark-stringify@11.0.0
+- micromark@4.0.3
+- esbuild@0.25.12
+
+产物里共用到的第三方包 115 个（prosemirror 16 个均在顶层，只有一份），
+许可证文本去重后 32 份，全表见「第三方许可证.txt」。

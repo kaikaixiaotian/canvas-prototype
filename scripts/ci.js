@@ -40,6 +40,7 @@ function main() {
   run("§4.2 规则测试（排版 / 连线 / 箭头文字）", path.join(HERE, "test-layout-rules.js"), []);
   run("P1 布局单路径自检（产物 / 浏览器重算 / DOM 一致，2.4）", path.join(HERE, "test-renderer.js"), []);
   run("笔记渲染器无回归与新语法（T0，笔记区重构）", path.join(HERE, "test-notes-syntax.js"), []);
+  run("笔记编辑器内核往返（T1 / T2，笔记区重构）", path.join(HERE, "test-notes-roundtrip.js"), [runOut("test-notes-roundtrip-ci")]);
   run("段级编辑自动化", path.join(HERE, "test-notes-edit.js"), [path.join(CORPUS, "notes-demo"), runOut("test-notes-edit-ci")]);
   run("快照 notes-demo（含 JSON 页）", path.join(HERE, "capture-snapshots.js"), [path.join(CORPUS, "notes-demo")]);
   run("P2 双轨对等验收", path.join(HERE, "test-declarative.js"), []);
