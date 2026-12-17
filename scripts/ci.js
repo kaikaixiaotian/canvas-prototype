@@ -63,7 +63,7 @@ function main() {
   run("2.0 模板验收", path.join(HERE, "test-template.js"), []);
   run("文档与脚本里的路径引用检查（2.2）", path.join(HERE, "check-refs.js"), []);
   run("评测脚本自检：流程模型 / 页面文字 / 会话记录 / 笔记夹具（2.2）", path.join(HERE, "eval", "test.js"), []);
-  run("agent 级评测：六条成品不低于基线分，E3 / E5 / E6 改动前核对不得满分（2.2；E6 查笔记是标注）", path.join(HERE, "eval", "run.js"), []);
+  run("agent 级评测：七条成品不低于基线分，E3 / E5 / E6 / E7 改动前核对不得满分（2.2；E6 / E7 查笔记是标注）", path.join(HERE, "eval", "run.js"), []);
 
   const failed = results.filter((r) => !r.ok);
   console.log("\n════════ CI 汇总 ════════");
