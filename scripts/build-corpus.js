@@ -63,6 +63,7 @@ function pageHtml(name, title, w, h, opts) {
     <p>成员列表 · ${title}</p><p>林晓 · 产品设计部</p><p>周远 · 研发部</p>
   </div>
   <p><a href="#demo">演示链接</a></p>
+  ${o.extraAnchors ? o.extraAnchors.map((k) => `<p data-note="${k}" style="margin-top:8px">${k}</p>`).join("") : ""}
   <div data-scroll style="max-height:140px;overflow:auto;border:1px solid #eee;margin-top:12px">
     ${Array.from({ length: 12 }, (_, i) => "<p>滚动行 " + (i + 1) + " · " + name + "</p>").join("")}
   </div>
@@ -76,6 +77,7 @@ function pageHtml(name, title, w, h, opts) {
   <p>语料页面 ${name} · 设计尺寸 ${w}×${h}</p>
   <p>固定内容：用于布局、连线、快照的对照输入。</p>
   <p><a href="#demo">演示链接</a></p>
+  ${o.extraAnchors ? o.extraAnchors.map((k) => `<p data-note="${k}" style="margin-top:8px">${k}</p>`).join("") : ""}
   <div data-scroll style="max-height:140px;overflow:auto;border:1px solid #eee;margin-top:12px">
     ${Array.from({ length: 12 }, (_, i) => "<p>滚动行 " + (i + 1) + " · " + name + "</p>").join("")}
   </div>
@@ -524,7 +526,9 @@ function buildLarge() {
 function buildNotes() {
   const P = project("notes-demo", "含笔记语料");
   P.examples();
-  P.page("N-首页", "N-首页", 1440, 900, { notes: true });
+  /* extraAnchors：页面上多挂几个笔记锚点——「全语法样例」那篇笔记挂在 N-首页 上，
+     页面里要有它的 data-note（语料生成的页面高度不变） */
+  P.page("N-首页", "N-首页", 1440, 900, { notes: true, extraAnchors: ["全语法样例"] });
   P.page("N-详情", "N-详情", 1440, 900);
   P.page("N-编辑", "N-编辑", 1440, 900);
   P.page("N-状态页", "N-状态页", 1440, 900, { notes: true });

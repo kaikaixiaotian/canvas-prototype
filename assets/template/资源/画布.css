@@ -1214,22 +1214,19 @@
   .note-panel-clear[hidden] { display: none; }
   .note-panel-foot .note-panel-online { color: color-mix(in srgb, #d48806 60%, var(--np-fg)); }
 
-  /* ===== 段级编辑的阅读态标记与超宽滚动（约定 12.1 / 12.2）=====
-   * 阅读态的块级单元外层 .note-block（data-u / data-type），列表项 li[data-u]
-   * （内容在 .note-li-body 里，子列表跟在后面）。列表 / 表格 / 代码块的内层
-   * .note-block-scroll 做 overflow-x: auto（长网址、长词保持完整——word-break /
-   * overflow-wrap 恢复 normal，中文按字换行不受影响；放不下时这一块自己横向
-   * 滚动，纵向不裁切），外层不裁切；编辑列表项时 画布-笔记编辑.js 给这一块的
-   * 内层加 .note-block-noscroll（气泡不被内层裁掉），结束恢复。片段 iframe 在
-   * 画布的面板里 pointer-events: none（内容高度自适应、不需要在里面滚动；单击
-   * 片段就是单击它所在的单元；导出的 HTML 用同一份渲染结果，不受这个类影响）。
-   * 单元内部的间距与第一期整篇渲染保持一致：每块的首元素去上边距、末元素去
-   * 下边距 */
+  /* ===== 只读正文的单元标记与超宽滚动 =====
+   * 笔记渲染.js 的输出一直带块级标记：块外层 .note-block（data-u / data-type）、
+   * 列表项内容在 .note-li-body 里。只读场景（file: / 触屏 / 编辑器加载失败 /
+   * 导出）用同一套排版；列表 / 表格 / 代码块的内层 .note-block-scroll 做
+   * overflow-x: auto（长网址、长词保持完整——word-break / overflow-wrap 恢复
+   * normal，中文按字换行不受影响；放不下时这一块自己横向滚动，纵向不裁切）。
+   * 片段 iframe 在画布的面板里 pointer-events: none（内容高度自适应、不需要
+   * 在里面滚动；导出的 HTML 用同一份渲染结果，不受这个类影响）。
+   * 单元内部的间距与整篇渲染保持一致：每块的首元素去上边距、末元素去下边距 */
   .note-panel-body .note-md .note-block { margin: 0; }
   .note-panel-body .note-md .note-block > :first-child { margin-top: 0; }
   .note-panel-body .note-md .note-block > :last-child { margin-bottom: 0; }
-  /* 标题按层级缩进：一级和正文齐，之后每深一级往右 16px。缩进写在块上而不是标题
-     元素上——编辑标题时编辑框挂在这一块里，跟着一起缩进（层级来自渲染器的
+  /* 标题按层级缩进：一级和正文齐，之后每深一级往右 16px（层级来自渲染器的
      data-level；引用、列表项里面的标题不带，不缩进） */
   .note-panel-body .note-md .note-block[data-type="h"][data-level="2"] { margin-left: 16px; }
   .note-panel-body .note-md .note-block[data-type="h"][data-level="3"] { margin-left: 32px; }
@@ -1237,7 +1234,6 @@
   .note-panel-body .note-md .note-block[data-type="h"][data-level="5"] { margin-left: 64px; }
   .note-panel-body .note-md .note-block[data-type="h"][data-level="6"] { margin-left: 80px; }
   .note-panel-body .note-md .note-block-scroll { overflow-x: auto; }
-  .note-panel-body .note-md .note-block-scroll.note-block-noscroll { overflow-x: visible; }
   .note-panel-body .note-md .note-block[data-type="list"] .note-block-scroll,
   .note-panel-body .note-md .note-block[data-type="table"] .note-block-scroll,
   .note-panel-body .note-md .note-block[data-type="code"] .note-block-scroll {
@@ -1247,39 +1243,157 @@
   .note-panel-body .note-md .note-li-body { display: block; }
   .note-panel-body .note-md iframe.note-frag { pointer-events: none; }
 
-  /* ===== 段级编辑（画布-笔记编辑.js，约定第 12 节）=====
-   * 编辑器挂载点 .note-edit-mount 只建一个，在隐藏的存放处（.note-edit-park，
-   * 挂在面板上、不随正文重建）和单元占位之间挪动。根字号按 --np-zoom 放大
-   * （画布-笔记.js 随画布缩放写入），屏幕上编辑器字号 ≥ 14px；高度随内容
-   * （封装 自适应高度），不在内部滚动，跟着面板滚。正在编辑的单元浅蓝底
-   * （从页面的强调色派生；页面底色深时也看得出来）。正文末尾常驻蓝框
-   * .note-newbox 是新内容的入口：空时显示「在这里写笔记…」，单击变编辑框 */
-  .note-panel-body .note-md .note-block .note-edit-mount,
-  .note-newbox .note-edit-mount {
-    font-size: clamp(14px, calc(14px / var(--np-zoom, 1)), 24px);
+  /* ===== 编辑器的排版（画布-笔记编辑.js 挂载，Milkdown 根 .note-prose）=====
+   * 数值沿用上面 .note-md 那一套按正文 15px 折算（只读那套是 16px：面板还在
+   * 画布层、按 50%–90% 缩放阅读的字号；两套改成屏幕尺寸时一起改——别写成
+   * 两份会漂移的数。h1 26→24、h2 22→21、h3 19→18、h4 17→16、h5/h6 16→15、
+   * 块边距 10→9、标题边距 16/10→15/9、行内码 13.5→12.5、表格 15→14、
+   * 引用 / 列表内边距同比例收 1px）。颜色全部从面板上的 --np-fg / --np-bg
+   * 派生（由 画布-笔记.js 写在 .note-panel 上），浅底深字、深底浅字都成立。
+   * 这里不给 --np-bg / --np-fg 定默认值——会盖掉面板传入的配色。
+   * --crepe-color-* 是 Milkdown 组件（列表标签、表格控件、链接浮层）的配色
+   * 变量，改挂面板的这对颜色 */
+  .note-prose {
+    --np-line: color-mix(in srgb, var(--np-fg) 14%, transparent);
+    --np-accent: color-mix(in srgb, var(--accent, #c89b6c) 45%, var(--np-fg));
+    --crepe-color-background: var(--np-bg);
+    --crepe-color-on-background: var(--np-fg);
+    --crepe-color-surface: color-mix(in srgb, var(--np-fg) 6%, var(--np-bg));
+    --crepe-color-surface-low: color-mix(in srgb, var(--np-fg) 10%, var(--np-bg));
+    --crepe-color-on-surface: var(--np-fg);
+    --crepe-color-on-surface-variant: color-mix(in srgb, var(--np-fg) 72%, transparent);
+    --crepe-color-outline: color-mix(in srgb, var(--np-fg) 55%, transparent);
+    --crepe-color-primary: var(--np-accent);
+    --crepe-color-secondary: color-mix(in srgb, var(--accent, #c89b6c) 30%, var(--np-bg));
+    --crepe-color-on-secondary: var(--np-fg);
+    --crepe-color-inline-code: var(--np-fg);
+    --crepe-color-error: #c0392b;
+    --crepe-color-hover: color-mix(in srgb, var(--np-fg) 7%, transparent);
+    --crepe-color-selected: color-mix(in srgb, #1677ff 22%, transparent);
+    --crepe-color-inline-area: color-mix(in srgb, var(--np-fg) 8%, var(--np-bg));
+    --crepe-base-font-size: 15px;
+    --crepe-font-title: inherit;
+    --crepe-font-default: inherit;
+    --crepe-font-code: var(--font-mono, Consolas, "Courier New", monospace);
+
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--np-fg);
+    word-break: break-word;
+    outline: none;
   }
-  .note-edit-park[hidden] { display: none; }
-  .note-newbox {
-    margin-top: 10px;
-    min-height: 2.4em;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--accent, #c89b6c) 16%, var(--np-bg));
-    cursor: text;
+  .note-prose > :first-child { margin-top: 0; }
+  .note-prose > :last-child { margin-bottom: 0; }
+  .note-prose h1, .note-prose h2, .note-prose h3, .note-prose h4, .note-prose h5, .note-prose h6 {
+    margin: 15px 0 9px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--np-fg);
   }
-  .note-newbox[data-editing] { cursor: auto; }
-  .note-newbox .note-newbox-hint {
+  .note-prose h1 { font-size: 24px; }
+  .note-prose h2 { font-size: 21px; }
+  .note-prose h3 { font-size: 18px; }
+  .note-prose h4 { font-size: 16px; }
+  .note-prose h5 { font-size: 15px; }
+  .note-prose h6 { font-size: 15px; color: color-mix(in srgb, var(--np-fg) 78%, transparent); }
+  .note-prose p { margin: 9px 0; }
+  .note-prose ul, .note-prose ol { margin: 9px 0; padding-left: 24px; }
+  .note-prose li { margin: 3px 0; }
+  .note-prose li p { margin: 0; }
+  .note-prose blockquote li p { margin: 2px 0; }
+  .note-prose blockquote {
+    margin: 8px 0;
+    padding: 6px 12px;
+    border-left: 3px solid color-mix(in srgb, var(--accent, #c89b6c) 55%, var(--np-fg));
+    background: color-mix(in srgb, var(--np-fg) 5%, transparent);
+    color: color-mix(in srgb, var(--np-fg) 82%, transparent);
+  }
+  .note-prose blockquote p { margin: 2px 0; }
+  .note-prose pre {
+    margin: 9px 0;
+    padding: 10px 12px;
+    background: color-mix(in srgb, var(--np-fg) 7%, var(--np-bg));
+    border: 1px solid var(--np-line);
+    border-radius: var(--radius-sm, 4px);
+    overflow-x: auto;
+  }
+  .note-prose code { font-family: var(--crepe-font-code); font-size: 12.5px; }
+  .note-prose pre code { padding: 0; background: none; border: 0; font-size: inherit; }
+  .note-prose :not(pre) > code {
+    padding: 1px 5px;
+    background: color-mix(in srgb, var(--np-fg) 8%, var(--np-bg));
+    border: 1px solid var(--np-line);
+    border-radius: 4px;
+  }
+  .note-prose table { border-collapse: collapse; margin: 9px 0; max-width: 100%; font-size: 14px; }
+  .note-prose th, .note-prose td { border: 1px solid color-mix(in srgb, var(--np-fg) 18%, transparent); padding: 5px 8px; text-align: left; }
+  .note-prose th { background: color-mix(in srgb, var(--np-fg) 6%, transparent); font-weight: 600; }
+  .note-prose th > p, .note-prose td > p { margin: 0; }
+  .note-prose hr { margin: 11px 0; border: 0; border-top: 1px solid color-mix(in srgb, var(--np-fg) 20%, transparent); }
+  .note-prose a { color: var(--np-accent); }
+  .note-prose img { max-width: 100%; }
+  .note-prose del { color: color-mix(in srgb, var(--np-fg) 55%, transparent); }
+  /* 白名单外的链接 / 图片：不可点的文字（画布-笔记编辑.js / 笔记适配.js 挂的类） */
+  .note-prose .note-link, .note-prose .note-img-off {
+    color: color-mix(in srgb, var(--np-fg) 62%, transparent);
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    cursor: default;
+  }
+  /* 段内空行：独占一行 */
+  .note-prose .note-blank { display: inline-block; width: 100%; height: 1.7em; overflow: hidden; vertical-align: top; }
+  .note-prose .note-blank::before { content: "\00a0"; }
+  /* 片段块和页面嵌入：沙箱 iframe；悬停右上角「删除」（画布-笔记编辑.js 挂载
+     的编辑器里才有按钮，只读场景没有） */
+  .note-prose .note-embed {
+    margin: 9px 0;
+    border: 1px solid var(--np-line);
+    border-radius: var(--radius-sm, 4px);
+    overflow: hidden;
+    background: var(--np-bg);
+    position: relative;
+  }
+  .note-prose .note-embed-bar { padding: 4px 10px; font-size: 12px; line-height: 18px; color: color-mix(in srgb, var(--np-fg) 62%, transparent); border-bottom: 1px solid var(--np-line); }
+  .note-prose .note-embed-frame { display: block; width: 100%; height: 120px; border: 0; }
+  /* 页面嵌入的地址不是项目里的页面：不加载（iframe 没有 src、不占高），条下一句说明 */
+  .note-prose .note-embed-frame[data-off] { height: 0; }
+  .note-prose .note-embed-off { padding: 6px 10px; font-size: 12px; line-height: 18px; color: color-mix(in srgb, var(--np-fg) 55%, transparent); border-bottom: 1px solid var(--np-line); }
+  .note-prose .note-embed .note-embed-del {
+    position: absolute;
+    right: 6px;
+    top: 4px;
+    padding: 1px 8px;
+    font-size: 11px;
+    line-height: 16px;
+    color: color-mix(in srgb, var(--np-fg) 72%, transparent);
+    background: color-mix(in srgb, var(--np-bg) 92%, var(--np-fg));
+    border: 1px solid color-mix(in srgb, var(--np-fg) 24%, transparent);
+    border-radius: var(--radius-sm, 4px);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .note-prose .note-embed:hover .note-embed-del { opacity: 1; }
+  .note-prose .note-embed .note-embed-del:hover { color: #e5504f; border-color: #e5504f; }
+  /* 占位：空文档时第一个空段落显示「在这里写笔记…」（装饰由 笔记编辑器.js 的
+     占位插件挂 is-editor-empty / data-placeholder） */
+  .note-prose p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    color: color-mix(in srgb, var(--np-fg) 45%, transparent);
+    pointer-events: none;
+  }
+  /* 组件 DOM 的细调：列表标签列的宽度按 15px 字号收一点 */
+  .note-prose.milkdown .milkdown-list-item-block li .label-wrapper { height: 26px; width: 22px; color: color-mix(in srgb, var(--np-fg) 78%, transparent); }
+  .note-prose.milkdown .milkdown-list-item-block li .label-wrapper .label { height: 26px; line-height: 26px; padding: 0; width: 22px; font-size: 14px; }
+  .note-prose.milkdown .milkdown-list-item-block li .label-wrapper svg { width: 16px; height: 16px; fill: var(--crepe-color-outline); }
+  .note-prose.milkdown .milkdown-list-item-block li { gap: 6px; }
+  /* 编辑器根和装载态：高度随内容（不在内部滚动，跟着面板滚）、「正在加载编辑器…」 */
+  .note-edit-mount { min-height: 1.7em; }
+  .note-editor-loading {
     font-size: 13px;
     line-height: 1.6;
     color: color-mix(in srgb, var(--np-fg) 55%, transparent);
   }
-  .note-newbox[data-editing] .note-newbox-hint { display: none; }
-  .note-newbox .note-edit-mount { min-height: 1.5em; }
-  /* 编辑中的单元：浅蓝底；列表项编辑时隐藏项内容（.note-li-editing），编辑器
-     挂载点放在 li-body 里，子列表留在下面 */
-  .note-panel-body .note-md [data-editing] {
-    background: color-mix(in srgb, var(--accent, #c89b6c) 16%, var(--np-bg));
-    border-radius: var(--radius-sm);
-  }
-  .note-panel-body .note-md .note-li-body.note-li-editing > :not(.note-edit-mount) { display: none; }
-  .note-panel-body .note-md .note-li-body.note-li-editing { background: color-mix(in srgb, var(--accent, #c89b6c) 16%, var(--np-bg)); border-radius: var(--radius-sm); }
+  /* 脚部：编辑器加载失败的降级提示 */
+  .note-panel-foot .note-panel-editorfail { color: color-mix(in srgb, #d48806 60%, var(--np-fg)); }

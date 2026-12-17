@@ -18,6 +18,9 @@
                       带 sandbox 的 iframe、只有空格的行是独占一行的节点。
      链接白名单       javascript: / tel: / ftp: 解析不抛错、写回原样、DOM 里没有
                       可点的危险地址；https: / mailto: / #锚点 / _附件/ 正常。
+     图片白名单       http / https / data:image / _附件/ 正常成 <img src>，
+                      白名单外（javascript: 这类）不加载、画成不可点的文字，
+                      写回原样。
      全程没有未捕获的页面错误、没有 console.error。
    全部通过退出码 0，任一失败退出码 1。 */
 "use strict";
@@ -78,6 +81,7 @@ const 样例集 = {
   嵌套标签: "**<u>粗下划线</u>** 和 <span style=\"color:blue\">蓝里的==高亮==</span>\n",
   显示形态: "段落第一行\n段落第二行\n\n==高亮==文字\n\n<span style=\"color:red\">红字</span>、<u>下划线</u>、X<sup>2</sup>、H<sub>2</sub>O\n\n第一行<br>第二行\n\n不认识的标签 <div>x</div>\n\n上面一行\n   \n下面一行\n\n```x-html\n_附件/demo.html\n```\n",
   链接白名单: "[a](javascript:alert(1))、[b](tel:123)、[c](ftp://x) 是白名单外的地址。\n\n正常：[官网](https://example.com)、[邮件](mailto:a@b.example)、[页内](#锚点)、[附件](_附件/demo.html)\n",
+  图片白名单: "![好图](https://example.com/a.png) 和 ![附件图](_附件/a.png) 和 ![数据图](data:image/png;base64,AAAA)\n\n![坏图](javascript:alert(1)) 和 ![另一个坏图](ftp://x/b.png)\n",
 };
 
 /* ---------- 测试页：file:// 直接加载仓库里的产物和适配层 ---------- */
@@ -222,6 +226,29 @@ window.链接白名单 = async function (正文) {
     await window.销毁实例(实例);
   }
 };
+/* 图片白名单：http / https / data:image / _附件/ 成 <img src>；白名单外不加载
+   （不带 src，画成 span.note-img-off 文字），写回原样 */
+window.图片白名单 = async function (正文) {
+  const 实例 = await window.建实例(正文);
+  try {
+    const dom = 实例.视图.dom;
+    const 数 = function (选择器) { return dom.querySelectorAll(选择器).length; };
+    return {
+      写回相同: 实例.取值() === 正文,
+      白名单内: {
+        https: 数('img[src^="https:"]'),
+        附件: 数('img[src^="_附件/"]'),
+        数据: 数('img[src^="data:image/"]'),
+      },
+      白名单外: {
+        不加载文字: 数('span.note-img-off[data-src^="javascript:"]') + 数('span.note-img-off[data-src^="ftp:"]'),
+        坏img: 数('img[src^="javascript:"]') + 数('img[src^="ftp:"]'),
+      },
+    };
+  } finally {
+    await window.销毁实例(实例);
+  }
+};
 `;
 }
 
@@ -342,6 +369,14 @@ async function main() {
       链.不可点.javascript === 1 && 链.不可点.tel === 1 && 链.不可点.ftp === 1, JSON.stringify(链.不可点));
     check("链接白名单：https: / mailto: / #锚点 / _附件/ 正常可点",
       链.白名单内.https === 1 && 链.白名单内.mailto === 1 && 链.白名单内.锚点 === 1 && 链.白名单内.附件 === 1, JSON.stringify(链.白名单内));
+
+    /* 图片白名单 */
+    const 图 = await page.evaluate((正文) => window.图片白名单(正文), 样例集.图片白名单);
+    check("图片白名单：javascript: / ftp: 解析不抛错、写回原样", 图.写回相同, JSON.stringify(图));
+    check("图片白名单：白名单外不加载（不可点的文字 ×2，没有 img）",
+      图.白名单外.不加载文字 === 2 && 图.白名单外.坏img === 0, JSON.stringify(图.白名单外));
+    check("图片白名单：http / https / _附件/ / data:image 正常成 <img>",
+      图.白名单内.https === 1 && 图.白名单内.附件 === 1 && 图.白名单内.数据 === 1, JSON.stringify(图.白名单内));
 
     check("逐块编辑跑过文本块", 逐块数 > 0, "一次都没跑");
     check("全程没有未捕获的页面错误、没有 console.error", errors.length === 0, errors.slice(0, 5).join(" | "));

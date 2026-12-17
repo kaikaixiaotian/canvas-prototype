@@ -1,13 +1,13 @@
 /* ═══════════════════════════════════════════════════════════
    画布引擎 · 笔记区（画布侧）：被选中卡片右侧的 Markdown 笔记面板、
    画布渲染的蓝框和角标（装饰层）、页面 ⇄ 画布的笔记消息、开关与自动隐藏规则、
-   段级就地编辑的挂接点（编辑主体、自动保存、清空都在 画布-笔记编辑.js，
-   约定第 12 节：阅读态按单元渲染（note-block / data-u 标记），正文末尾常驻
-   蓝框（.note-newbox）作为新内容入口；本文件留的钩子——renderPanel 先调
-   画布笔记编辑.渲染前（编辑态属于同一层就不重建正文；换层先提交收起），
-   渲染整篇 + 蓝框后调 面板已渲染 同步头部（保存状态 + 清空）；cancel 调
-   选中失效（切层 / 拖动缩放 / 点空白 → 先提交再收起）；面板上维护
-   --np-zoom（当前画布缩放，编辑器根字号按它放大保证屏幕可读）；
+   正文区的装载挂接点（整篇所见即所得的编辑主体、自动保存、清空都在
+   画布-笔记编辑.js，重构方案第 8 节第 4 步：能编辑时正文区是 Milkdown 编辑器，
+   没有阅读态 / 编辑态之分，也没有蓝框；本文件留的钩子——renderPanel 先调
+   画布笔记编辑.渲染前（返回 true = 编辑器已在位或正在装载，正文不重建、
+   不渲染只读 HTML），返回 false（不能编辑 / 编辑器不可用）才用 笔记渲染.js
+   渲染只读正文，渲染后调 面板已渲染 同步头部（保存状态 + 清空）；cancel 调
+   选中失效（切层 / 拖动缩放 / 点空白 → 面板隐藏，草稿照防抖保存）；
    isPanelTarget / 遮挡判定把编辑器弹层（[data-note-editor-popup]）算进
    「面板自己的一块」）。
    LOCALIZE: instantiating agent MUST translate every value in
@@ -87,15 +87,17 @@
     fileHint: '当前是双击打开的只读模式：请从启动器打开。',
     missingOne: '有 1 篇笔记找不到对应的组件：{names}',
     missingMany: '有 {n} 篇笔记找不到对应的组件：{names}',
-    /* —— 编辑（画布-笔记编辑.js 消费；面板头部的保存状态和清空也在这张表）—— */
-    newBoxHint: '在这里写笔记…',
+    /* —— 编辑（画布-笔记编辑.js / 笔记编辑器.js 消费；面板头部的保存状态和清空也在这张表）—— */
+    editorPlaceholder: '在这里写笔记…',
+    linkBadHint: '链接地址只能是 http(s)、mailto、#锚点 或 _附件/…，这次没有改。',
+    embedOff: '这个地址不是项目里的页面，没有加载。',
     onlineHint: '这里的笔记是临时存储的，需要同步回本地',
     saveStateSaving: '保存中…',
     saveStateSaved: '已保存 {时间}',
     saveStateFail: '保存失败：本地服务已停止，内容留在草稿里',
     saveStateDirty: '有未保存的修改',
     editorLoading: '正在加载编辑器…',
-    editorLoadFail: '编辑器没有加载起来：项目里缺少 资源/笔记编辑器.js，稍后再点一次正文重试。',
+    editorLoadFail: '编辑器没有加载起来，先以只读排版显示；切到别的层再切回来会重试。',
     editorClear: '清空',
     editorClearConfirm: '确认清空',
     editorUploading: '正在上传附件…',
@@ -250,35 +252,28 @@
     panelCrumb.textContent = sel.path;
     panelName.textContent = sel.name;
     panelKeyEl.textContent = NOTES_STRINGS.keyLine.split('{key}').join(sel.key);
-    /* 正文（约定 12.2）：渲染整篇（带单元标记），末尾常驻蓝框（新内容的入口）；
-       能编辑时蓝框才出现。正文的取值 / 编辑中的重建守卫都由 画布-笔记编辑.js 的
-       渲染前 钩子负责（返回 true = 同层编辑态，正文不重建、保住编辑器）。
-       不能编辑（file: / 预览 / 触屏）：没有蓝框；空层保持第一期的占位结构 */
+    /* 正文装载（重构方案第 8 节第 4 步）：能编辑时正文区是整篇所见即所得编辑器，
+       装载走 画布-笔记编辑.js 的 渲染前 钩子（返回 true = 它已把正文区装好——
+       编辑器在位或正在装载，renderPanel 不再渲染正文；没有蓝框、没有阅读态 /
+       编辑态之分）。返回 false（不能编辑 / 编辑器加载失败）→ 这里用 笔记渲染.js
+       渲染只读正文（同一套排版）；空层保持占位结构 */
     const ed = window.画布笔记编辑;
     let skip = false;
     if (ed && typeof ed.渲染前 === 'function') skip = !!ed.渲染前(card, sel.key, sel);
     if (!skip) {
-      const 可编辑 = !!(ed && typeof ed.可编辑 === 'function' && ed.可编辑());
       let 正文 = '';
-      /* 正文从 画布-笔记编辑.js 取：它的实时正文含没存成功的草稿、刚回车拆出来的新单元。
-         保存是异步的，只读清单里已保存的那份，回车后立刻重绘时单元编号就和实时正文
-         对不上，编辑器会挂到别的单元里。它没有这个接口（旧版引擎）才退回清单 */
+      /* 正文从 画布-笔记编辑.js 取：它的实时正文含没存成功的草稿。保存是异步的，
+         只读清单里已保存的那份会有「改完没保存就切走」的旧内容。它没有这个接口
+         （旧版引擎）才退回清单 */
       if (ed && typeof ed.取正文 === 'function') 正文 = String(ed.取正文() || '');
       else {
         const entry = entryFor(card, sel.key);
         正文 = entry && typeof entry.正文 === 'string' ? entry.正文 : '';
       }
-      if (String(正文).trim() || !可编辑) {
+      if (String(正文).trim()) {
         const render = typeof window.笔记渲染 === 'function' ? window.笔记渲染 : null;
         panelBody.innerHTML = '<div class="note-md">' + (render ? render(正文) : '<p>' + esc(正文) + '</p>') + '</div>';
       } else {
-        panelBody.innerHTML = '<div class="note-md"></div>';
-      }
-      if (可编辑) {
-        panelBody.insertAdjacentHTML('beforeend',
-          '<div class="note-newbox"><span class="note-newbox-hint">' + esc(NOTES_STRINGS.newBoxHint) + '</span></div>');
-      }
-      if (!String(正文).trim() && !可编辑) {
         panelBody.innerHTML = '<div class="note-panel-empty">' +
           '<p class="note-panel-empty-title">' + esc(NOTES_STRINGS.emptyTitle) + '</p>' +
           '<p class="note-panel-empty-hint">' + esc(NOTES_STRINGS.emptyHint.split('{page}').join(pageName)) + '</p>' +

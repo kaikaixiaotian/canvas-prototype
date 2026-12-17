@@ -2,9 +2,9 @@
    笔记适配：Milkdown 内核和笔记 Markdown 写法之间的格式适配
    （重构方案 5.2 的 10 项适配里，属于「解析、显示、写回」的部分）。
    经典脚本，挂 window.笔记适配。依赖 window.MilkdownKit（打包产物，
-   资源/编辑器/milkdown/；按需加载——加载由界面层负责，第 4 步接线）。
-   界面（选中气泡、插入菜单、保存链）不在这里；这里的装配函数 创建
-   暂时收着组件配置（选项.组件 / 选项.图标），第 4 步会搬到 笔记编辑器.js。
+   资源/编辑器/milkdown/；按需加载——加载由界面层负责，见 笔记编辑器.js）。
+   界面（选中气泡、插入菜单、链接浮层、组件图标、保存链）不在这里——
+   只管格式；界面层要往编辑器上加自己的插件 / 组件配置，走 选项.装配。
 
    window.笔记适配.创建(根, 源码, 选项) → Promise<实例>
      根     编辑器挂载的元素（文档模型直接持整篇正文，不按单元切片）
@@ -13,12 +13,14 @@
             聚焦() / 失焦()  编辑器聚焦 / 失焦
             可编辑()        返回 false 时只读（不传默认可编辑）
             嵌入地址(node)  片段块 / 页面嵌入的 iframe 地址（node.attrs 有
-                            kind: 'html' | 'page' 和 value: 标识/路径）
-            组件            true 时装配 Crepe 的界面组件（列表标签、表格
-                            行列控件、链接浮层），需要下面的 图标
-            图标            组件用的图标表（bulletIcon、checkBoxCheckedIcon、
-                            checkBoxUncheckedIcon、表格按钮图标、copyIcon、
-                            editIcon、confirmIcon、removeIcon）
+                            kind: 'html' | 'page' 和 value: 标识/路径）。返回空串
+                            = 不加载（页面嵌入的地址不是项目里的页面时界面层这么给）
+            嵌入不可用文本(node)  不加载的嵌入块下面显示的一句说明（不传不显示）
+            图片地址(src)   白名单内图片的显示地址（只管显示，文档模型和
+                            写回里都是原地址；不传用原地址）
+            装配(编辑器)    界面层的装配钩子：Milkdown Editor 在 create 之前
+                            交给你，可以再 .config() / .use()（组件配置、
+                            快捷键都归界面层，见 笔记编辑器.js）
      实例   取值()            当前正文（整篇 Markdown）
             设值(md)          整篇替换
             聚焦() / 失焦()
@@ -40,9 +42,11 @@
    · 只有空格的行：并进前一段落末尾（行内节点 note_blank），写回
      「换行 + 原空白」——这也是现有渲染器的语义（没有真空行就是同一段）。
    · x-html / x-page 代码块：原子节点（节点视图），写回还是代码块。
-   · 链接白名单和 笔记渲染.js 一致（方案 5.11）：http、https、mailto、页内
-     锚点、_附件/。Milkdown 自己还放行 tel 和 ftp，这里收窄：白名单外的
-     地址在编辑器 DOM 里画成不可点的文字，文档模型和写回里原样保留。
+   · 链接 / 图片地址白名单和 笔记渲染.js 一致（方案 5.11）：链接放行 http、
+     https、mailto、页内锚点、_附件/；图片放行 http、https、data:image、
+     _附件/。Milkdown 内核自己还放行 tel / ftp 的链接和不设限的图片，这里
+     收窄：白名单外的地址在编辑器 DOM 里画成不可点的文字（不带 href / 不带
+     src，不加载），文档模型和写回里原样保留。
    ═══════════════════════════════════════════════════════════ */
 (() => {
   const MK = window.MilkdownKit;
@@ -58,16 +62,23 @@
   // ==高亮== 写出时，正文里落单的 == 要拆开，免得下次读回来变成高亮
   const 高亮之外 = ["autolink", "destinationLiteral", "destinationRaw", "reference", "titleQuote", "titleApostrophe"];
 
-  /* ===== 链接地址白名单（方案 5.11，和 笔记渲染.js 的链接规则一致） =====
-     放行 http / https / mailto、页内锚点（# 开头）、_附件/<文件>。
-     Milkdown 内核自己放行 tel 和 ftp，这里收窄：白名单外的地址在编辑器
-     DOM 里画成不可点的文字（span.note-link，不带 href），文档模型里
-     href 原样保留，写回 Markdown 时不变。 */
+  /* ===== 链接 / 图片地址白名单（方案 5.11，和 笔记渲染.js 的规则一致） =====
+     链接放行 http / https / mailto、页内锚点（# 开头）、_附件/<文件>；
+     图片放行 http / https / data:image/、_附件/<文件>。
+     Milkdown 内核自己放行 tel / ftp 的链接和不设限的图片，这里收窄：白名单外的
+     地址在编辑器 DOM 里画成不可点的文字（链接 span.note-link 不带 href、图片
+     span.note-img-off 不带 src 不加载），文档模型里原值保留，写回 Markdown
+     时不变。 */
   const 外链白名单 = /^(https?:\/\/|mailto:)/i;
   const 附件地址 = /^_附件\/[^/]+$/i;
   function 地址放行(地址) {
     const s = String(地址 === undefined || 地址 === null ? "" : 地址);
     return s.charAt(0) === "#" || 外链白名单.test(s) || 附件地址.test(s);
+  }
+  const 外图白名单 = /^(https?:\/\/|data:image\/)/i;
+  function 图片地址放行(地址) {
+    const s = String(地址 === undefined || 地址 === null ? "" : 地址);
+    return 外图白名单.test(s) || 附件地址.test(s);
   }
 
   /* ===== ==高亮==：解析扩展（仿删除线，micromark 文本级） ===== */
@@ -383,16 +394,20 @@
     return [tag, 0];
   }
 
-  // <span style>、<u>、<sub>、<sup>、<mark>：写回时用原来的标签文字
+  // <span style>、<u>、<sub>、<sup>、<mark>：写回时用原来的标签文字。
+  // open / close 必须有默认值：ProseMirror 在 handlePaste 拦截之前就会把剪贴板
+  // 的 HTML 按解析规则建一遍（网页复制的富文本里有 span[style]），缺属性会直接
+  // RangeError 让整次粘贴失败。粘贴进来的标签写回用默认标签文字（正文是唯一
+  // 事实——正常路径里标签文字都来自 Markdown 解析，不受默认值影响）
   const 标签标记 = utils.$markSchema("note_tag", function () {
     return {
-      attrs: { open: { validate: "string" }, close: { validate: "string" }, tag: { validate: "string" }, style: { default: "", validate: "string" } },
+      attrs: { open: { default: "<span>", validate: "string" }, close: { default: "</span>", validate: "string" }, tag: { default: "span", validate: "string" }, style: { default: "", validate: "string" } },
       parseDOM: [
         { tag: "span[style]", getAttrs: function (dom) { return { tag: "span", style: dom.getAttribute("style") || "" }; } },
-        { tag: "u", getAttrs: function () { return { tag: "u" }; } },
-        { tag: "sub", getAttrs: function () { return { tag: "sub" }; } },
-        { tag: "sup", getAttrs: function () { return { tag: "sup" }; } },
-        { tag: "mark", getAttrs: function () { return { tag: "mark" }; } },
+        { tag: "u", getAttrs: function () { return { tag: "u", open: "<u>", close: "</u>" }; } },
+        { tag: "sub", getAttrs: function () { return { tag: "sub", open: "<sub>", close: "</sub>" }; } },
+        { tag: "sup", getAttrs: function () { return { tag: "sup", open: "<sup>", close: "</sup>" }; } },
+        { tag: "mark", getAttrs: function () { return { tag: "mark", open: "<mark>", close: "</mark>" }; } },
       ],
       toDOM: function (mark) { return 标签DOM(mark.attrs.tag, mark.attrs.style); },
       parseMarkdown: {
@@ -449,6 +464,44 @@
     };
   });
 
+  // 图片：内核的 imageSchema 不设限（方案 5.11 收窄），这里换成自己的定义：
+  // 白名单内画 <img src>（显示地址经 选项.图片地址 转换，文档模型里仍是原地址），
+  // 白名单外画成不可点的文字（span.note-img-off，不带 src 不加载）；
+  // 写回 Markdown 时原样保留
+  const 图片节点 = utils.$nodeSchema("image", function (ctx) {
+    return {
+      inline: true, group: "inline", atom: true, draggable: true, marks: "",
+      attrs: { src: { default: "", validate: "string" }, alt: { default: "", validate: "string" }, title: { default: "", validate: "string" } },
+      parseDOM: [{
+        tag: "img[src]",
+        getAttrs: function (dom) { return { src: dom.getAttribute("src") || "", alt: dom.getAttribute("alt") || "", title: dom.getAttribute("title") || dom.getAttribute("alt") || "" }; },
+      }],
+      toDOM: function (node) {
+        const src = String(node.attrs.src || "");
+        if (!图片地址放行(src)) {
+          const attrs = { class: "note-img-off", "data-src": src };
+          if (node.attrs.title) attrs.title = node.attrs.title;
+          return ["span", attrs, String(node.attrs.alt || "")];
+        }
+        const 选项 = ctx.get(选项Slice.key);
+        const 显示 = typeof 选项.图片地址 === "function" ? 选项.图片地址(src) : "";
+        const attrs = { src: 显示 || src };
+        if (node.attrs.alt) attrs.alt = node.attrs.alt;
+        if (node.attrs.title) attrs.title = node.attrs.title;
+        return ["img", attrs];
+      },
+      parseMarkdown: {
+        match: function (n) { return n.type === "image"; },
+        // remark 给没有标题的图片 title: null，attr 校验要 string（内核自己的 runner 也是 ?? ""）
+        runner: function (state, node, type) { state.addNode(type, { src: node.url || "", alt: node.alt == null ? "" : node.alt, title: node.title == null ? "" : node.title }); },
+      },
+      toMarkdown: {
+        match: function (n) { return n.type.name === "image"; },
+        runner: function (state, node) { state.addNode("image", void 0, void 0, { title: node.attrs.title, url: node.attrs.src, alt: node.attrs.alt }); },
+      },
+    };
+  });
+
   // 片段块和页面嵌入：源码里是 ```x-html / ```x-page 代码块
   const 嵌入节点 = utils.$nodeSchema("note_embed", function () {
     return {
@@ -473,7 +526,7 @@
   });
 
   function 嵌入视图(选项) {
-    return function (node) {
+    return function (node, view, getPos) {
       const dom = document.createElement("div");
       dom.className = "note-embed note-embed-" + node.attrs.kind;
       dom.setAttribute("data-note-embed", "");
@@ -484,11 +537,33 @@
       条.className = "note-embed-bar";
       条.textContent = node.attrs.kind === "page" ? node.attrs.value : "片段";
       const 框 = document.createElement("iframe");
-      框.setAttribute("sandbox", "allow-same-origin");
+      // 片段块保持沙箱、不执行脚本（方案 5.11）；页面嵌入加载的是项目自己的页面，
+      // 脚本照常运行、不加 sandbox（方案 5.9，和页卡同一回事）——所以地址必须由
+      // 界面层把关：返回空串 = 不加载（页面嵌入的地址不是项目里的页面）
+      if (node.attrs.kind !== "page") 框.setAttribute("sandbox", "allow-same-origin");
+      const 地址 = typeof 选项.嵌入地址 === "function" ? 选项.嵌入地址(node) : "";
+      if (地址) 框.src = 地址;
+      else 框.setAttribute("data-off", "");
       框.className = "note-embed-frame";
-      框.src = 选项.嵌入地址(node);
       dom.appendChild(条);
+      if (!地址 && typeof 选项.嵌入不可用文本 === "function") {
+        const 说明 = document.createElement("div");
+        说明.className = "note-embed-off";
+        说明.textContent = String(选项.嵌入不可用文本(node) || "");
+        dom.appendChild(说明);
+      }
       dom.appendChild(框);
+      // 悬停右上角「删除」：节点视图的删除动作经 选项.嵌入删除 交界面层
+      // （笔记编辑器.js，dispatch 由它做）；没给回调就不出现（只读 / 测试页）
+      if (typeof 选项.嵌入删除 === "function") {
+        const 删 = document.createElement("button");
+        删.type = "button";
+        删.className = "note-embed-del";
+        删.textContent = "删除";
+        删.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        删.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); 选项.嵌入删除(getPos); });
+        dom.appendChild(删);
+      }
       return {
         dom: dom,
         update: function () { return false; },
@@ -501,23 +576,20 @@
   // 装配选项放进 ctx，视图工厂里取（$view 要传 .node，传数组会注册到 nodeViews[undefined]）
   const 选项Slice = utils.$ctx({}, "noteAdaptOptions");
   function 选项Of(ctx) { return ctx.get(选项Slice.key); }
-  const 嵌入视图插件 = utils.$view(嵌入节点.node, function (ctx) { return 嵌入视图({ 嵌入地址: 选项Of(ctx).嵌入地址 }); });
+  const 嵌入视图插件 = utils.$view(嵌入节点.node, function (ctx) {
+    const 选项 = 选项Of(ctx);
+    return 嵌入视图({ 嵌入地址: 选项.嵌入地址, 嵌入删除: 选项.嵌入删除, 嵌入不可用文本: 选项.嵌入不可用文本 });
+  });
 
   /* ===== 装配 ===== */
-  const 表格按钮 = {
-    add_row: "plusIcon", add_col: "plusIcon", delete_row: "removeIcon", delete_col: "removeIcon",
-    align_col_left: "alignLeftIcon", align_col_center: "alignCenterIcon", align_col_right: "alignRightIcon",
-    col_drag_handle: "dragHandleIcon", row_drag_handle: "dragHandleIcon",
-  };
-
   function 创建(根, 源码, 选项) {
     选项 = 选项 || {};
-    const 图标 = 选项.图标 || {};
-    // 换行节点和链接换成自己的定义；标题的 id 只是内部属性、不进文件，关掉同步它的
+    // 换行 / 链接 / 图片换成自己的定义；标题的 id 只是内部属性、不进文件，关掉同步它的
     // 事务，文档比对才干净（headingIdGenerator 不能动：headingSchema 建的时候就要读它）
     const 基础 = commonmark.commonmark.filter(function (p) {
       return p !== commonmark.hardbreakSchema.node && p !== commonmark.hardbreakSchema.ctx &&
-        p !== commonmark.syncHeadingIdPlugin && p !== commonmark.linkSchema.mark && p !== commonmark.linkSchema.ctx;
+        p !== commonmark.syncHeadingIdPlugin && p !== commonmark.linkSchema.mark && p !== commonmark.linkSchema.ctx &&
+        p !== commonmark.imageSchema.node && p !== commonmark.imageSchema.ctx;
     });
     const editor = core.Editor.make()
       .config(function (ctx) {
@@ -534,23 +606,6 @@
         if (选项.变更) 监听.markdownUpdated(function (_, md, prev) { 选项.变更(md, prev); });
         if (选项.聚焦) 监听.focus(function () { 选项.聚焦(); });
         if (选项.失焦) 监听.blur(function () { 选项.失焦(); });
-        if (选项.组件) {
-          ctx.set(MK.listItemBlock.listItemBlockConfig.key, {
-            renderLabel: function (props) {
-              if (props.checked == null) return props.listType === "bullet" ? (图标.bulletIcon || "") : props.label;
-              return props.checked ? (图标.checkBoxCheckedIcon || "") : (图标.checkBoxUncheckedIcon || "");
-            },
-          });
-          ctx.set(MK.tableBlock.tableBlockConfig.key, {
-            renderButton: function (type) { return 图标[表格按钮[type]] || ""; },
-          });
-          ctx.update(MK.linkTooltip.linkTooltipConfig.key, function (prev) {
-            return Object.assign({}, prev, {
-              linkIcon: 图标.copyIcon, editButton: 图标.editIcon, confirmButton: 图标.confirmIcon, removeButton: 图标.removeIcon,
-              inputPlaceholder: "粘贴链接…",
-            });
-          });
-        }
       })
       .use(utils.withoutGroups(基础, "Html"))
       .use(gfm.gfm)
@@ -564,15 +619,16 @@
       .use(高亮标记)
       .use(标签标记)
       .use(链接标记)
+      .use(图片节点)
       .use(嵌入节点)
       .use(嵌入视图插件)
       .use(listener.listener)
       .use(history.history)
       .use(indent.indent)
       .use(trailing.trailing);
-    if (选项.组件) {
-      editor.use(MK.listItemBlock.listItemBlockComponent).use(MK.tableBlock.tableBlock).config(MK.linkTooltip.configureLinkTooltip).use(MK.linkTooltip.linkTooltipPlugin);
-    }
+    // 界面层的插件 / 组件配置（列表标签、表格控件、链接浮层、快捷键）：create
+    // 之前交给 装配 钩子，适配层只管格式
+    if (typeof 选项.装配 === "function") 选项.装配(editor);
     return editor.create().then(function () {
       const view = editor.ctx.get(core.editorViewCtx);
       return {

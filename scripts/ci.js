@@ -42,7 +42,7 @@ function main() {
   run("笔记渲染器无回归与新语法（T0，笔记区重构）", path.join(HERE, "test-notes-syntax.js"), []);
   run("笔记编辑器内核往返（T1 / T2，笔记区重构）", path.join(HERE, "test-notes-roundtrip.js"), [runOut("test-notes-roundtrip-ci")]);
   run("笔记里嵌入页面：带笔记导出的单文件断网可开、弹窗状态可见（笔记区重构）", path.join(HERE, "test-notes-embed.js"), []);
-  run("段级编辑自动化", path.join(HERE, "test-notes-edit.js"), [path.join(CORPUS, "notes-demo"), runOut("test-notes-edit-ci")]);
+  run("笔记区整篇所见即所得编辑自动化（重构方案第 9 节交互用例，笔记区重构）", path.join(HERE, "test-notes-edit.js"), [path.join(CORPUS, "notes-demo"), runOut("test-notes-edit-ci")]);
   run("快照 notes-demo（含 JSON 页）", path.join(HERE, "capture-snapshots.js"), [path.join(CORPUS, "notes-demo")]);
   run("P2 双轨对等验收", path.join(HERE, "test-declarative.js"), []);
   run("图标填充验收（时序 / Shadow DOM / 动态插入）", path.join(HERE, "test-icons.js"), []);
