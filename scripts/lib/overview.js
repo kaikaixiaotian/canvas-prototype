@@ -3,12 +3,12 @@
    流程框、箭头、编号、标题色都是画布自己的 DOM，所以连线的画法和用户看到的一致；页面内容取自快照。
    不重新构建布局、不重新截图：布局旧了画布会在浏览器里现算，快照旧了图上就是旧样子（verify 会先处理这两样）。
    需要 Playwright；调用方负责检查依赖和报错。
-   用法（被 capture-snapshots.js、build-layout.js 和 render.js 调用）：
+   用法（被 capture-snapshots.js 和 render.js 调用）：
      const { composeOverview, composeInPage } = require("./lib/overview.js");
      const r = await composeOverview(browser, origin, root);            // 自己开一个标签页 → { 文件, 宽, 高, 缩放, 卡, 缺快照 }
-     const r = await composeInPage(page, origin, root);                 // 用一个已经打开的标签页（构建排完版顺手出图时用）
-   出图的那一步是谁：verify 里快照那一步要开浏览器就由它出（新截的页面内容才是新的）；
-   快照不用开浏览器而构建要重新排版，就由构建在那个会话里顺手出；两边都不开浏览器时图本来就和布局一样新。 */
+     const r = await composeInPage(page, origin, root);                 // 用一个已经打开的标签页
+   出图的那一步是谁（2.4 起构建布局不开浏览器了，图只在这里出）：verify 里由「增量快照」那一步出——capture-snapshots.js 带 --overview，
+   快照不用重截而图比布局产物旧（或还没有）时它也开一次浏览器只为出图；render 命令单独出。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -63,8 +63,7 @@ function APPLY(o) {
   E.view.zoom = o.zoom; E.view.panX = o.panX; E.view.panY = o.panY; E.updateTransform();
 }
 
-/* 在已经打开的画布页上出图（页面可以停在 ?rebuild=1 的现算状态，也可以是只读渲染，DOM 一样）。
-   构建（build-layout.js）排完版顺手出图时直接把它那个页面传进来，省一次开浏览器 */
+/* 在已经打开的画布页上出图（产物对得上就按产物摆，对不上画布会在浏览器里重算，DOM 一样） */
 async function composeInPage(page, origin, root, opts) {
   const o = Object.assign({ 最长边: 2200, 边距: 60, 文件表: null }, opts || {});
   const map = o.文件表 || snapshotPlan.snapshotFiles(root).文件;

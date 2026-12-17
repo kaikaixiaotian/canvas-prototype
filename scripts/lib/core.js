@@ -1,9 +1,12 @@
-/* sync-index.js 和 lint-prototype.js 共用的代码：扫描项目、解析页面、算指纹、读页面清单、解析令牌和路由。
-   只用 Node 内置模块。约定：凡「相对路径」都指相对项目根、正斜杠分隔（如 原型/X.html）。 */
+/* 同步索引（sync-core.js）、体检规则（lint-rules.js）、线上同步、快照计划、HTML 规则共用的代码：
+   扫描项目、解析页面、算指纹、读页面清单、解析令牌和路由。只用 Node 内置模块和模板里的 资源/JS对象.js。
+   约定：凡「相对路径」都指相对项目根、正斜杠分隔（如 原型/X.html）。
+   2.4 起放在 scripts/lib/（2.0–2.3 在 scripts/legacy/lib/，行为不变；读 页面清单.js 不再起 node --check，见 checkManifestSyntax）。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const jsObject = require("./js-object.js");
 
 /* ---------- 基础工具 ---------- */
 
@@ -225,14 +228,11 @@ function collectSizeDeclarations(noComments, htmlTag, htmlTagIndex) {
     const h = toNumber(attrValue(htmlTag, "data-page-height"));
     if (w || h) 声明.push({ 来源: "attr", 宽: w, 高: h, 位置: at });
   }
-  const varRe = /PAGE_W\s*=\s*(\d+(?:\.\d+)?)\s*,\s*PAGE_H\s*=\s*(\d+(?:\.\d+)?)/g;
-  let m;
-  while ((m = varRe.exec(noComments))) {
+  for (const m of noComments.matchAll(/PAGE_W\s*=\s*(\d+(?:\.\d+)?)\s*,\s*PAGE_H\s*=\s*(\d+(?:\.\d+)?)/g)) {
     声明.push({ 来源: "变量", 宽: Number(m[1]), 高: Number(m[2]), 位置: m.index });
   }
   /* page-size 消息字面量：只在 postMessage({... type:'page-size' ...}) 这个对象里找 w/h 数字 */
-  const msgRe = /postMessage\s*\(\s*\{[^{}]*\btype\s*:\s*(['"])page-size\1[^{}]*\}/g;
-  while ((m = msgRe.exec(noComments))) {
+  for (const m of noComments.matchAll(/postMessage\s*\(\s*\{[^{}]*\btype\s*:\s*(['"])page-size\1[^{}]*\}/g)) {
     const obj = m[0];
     const w = obj.match(/[^a-zA-Z0-9_$]w\s*:\s*(\d+(?:\.\d+)?)\s*[,}]/);
     const h = obj.match(/[^a-zA-Z0-9_$]h\s*:\s*(\d+(?:\.\d+)?)\s*[,}]/);
@@ -270,9 +270,7 @@ function pageComponents(root, pageRel, noComments) {
   const list = [];
   const missing = [];
   const engine = [];
-  const re = /<(?:script\b[^>]*?\bsrc|link\b[^>]*?\bhref)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-  let m;
-  while ((m = re.exec(noComments))) {
+  for (const m of noComments.matchAll(/<(?:script\b[^>]*?\bsrc|link\b[^>]*?\bhref)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
     const ref = cleanRef(m[1] !== undefined ? m[1] : m[2], fromDir);
     if (!ref) continue;
     if (ref.startsWith("资源/")) {
@@ -431,29 +429,29 @@ function read实测尺寸(root) {
 
 /* ---------- 页面清单 ---------- */
 
-/* 从 页面清单.js 抽出所有 文件: 和 标注: 的值（先去掉注释）；语法用 node --check 单独验 */
+/* 从 页面清单.js 抽出所有 文件: 和 标注: 的值（先去掉注释）；能不能读成数据由 checkManifestSyntax 单独验 */
 function extractManifestRefs(root) {
   const abs = path.join(root, "页面清单.js");
   const src = readText(abs);
   if (src === null) return { 存在: false, 引用: [] };
   const blanked = stripJsComments(src);
   const 引用 = [];
-  const re = /(文件|标注)\s*:\s*(['"])([^'"\n]+)\2/g;
-  let m;
-  while ((m = re.exec(blanked))) {
+  for (const m of blanked.matchAll(/(文件|标注)\s*:\s*(['"])([^'"\n]+)\2/g)) {
     const ref = cleanRef(m[3], "");
     if (ref) 引用.push({ 键: m[1], 路径: ref, 行号: lineAt(blanked, m.index) });
   }
   return { 存在: true, 引用 };
 }
 
-/* 用 node --check 验清单语法；返回 null 或错误描述 */
+/* 页面清单.js 能不能读成数据；返回 null 或错误描述。
+   只认对象字面量写法、不执行文件（资源/JS对象.js），和构建布局读清单（build-layout.js）是同一份判断：
+   这里读不出来的，构建布局也读不出来，所以提前在这里报。2.3 以前是起一个 node --check 只验语法，
+   清单里写表达式（变量、拼接）能过，到构建布局才失败 */
 function checkManifestSyntax(root) {
-  const { spawnSync } = require("child_process");
-  const r = spawnSync(process.execPath, ["--check", path.join(root, "页面清单.js")], { encoding: "utf8" });
-  if (r.status === 0) return null;
-  const msg = String((r.stderr && r.stderr.trim()) || r.error || ("退出码 " + r.status)).split(/\r?\n/).filter(Boolean).slice(0, 3).join(" / ");
-  return msg;
+  const src = readText(path.join(root, "页面清单.js"));
+  if (src === null) return null;
+  const got = jsObject.读取(src, "画布清单");
+  return got.ok ? null : got.错误;
 }
 
 /* 清单核对：缺文件 + 清单外页面。scan 是 scanProject 的结果 */
@@ -538,9 +536,7 @@ function parseRoutes(root) {
   if (end === -1) return { 存在: true, ok: false, 条目: [] };
   const body = blanked.slice(i + 1, end);
   const 条目 = [];
-  const re = /(['"]?)([\w.-]+)\1\s*:\s*\{([^{}]*)\}/g;
-  let m;
-  while ((m = re.exec(body))) {
+  for (const m of body.matchAll(/(['"]?)([\w.-]+)\1\s*:\s*\{([^{}]*)\}/g)) {
     const tm = m[3].match(/到\s*:\s*(['"])([^'"]+)\1/);
     条目.push({ 键: m[2], 到: tm ? tm[2] : null, 行: lineAt(blanked, i + 1 + m.index) });
   }

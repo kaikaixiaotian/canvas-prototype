@@ -5,18 +5,15 @@
    挂到 window.画布引擎（E）上的跨模块接口：
      E.addPageFrame / E.placePageFrame   排版模块建卡、复用卡时调用
      E.pageSizeOf / E.laidOut / E.annotHeights / E.annotHUsed
-     E.indexEntryOf / E.索引页面表 / E.索引标注表   排版模块取尺寸、查索引用
+     E.indexEntryOf / E.索引页面表 / E.索引标注表   排版模块取尺寸、查索引用（取法本身在 画布-排版.js，纯函数）
      E.scheduleLazy / E.nudgeFramesAfterZoom / E.LAZY_MIN_ZOOM
-     E.DEFAULT_PAGE_W / E.DEFAULT_PAGE_H
    ═══════════════════════════════════════════════════════════ */
 (() => {
   const E = window.画布引擎;
   const world = E.dom.world;
   const viewport = E.dom.viewport;
 
-  /* 页卡的默认尺寸：页面没报尺寸、清单也没写「宽度」「高度」时使用 */
-  const DEFAULT_PAGE_W = 1440;
-  const DEFAULT_PAGE_H = 900;
+  /* 页卡的默认尺寸（页面没报尺寸、清单也没写「宽度」「高度」时使用）在 画布-排版.js 里，E.DEFAULT_PAGE_W / H 由 构建渲染.js 挂出来 */
 
   /* ===== API: addPageFrame — 独立原型卡片（画布内只读预览，双击放大） =====
      卡片建好时只有白底占位（页面名称写在占位里），等它进入视野再由懒加载创建 iframe（见下面
@@ -331,50 +328,23 @@
   const 索引标注表 = (页面索引数据 && 页面索引数据.标注) || null;
   E.索引页面表 = 索引页面表;
   E.索引标注表 = 索引标注表;
-  /* 在一张索引表里查记录：路径去掉 ? 后面的参数再查，兼容被 URL 编码过一次的键 */
-  function indexEntryOf(table, path) {
-    if (!table) return null;
-    const key = String(path).split('?')[0];
-    let got = table[key];
-    if (!got) {
-      try { got = table[decodeURIComponent(key)]; } catch (err) { got = undefined; }
-    }
-    return got || null;
-  }
+  /* 在一张索引表里查记录、按「自报 → 索引 → 清单 → 默认」取页卡尺寸：算法在 画布-排版.js（纯函数，Node 构建布局用的同一份），
+     这里只把「页面自报的尺寸」接进去。画布-排版.js 排在本文件后面加载，调用时再取 */
+  const 排版核心 = () => window.画布排版核心;
+  const indexEntryOf = (table, path) => 排版核心().indexEntryOf(table, path);
   E.indexEntryOf = indexEntryOf;
-  /* 索引里记的页面尺寸（没有就返回 null，让调用方退回清单与默认值） */
-  function indexedSize(path) {
-    const entry = indexEntryOf(索引页面表, path);
-    if (!entry) return null;
-    const w = Number(entry.宽);
-    const h = Number(entry.高);
-    return (isFinite(w) && w >= 40 && isFinite(h) && h >= 40) ? { w: Math.round(w), h: Math.round(h) } : null;
-  }
 
   /* 消息里的尺寸要是一对合理的数字，才采信 */
   function cleanSize(w, h) {
     const ok = (n) => typeof n === 'number' && isFinite(n) && n >= 40 && n <= 20000;
     return ok(w) && ok(h) ? { w: Math.round(w), h: Math.round(h) } : null;
   }
-  /* 清单里手写的尺寸：数字（带不带 px 都认），不像合理尺寸就当没写 */
-  function parseSize(value) {
-    const n = Number(String(value === undefined || value === null ? '' : value).replace(/[^\d.]/g, ''));
-    return isFinite(n) && n >= 40 ? Math.min(20000, Math.round(n)) : null;
-  }
-  /* 一页页卡的宽高（清单「页面」里的一项）：
-     页面自报的尺寸优先；页面还没报（或没加载）时用索引「宽」「高」；
+  /* 一页页卡的宽高（清单「页面」里的一项）：页面自报的尺寸优先；页面还没报（或没加载）时用索引「宽」「高」；
      索引里没有的页面用清单「宽度」「高度」兜底；都没有按默认值 */
   function pageSizeOf(page) {
-    const reported = reportedSizes.get(E.annotFileBase(page.文件));
-    const indexed = indexedSize(page.文件);
-    return {
-      w: (reported && reported.w) || (indexed && indexed.w) || parseSize(page.宽度) || DEFAULT_PAGE_W,
-      h: (reported && reported.h) || (indexed && indexed.h) || parseSize(page.高度) || DEFAULT_PAGE_H,
-    };
+    return 排版核心().页尺寸(page, { reported: reportedSizes, 页面表: 索引页面表 });
   }
   E.pageSizeOf = pageSizeOf;
-  E.DEFAULT_PAGE_W = DEFAULT_PAGE_W;
-  E.DEFAULT_PAGE_H = DEFAULT_PAGE_H;
 
   /* 页面报来的尺寸随时都收：排版之后才报来的也不丢。
      报来的尺寸和排版时用的一样（索引记对了）就不动，不一样（索引没赶上页面的改动、

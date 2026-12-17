@@ -16,6 +16,9 @@
    任何情况下都不删除文件；旧的 快照/_png 和 快照/快照数据.js 一律不动。
    不开浏览器先算一遍（2.2）：画布上的卡都能从 页面清单.js 里认出来、每一张的快照记录都还有效，
    这一轮就没有东西要截，不开浏览器（见 lib/snapshot-plan.js）。--only / --all 不走这条。
+   页面脚本报错（2.4）：构建布局改成在 Node 里算、不开浏览器，页面里没捕获的异常改在这里收集——
+   逐页截图时听 pageerror，每页的报错（每条只留第一行）打出来、也放进 --json 的 页面错误列表；
+   没重截的页面这一轮不加载，报错只在它上一次截图时报。
 
    用法：node capture-snapshots.js <项目根目录> [--scale 2] [--quality 0.85] [--only 文件名1,文件名2] [--all] [--png] [--no-sync] [--jobs 2] [--overview] [--json]
      <项目根目录>        含 index.html 的那个文件夹
@@ -27,7 +30,7 @@
      --no-sync           截图前后都不自动调用 sync-index.js
      --jobs 2            并发截图的页面数（1–6，默认 1）：每页独立标签页，截图/转码互不排队
      --overview          截完顺带出一张整画布总览图 快照/画布总览.jpg（见 lib/overview.js）；图比布局产物旧时即使没有要截的也会开浏览器重出
-     --json              结尾多打一行机器可读结果（以「快照结果 」开头的 JSON），给 verify 用
+     --json              结尾多打一行机器可读结果（以「快照结果 」开头的 JSON，含 页面错误 / 页面错误列表），给 verify 用
      --plan              只算不截：打一行「快照计划 {…}」（有没有要截的、总览图过没过期）就退出，不同步、不开浏览器
    每轮截图前会先调用 scripts 目录里的 sync-index.js 刷新页面索引（没给 --no-sync 时），
    截完再调一次把实测尺寸并入；它不存在或运行失败都不影响截图结果，只打印提示。
@@ -413,6 +416,15 @@ async function pngToWebp(convPage, pngBytes, quality) {
   return { bytes: Buffer.from(result.b64, "base64"), width: result.width, height: result.height };
 }
 
+/* 页面脚本没捕获的报错：给这个标签页挂上监听，返回一个函数——调用它停止收集并拿到这一页的报错（每条只留第一行、最多 240 字）。
+   2.4 起构建布局不开浏览器，页面报错改在这里逐页截图时收集（以前只在构建时顺手收集视口内的页面） */
+function 收集页面报错(page) {
+  const 列表 = [];
+  const 监听 = (e) => { 列表.push(String(e && e.message ? e.message : e).split("\n")[0].slice(0, 240)); };
+  page.on("pageerror", 监听);
+  return () => { page.removeListener("pageerror", 监听); return 列表; };
+}
+
 /* ---------- 主流程 ---------- */
 
 async function main() {
@@ -497,6 +509,7 @@ async function main() {
   let skipped = 0;
   let failed = 0;
   let pngFallback = 0;
+  const pageErrors = [];          /* 页面脚本没捕获的报错（2.4 起构建不开浏览器了，在这里逐页截图时收集）：[{ 页面, 信息 }] */
 
   try {
     /* deviceScaleFactor 就是截图密度：2 表示页面里的 1 个 CSS 像素截成 2×2 个图片像素 */
@@ -574,6 +587,7 @@ async function main() {
         continue;
       }
 
+      const 停收集 = 收集页面报错(wpage);
       try {
         /* 逐页截图：原型页按卡片的宽×高；标注页宽度用卡片的宽度，高度从标签页标题里读「画布卡高度」。
            访问地址带上 canvas=1（画布静态展示态）；快照键就是去掉 canvas=1 后的完整地址 */
@@ -610,6 +624,7 @@ async function main() {
 
         /* 先截成 PNG 放内存，再转 WebP；浏览器编不出 WebP 就退回存 PNG */
         let bytes = await wpage.screenshot();
+        停收集().forEach((信息) => pageErrors.push({ 页面: card.file || card.src, 信息 }));
         let note = "";
         if (!SAVE_PNG) {
           const webp = await pngToWebp(wconv, bytes, QUALITY);
@@ -634,6 +649,7 @@ async function main() {
         console.log("新截 " + card.src + "  " + card.w + "×" + height + "  →  " +
           card.w * SCALE + "×" + height * SCALE + " px  " + fmtSize(bytes.length) + note);
       } catch (err) {
+        停收集();
         failed += 1;
         console.log("失败 " + card.src + "：" + (err && err.message ? err.message : err));
       }
@@ -736,7 +752,13 @@ async function main() {
       stale.slice(0, 10).forEach((f) => console.log("  " + f.rel));
       if (stale.length > 10) console.log("  …等共 " + stale.length + " 张");
     }
-    if (AS_JSON) console.log("快照结果 " + JSON.stringify({ 未开浏览器: false, 新截: capturedFiles, 跳过: skipped, 失败: failed, 总览 }));
+    if (pageErrors.length) {
+      console.log("页面脚本报错 " + pageErrors.length + " 条（这一轮新截的页面里没捕获的异常；--json 里在 页面错误列表）：");
+      pageErrors.slice(0, 20).forEach((e) => console.log("  " + e.页面 + "：" + e.信息));
+      if (pageErrors.length > 20) console.log("  …等共 " + pageErrors.length + " 条");
+    }
+    if (AS_JSON) console.log("快照结果 " + JSON.stringify({ 未开浏览器: false, 新截: capturedFiles, 跳过: skipped, 失败: failed, 总览,
+      页面错误: pageErrors.length, 页面错误列表: pageErrors.slice(0, 50).map((e) => e.页面 + "：" + e.信息) }));
     if (failed > 0) process.exitCode = 1;
   } finally {
     await browser.close();

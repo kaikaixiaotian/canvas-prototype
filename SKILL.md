@@ -21,7 +21,7 @@ description: 用无限画布搭建与维护原型（HTML 页面 + 套件组件�
 | 改箭头 / 颜色 / 标注 / 分支 / 行列叠放 | `edit-page <根> --page <页名> --arrow <文字> ...`；箭头文字写在出发的那一页上，分支用 `--branch-to <目标页> --branch-text <文字>`；系统自动的流转（提交后进完成态这类，页面上不用有跳转的）加 `--auto true`（箭头那条线）/ `--branch-auto true`（配 `--branch-to` 管那一条，单独写管这一页的全部分支）：画布上画虚线，体检不要求页面上有出处 |
 | 写标注 | `new-annotation <根> --name <页名>-标注 [--page <页名>]` 生成标注文件（只有数据块要改）；只改它的 `window.标注数据` |
 | 建组件骨架 | `new-component <根> --tag <标签> --props a,b`（套件里没有的才做项目组件） |
-| 验收并出图 | `node scripts/prototype-cli.js verify <根> --json`：同步索引 → 体检 → 构建布局 → 增量快照。零改动不开浏览器；缺 Playwright 时后两步跳过并提示安装命令 |
+| 验收并出图 | `node scripts/prototype-cli.js verify <根> --json`：同步索引 → 体检 → 构建布局 → 增量快照（顺带整画布总览图、页面里未捕获的脚本报错）。构建布局在 Node 里算，不开浏览器；零改动不开浏览器；缺 Playwright 时只有快照那一步跳过并提示安装命令 |
 | 只出图 | `render <根> [--json]`：整画布总览图 `快照/画布总览.jpg`，并列出每张卡的快照路径 |
 | 升级存量项目的引擎 | `upgrade <根> [--dry-run]`：换引擎文件、执行没跑过的迁移（存量 `.page.js` 页转成 HTML，渲染结果不变）；覆盖前备份到 `_升级备份/` |
 | 部署 / 拉回线上改动 | `node scripts/notes-sync.js deploy <根>`；`pull <根> --site <线上地址>`（三方合并 + 基线拉回） |

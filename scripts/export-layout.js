@@ -1,8 +1,9 @@
 /* 布局导出（2.0 P0）：无头浏览器打开画布，等卡片布局稳定后导出布局 JSON。
    在 1.x check-layout.js 基础上扩展：连线的完整走法数据（window.画布连线，含世界坐标折线 pts、
-   出入口、文字放置、并线、名称命中）一并导出，供规则测试与三对照逐字段 diff。
+   出入口、文字放置、并线、名称命中）一并导出，供规则测试与布局自检（test-renderer.js）逐字段 diff。
    用法：node scripts/export-layout.js <项目根> [--out 文件] [--gpu]
-   被 require 时导出 { collect, signature, openAndCollect }，供测试脚本复用。 */
+   被 require 时导出 { collect, signature, openAndCollect }，供测试脚本复用。
+   openAndCollect 另带 first / last / usedProduct（渲染器第一次摆的、最近摆的布局数据，启动有没有用产物），给 test-renderer.js 自检用。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -68,7 +69,16 @@ const COLLECT = () => {
   }));
   const linkMarks = raw.marks || [];
   const names = raw.names || [];
-  return { cards, frames, arrows, links, linkMarks, names };
+  /* 和 DOM 一次取回（中间隔着两次 evaluate 的话，恰好来一次重排就会对不上）：渲染器手里的一份数据
+     （资源/构建渲染.js 给自检留的口子）——启动时第一次摆的布局数据、最近一次摆的（重排以后 DOM 上是它）、
+     启动有没有用产物。数据是纯 JSON（laidOut / annotH 已是普通对象），取得回来；老引擎没有这些函数时为 null */
+  const E = window.画布引擎 || {};
+  return { cards, frames, arrows, links, linkMarks, names,
+    engine: {
+      first: typeof E.首次布局 === 'function' ? E.首次布局() : null,
+      last: typeof E.最近布局 === 'function' ? E.最近布局() : null,
+      usedProduct: typeof E.启动用了产物 === 'function' ? !!E.启动用了产物() : null,
+    } };
 };
 
 const SIGNATURE = () => {
@@ -118,7 +128,9 @@ async function openAndCollect(root, opts) {
     const loadMs = Date.now() - t0;
     /* 布局稳定起点：扣除 1400ms 稳定判定等待，更接近真实「打开到可交互」 */
     const layoutMs = stable0 - t0;
-    const data = await page.evaluate(COLLECT);
+    const got = await page.evaluate(COLLECT);
+    const engine = got.engine;                 /* 渲染器手里的数据：单独带着，不混进 data（导出 JSON 里不要它） */
+    const data = { cards: got.cards, frames: got.frames, arrows: got.arrows, links: got.links, linkMarks: got.linkMarks, names: got.names };
 
     /* 热态重排基线：同一浏览器第二次打开（清单改动后重排在 1.x 等价于重新打开） */
     const t1 = Date.now();
@@ -128,7 +140,8 @@ async function openAndCollect(root, opts) {
     const relayoutMs = stable1 - t1;
 
     return {
-      data, loadMs, reloadMs, layoutMs, relayoutMs, errors, url,
+      data, first: engine.first, last: engine.last, usedProduct: engine.usedProduct,
+      loadMs, reloadMs, layoutMs, relayoutMs, errors, url,
       close: async () => { await browser.close().catch(() => {}); server.close(); },
     };
   } catch (err) {

@@ -364,19 +364,22 @@ function main() {
   const renHuman = cli(["render", project]);
   check("render 人读输出（6 张卡 = 5 页 + 1 份标注）", renHuman.status === 0 && renHuman.stdout.includes("画布总览") && renHuman.stdout.includes("6 张卡"), renHuman.text);
 
-  /* ⑥d 只动了布局（挪了一页）：构建要重排，总览图在构建的会话里顺手出；页面没变，快照那一步不开浏览器 */
+  /* ⑥d 只动了布局（挪了一页）：构建在 Node 里重排（不开浏览器）；页面没变、没有要截的，但总览图比布局产物旧了——
+         快照那一步开一次浏览器只为出图（新截 0 张、跳过 6 张），总览挂在「增量快照」这一步 */
   const mvTop = cli(["move-page", project, "--page", "填写完成", "--to-top", "--no-sync"]);
   const overviewFile = path.join(project, "快照/画布总览.jpg");
   const ovBefore = fs.statSync(overviewFile).mtimeMs;
   const ver5 = cli(["verify", project, "--json"]);
   let summary5 = null;
   try { summary5 = JSON.parse(ver5.stdout); } catch (err) { summary5 = null; }
-  check("只动布局再 verify：构建重排并在同一个会话里出总览图，快照不开浏览器",
-    mvTop.status === 0 && ver5.status === 0 && summary5 && summary5.ok === true && summary5.steps[2].skipped !== true &&
-    summary5.steps[2].总览 && summary5.steps[2].总览.卡 === 6 && !summary5.steps[2].总览.失败 &&
-    summary5.steps[3].skipped === true && fs.statSync(overviewFile).mtimeMs > ovBefore &&
-    fs.statSync(overviewFile).mtimeMs >= fs.statSync(path.join(project, "构建/布局.js")).mtimeMs,
-    ver5.text.slice(0, 600));
+  check("只动布局再 verify：构建在 Node 里重排，快照那一步只开浏览器出总览图（不重截），总览图比布局产物新",
+    mvTop.status === 0 && ver5.status === 0 && summary5 && summary5.ok === true && summary5.steps[2].skipped !== true && summary5.steps[2].ok === true &&
+      summary5.steps[2].卡片 === 6 && !summary5.steps[2].总览 &&
+      summary5.steps[3].skipped !== true && summary5.steps[3].新截.length === 0 && summary5.steps[3].跳过 === 6 &&
+      summary5.steps[3].总览 && summary5.steps[3].总览.卡 === 6 && !summary5.steps[3].总览.失败 &&
+      fs.statSync(overviewFile).mtimeMs > ovBefore &&
+      fs.statSync(overviewFile).mtimeMs >= fs.statSync(path.join(project, "构建/布局.js")).mtimeMs,
+    ver5.text.slice(0, 600) + JSON.stringify(summary5 && summary5.steps.slice(2)));
   cli(["move-page", project, "--page", "填写完成", "--after", "费用总览", "--no-sync"]);
   const planOnly = cli(["snapshot", project, "--plan", "--no-sync"]);
   check("截图脚本 --plan 只算不截：打一行快照计划", planOnly.status === 0 && planOnly.stdout.includes("快照计划 ") &&
@@ -538,8 +541,8 @@ function main() {
     summaryMany.steps[1].汇总.错误 >= 10 && /体检错误 \d+ 条/.test(summaryMany.steps[1].错误), JSON.stringify(linkProblems.slice(0, 3)));
   for (const f of dead) { try { fs.unlinkSync(f); } catch (err) { /* 清理测试夹具 */ } }
 
-  /* ⑦d 缺 Playwright 的机器：同步、体检照常；构建和快照两步跳过并给出安装命令，verify 不算失败；
-         没有总览图时 render.画布图 是 null；render 命令给出原因、退出码 1 */
+  /* ⑦d 缺 Playwright 的机器：同步、体检、构建照常（构建在 Node 里算，不用浏览器）；只有快照那一步跳过并给出安装命令，
+         verify 不算失败；没有总览图时 render.画布图 是 null；render 命令给出原因、退出码 1 */
   const plain = path.join(WORK, "没装浏览器");
   const withNoPlaywright = (args) => {
     const saved = process.env.NODE_OPTIONS;
@@ -553,14 +556,15 @@ function main() {
   const noPw = withNoPlaywright(["verify", plain, "--json"]);
   let noPwJson = null;
   try { noPwJson = JSON.parse(noPw.stdout); } catch (err) { noPwJson = null; }
-  check("缺 Playwright 时 verify：同步和体检照常，构建与快照跳过并提示安装命令，仍算通过",
+  check("缺 Playwright 时 verify：同步、体检、构建照常（构建在 Node 里算，产物照出），只有快照跳过并提示安装命令，仍算通过",
     plainNew.status === 0 && plainPage.status === 0 && noPw.status === 0 && noPwJson && noPwJson.ok === true &&
       noPwJson.steps[0].ok === true && noPwJson.steps[0].skipped !== true && noPwJson.steps[1].ok === true && noPwJson.steps[1].skipped !== true &&
-      noPwJson.steps[2].skipped === true && noPwJson.steps[2].ok === true && noPwJson.steps[2].原因.includes("Playwright") &&
-      noPwJson.steps[2].原因.includes("npx playwright install") && noPwJson.steps[3].skipped === true && noPwJson.steps[3].ok === true &&
-      !fs.existsSync(path.join(plain, "构建/布局.js")) && !fs.existsSync(path.join(plain, "快照")) &&
+      noPwJson.steps[2].skipped !== true && noPwJson.steps[2].ok === true && noPwJson.steps[2].卡片 === 2 &&
+      noPwJson.steps[3].skipped === true && noPwJson.steps[3].ok === true && noPwJson.steps[3].原因.includes("Playwright") &&
+      noPwJson.steps[3].原因.includes("npx playwright install") &&
+      fs.existsSync(path.join(plain, "构建/布局.js")) && !fs.existsSync(path.join(plain, "快照")) &&
       noPwJson.render.画布图 === null && noPwJson.render.快照.length === 0 && noPwJson.render.缺快照.length === 2,
-    plainNew.text.slice(0, 200) + plainPage.text.slice(0, 200) + noPw.text.slice(0, 700));
+    plainNew.text.slice(0, 200) + plainPage.text.slice(0, 200) + noPw.text.slice(0, 700) + JSON.stringify(noPwJson && noPwJson.steps.slice(2)));
   const noPwHuman = withNoPlaywright(["verify", plain]);
   check("缺 Playwright 时人读输出写明跳过原因", noPwHuman.status === 0 && noPwHuman.stdout.includes("跳过") &&
     noPwHuman.stdout.includes("npx playwright install"), noPwHuman.text.slice(0, 500));

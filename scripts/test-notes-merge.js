@@ -19,8 +19,8 @@ const mergeLib = require("./lib/notes-merge.js");
 const siteStage = require("./lib/site-stage.js");
 const 补丁 = require("../assets/template/资源/页面补丁.js");
 const syncCli = require("./notes-sync.js");
-const notesLib = require("./legacy/lib/notes.js");
-const core = require("./legacy/lib/core.js");
+const notesLib = require("./lib/notes.js");
+const core = require("./lib/core.js");
 
 const 模板 = path.resolve(__dirname, "..", "assets", "template");
 /* 临时目录放系统临时目录（这个脚本会随技能发到别的机器上，不写死任何人的目录） */

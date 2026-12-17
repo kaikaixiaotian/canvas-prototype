@@ -1,15 +1,28 @@
 
 /* ═══════════════════════════════════════════════════════════
-   画布引擎 · 排版：按「页面清单.js」（window.画布清单）把全部流程框排出来。
-   分组虚线框（addGroupFrame）、画布大标题、按名称解析目标（分支/锚）、
-   锚点挪卡、连线登记（drawFlowArrows 在 画布-连线.js）、重排入口（relayout）。
-   挂到 window.画布引擎（E）上的跨模块接口：
-     E.buildCanvas(manifest) / E.relayout()   启动、页面报尺寸重排时调用
-     E.MAIN_TITLE_SIZE / E.MAIN_TITLE_LINE    导出绘制大标题时用
+   画布引擎 · 排版：按「页面清单.js」（清单对象）把全部流程框排出来。
+   分组虚线框、画布大标题、按名称解析目标（分支/锚）、锚点挪卡、连线（画布-连线.js）。
+   2.4（预设 D7，第 6 步）：本文件是纯函数，不碰 DOM——排的是数据（卡片、虚线框、大标题、名称占位、障碍、尺寸表、连线），
+   建元素在 构建渲染.js。浏览器里当经典脚本加载（window.画布排版核心），Node 里 require（scripts/build-layout.js 构建布局）：
+   两边同一份文件、同一套算法，所以「构建写的产物」和「画布里重算」逐字段一样。
+   不再量文字：名称占位、大标题的宽度按固定公式估（见 画布-连线.js 的 文字宽），布局不跟着机器上的字体变。
+   接口：
+     画布排版核心.排版(manifest, env) → { cards, frames, arrows, links, mainTitle, marks, names, units, laidOut, annotH }
+       cards   页卡、标注卡：{ x, y, w, h, label, labelColor, src, num, annot }（渲染器直接拿去建卡）
+       frames  虚线框：{ left, top, width, height, labelSpace, title, titleColor, titleNote, titleNoteColor, cardIdx }
+       arrows  箭头的画法（连线模块算的，按画的先后排好）
+       links   全部连线的记录（画布上是 window.画布连线，自动检查、导出用）；marks / names / units 挂在结果上
+       laidOut / annotH   这次排版用的页卡尺寸、标注高度（页面 / 标注报来的一样就不重排）
+     env：{ pageSizeOf(page) → { w, h }, 页面表, 标注表, annotHeights: Map(标注文件名 → 高度), strings: { missing, noTarget }, warn? }
+     画布排版核心.页尺寸(page, 输入) / annotFileBase / indexEntryOf / parseSize   页卡尺寸的取法，画布-页面.js 和 Node 共用
+     画布排版核心.MAIN_TITLE_SIZE / MAIN_TITLE_LINE / DEFAULT_PAGE_W / DEFAULT_PAGE_H   导出绘制、别处算尺寸时用
    ═══════════════════════════════════════════════════════════ */
-(() => {
-  const E = window.画布引擎;
-  const world = E.dom.world;
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.画布排版核心 = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
 
   const ORIGIN_X = 100;
   const ORIGIN_Y = 40;
@@ -23,14 +36,60 @@
   const GROUP_PAD_BOTTOM = 200;
   const GROUP_LABEL_SPACE = 210;
   const GROUP_GAP = 400;
+  /* 页卡的默认尺寸：页面没报尺寸、索引里没有、清单也没写「宽度」「高度」时使用 */
+  const DEFAULT_PAGE_W = 1440;
+  const DEFAULT_PAGE_H = 900;
   /* 画布大标题（清单「名称」）：默认字号、行高，以及与第一个虚线框框名的间距。
      间距要给足：大标题和框名都带反向缩放（缩小画布时两段文字在屏幕上不变小），
      屏幕间距 = 间距×缩放，按 12.5% 缩放留到不重叠反推，这里取 160 */
   const MAIN_TITLE_SIZE = 24;
   const MAIN_TITLE_LINE = 1.35;
   const MAIN_TITLE_GAP = 160;
-  E.MAIN_TITLE_SIZE = MAIN_TITLE_SIZE;
-  E.MAIN_TITLE_LINE = MAIN_TITLE_LINE;
+  /* 卡元素比页卡多出的高度：卡片下方 40px 的编号留白 */
+  const LABEL_STRIP = 40;
+
+  /* ===== 文件路径、索引、页卡尺寸（画布-页面.js 的 E.annotFileBase / E.indexEntryOf / E.pageSizeOf 转到这里，Node 构建也用这一份） ===== */
+  /* 文件路径 → 文件名（去掉 ? 后面的参数：清单里可以写 原型/xxx.html?scene=group 这样的地址） */
+  const annotFileBase = (path) => path.slice(path.lastIndexOf('/') + 1).split('?')[0];
+  /* 在一张索引表里查记录：路径去掉 ? 后面的参数再查，兼容被 URL 编码过一次的键 */
+  function indexEntryOf(table, path) {
+    if (!table) return null;
+    const key = String(path).split('?')[0];
+    let got = table[key];
+    if (!got) {
+      try { got = table[decodeURIComponent(key)]; } catch (err) { got = undefined; }
+    }
+    return got || null;
+  }
+  /* 索引里记的页面尺寸（没有就返回 null，让调用方退回清单与默认值） */
+  function indexedSize(页面表, path) {
+    const entry = indexEntryOf(页面表, path);
+    if (!entry) return null;
+    const w = Number(entry.宽);
+    const h = Number(entry.高);
+    return (isFinite(w) && w >= 40 && isFinite(h) && h >= 40) ? { w: Math.round(w), h: Math.round(h) } : null;
+  }
+  /* 清单里手写的尺寸：数字（带不带 px 都认），不像合理尺寸就当没写 */
+  function parseSize(value) {
+    const n = Number(String(value === undefined || value === null ? '' : value).replace(/[^\d.]/g, ''));
+    return isFinite(n) && n >= 40 ? Math.min(20000, Math.round(n)) : null;
+  }
+  /* 一页页卡的宽高（清单「页面」里的一项）：
+     页面自报的尺寸优先（输入.reported：Map 文件名 → { w, h }，Node 构建时没有，传 null）；
+     页面还没报（或没加载）时用索引「宽」「高」（输入.页面表）；
+     索引里没有的页面用清单「宽度」「高度」兜底；都没有按默认值 */
+  function pageSizeOf(page, 输入) {
+    const reported = 输入.reported ? 输入.reported.get(annotFileBase(page.文件)) : null;
+    const indexed = indexedSize(输入.页面表, page.文件);
+    return {
+      w: (reported && reported.w) || (indexed && indexed.w) || parseSize(page.宽度) || DEFAULT_PAGE_W,
+      h: (reported && reported.h) || (indexed && indexed.h) || parseSize(page.高度) || DEFAULT_PAGE_H,
+    };
+  }
+
+  /* 连线模块（画布-连线.js，纯函数）：Node 里 require；浏览器里它排在本文件后面加载，调用时再取 window.画布连线核心 */
+  const 连线模块 = () => (typeof module === 'object' && module.exports ? require('./画布-连线.js') : window.画布连线核心);
+  const 文字宽 = (text, size) => 连线模块().文字宽(text, size);
 
   /* 原型页在画布卡里带 canvas=1 打开（画布静态展示）：页面据此不读不写演示记录，始终呈现初始状态。
      目录抽屉和浏览器直接打开不带这个参数，仍是交互模式；标注页本来就带 canvas=1。 */
@@ -38,58 +97,34 @@
     return file + (file.indexOf('?') === -1 ? '?canvas=1' : '&canvas=1');
   }
 
-  /* 排版之后才有页面报来尺寸或标注高度（索引没记、或记的和页面实际不一样）：按新尺寸重排。
-     卡片元素原样复用，已加载的页面不重新加载 */
-  function relayout() {
-    buildCanvas(E.manifest);
-  }
-  E.relayout = relayout;
-
-  /* 同一类提示只打一次（重排、多张卡先后触发时不去刷屏） */
+  /* 同一类提示只打一次（重排、多张卡先后触发时不去刷屏）。env.warn(key, 文字) 没给时打到控制台 */
   const warnedKeys = new Set();
-  function warnOnce(key, text) {
+  function warnOnce(env, key, text) {
     if (warnedKeys.has(key)) return;
     warnedKeys.add(key);
-    console.warn('[画布] ' + text);
+    if (env.warn) env.warn(key, text);
+    else console.warn('[画布] ' + text);
   }
 
   /* 页卡 + 编号留白 + 标注，算一个整体 */
   const unitRect = (c) => ({ x: c.x, y: c.y, w: c.w, h: c.bottom - c.y });
 
-  /* ===== 分组虚线框：框住一组原型，标题在左上角（标题可换色 标题色；可跟一段红字附注 标题附注/标题附注色） ===== */
-  function addGroupFrame(title, cards, titleColor, titleNote, titleNoteColor) {
-    const els = cards && cards.length ? cards : Array.from(world.querySelectorAll('.canvas-el:not(.group-frame)'));
-    const minX = Math.min(...els.map((el) => parseFloat(el.style.left)));
-    const minY = Math.min(...els.map((el) => parseFloat(el.style.top)));
-    const maxX = Math.max(...els.map((el) => parseFloat(el.style.left) + el.offsetWidth));
-    const maxY = Math.max(...els.map((el) => parseFloat(el.style.top) + el.offsetHeight));
-    const el = document.createElement('div');
-    el.className = 'canvas-el group-frame';
-    el.id = E.uid('group');
-    el.style.left = (minX - GROUP_PAD_X) + 'px';
-    el.style.top = (minY - GROUP_PAD_TOP - GROUP_LABEL_SPACE) + 'px';
-    el.style.width = (maxX - minX + GROUP_PAD_X * 2) + 'px';
-    el.style.height = (maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM + GROUP_LABEL_SPACE) + 'px';
-    el.style.setProperty('--group-label-space', GROUP_LABEL_SPACE + 'px');
-    el._cards = els;                       /* 卡片列表记在框上，标注高度变化时框跟着重算 */
-    /* 清单文字不拼进 HTML：标题、附注用 textContent 赋值，颜色用属性赋值（写错的值被样式表忽略） */
-    const border = document.createElement('div');
-    border.className = 'group-frame-border';
-    border.style.top = GROUP_LABEL_SPACE + 'px';
-    const titleEl = document.createElement('div');
-    titleEl.className = 'group-frame-title';
-    titleEl.append(title);
-    if (titleColor) titleEl.style.color = titleColor;
-    if (titleNote) {
-      const noteEl = document.createElement('span');
-      noteEl.className = 'group-frame-note';
-      noteEl.append(titleNote);
-      if (titleNoteColor) noteEl.style.color = titleNoteColor;
-      titleEl.append(noteEl);
-    }
-    el.append(border, titleEl);
-    world.insertBefore(el, world.firstChild);
-    return el;
+  /* ===== 分组虚线框：框住一组原型，标题在左上角（标题可换色 标题色；可跟一段红字附注 标题附注/标题附注色） =====
+     只算位置和大小：卡元素 = 页卡宽 ×（页高 + 40px 编号留白）。cards 是这一框的卡（frameCards），cardIdx 是它们在全部卡片里的起止下标 */
+  function groupFrame(title, cards, titleColor, titleNote, titleNoteColor, cardIdx) {
+    const minX = Math.min(...cards.map((c) => c.x));
+    const minY = Math.min(...cards.map((c) => c.y));
+    const maxX = Math.max(...cards.map((c) => c.x + c.w));
+    const maxY = Math.max(...cards.map((c) => c.y + c.h + LABEL_STRIP));
+    return {
+      left: minX - GROUP_PAD_X,
+      top: minY - GROUP_PAD_TOP - GROUP_LABEL_SPACE,
+      width: maxX - minX + GROUP_PAD_X * 2,
+      height: maxY - minY + GROUP_PAD_TOP + GROUP_PAD_BOTTOM + GROUP_LABEL_SPACE,
+      labelSpace: GROUP_LABEL_SPACE,
+      title: title, titleColor: titleColor || '', titleNote: titleNote || '', titleNoteColor: titleNoteColor || '',
+      cardIdx: cardIdx,
+    };
   }
 
   /* ===== 画布排版：按「页面清单.js」把全部流程框排出来 =====
@@ -97,20 +132,17 @@
      每行从左到右排成一条流程，每两页之间一支「箭头 + 文字」；
      每页的宽高各不相同（见 pageSizeOf）：同一列按这一列里最宽的页卡定宽，列里的卡水平居中；
      分叉流程（分支）把两个结果上下叠放在同一列，同行其余卡片相对这叠卡纵向居中；
-     标注卡跟在原型下方、与原型卡同宽，高度用自动测量的值。 */
-  function buildCanvas(manifest) {
+     标注卡跟在原型下方、与原型卡同宽，高度用标注页报来的，没有就用索引里按宽度记的。 */
+  function buildCanvas(manifest, env) {
     const FLOW_GAP = 360;          /* 同一行相邻两列之间至少留的间距，箭头画在其中 */
     const FLOW_ROW_GAP = 240;      /* 同一组里换行时，上一行（连同标注）与下一行的间距 */
     const FLOW_STACK_GAP = 240;    /* 同一列上下叠放的两张卡（分叉的两个结果）之间的间距 */
-    /* 重排（排版之后才有页面报来尺寸）：复用已有的卡片元素，只挪位置、改大小，里面的页面不重新加载；
-       箭头和虚线框是按卡片位置画的，重画一遍 */
-    const reuse = E.laidOut.size ? Array.from(world.querySelectorAll('.canvas-el[id^="page-"]')) : [];
-    if (reuse.length) world.querySelectorAll('.canvas-arrow[id^="flowArrow-"], .group-frame').forEach((el) => el.remove());
-    let cursor = 0;                 /* 已经用到第几张已有卡片 */
-    E.laidOut.clear();
-    E.annotHUsed.clear();
-    window.画布连线.length = 0;     /* 全部连线的数据（自动检查用）按这一次排版重新收集 */
-    window.画布连线.marks = [];
+    const allCards = [];           /* 全部卡片（页卡、标注卡），和结果里的 cards 同形 */
+    const frames = [];             /* 全部虚线框 */
+    const arrowSpecs = [];         /* 全部箭头的画法（连线模块算的，按框的先后） */
+    const links = [];              /* 全部连线的记录：自动检查、导出用（画布上是 window.画布连线） */
+    const laidOut = new Map();     /* 原型文件名 → 这次排版用的 { w, h } */
+    const annotHUsed = new Map();  /* 标注文件名 → 这次排版用的高度 */
     /* 清单（中文字段）→ 引擎字段；页卡尺寸取自索引（清单与默认值兜底） */
     const canvasFrames = manifest.流程框.map((frame) => ({
       title: frame.名称 || '未命名流程',
@@ -118,16 +150,16 @@
       titleNote: frame.标题附注 || '',
       titleNoteColor: frame.标题附注色 || '',
       steps: (frame.页面 || []).map((page) => {
-        const size = E.pageSizeOf(page);
-        if (page.文件) E.laidOut.set(E.annotFileBase(page.文件), size);       /* 记下这次排版用的尺寸：之后页面报来不同的尺寸就重排 */
-        /* 清单引用了、磁盘上却没有的页面（索引由扫描磁盘生成，索引里没有就是文件不存在）：
+        const size = env.pageSizeOf(page);
+        if (page.文件) laidOut.set(annotFileBase(page.文件), size);       /* 记下这次排版用的尺寸：之后页面报来不同的尺寸就重排 */
+        /* 清单引用了、磁盘上却没有的页面（索引由扫描磁盘生成，索引里没有就是文件不存在；项目没有页面索引时不算缺）：
            不建卡，控制台提示一次；清单的行列、编号照旧占位，分支按序数指到它时照旧解析不到 */
-        const missing = !!(page.文件 && E.索引页面表 && !E.indexEntryOf(E.索引页面表, page.文件));
-        if (missing) warnOnce('missing:' + page.文件, E.UI_STRINGS.ungrouped.missing.split('{path}').join(page.文件));
+        const missing = !!(page.文件 && env.页面表 && !indexEntryOf(env.页面表, page.文件));
+        if (missing) warnOnce(env, 'missing:' + page.文件, env.strings.missing.split('{path}').join(page.文件));
         return {
           file: page.文件,
-          fileBase: page.文件 ? E.annotFileBase(page.文件).replace(/\.(html|page\.js)$/i, '') : '',
-          label: page.名称 || E.annotFileBase(page.文件).replace(/\.(html|page\.js)$/i, ''),
+          fileBase: page.文件 ? annotFileBase(page.文件).replace(/\.(html|page\.js)$/i, '') : '',
+          label: page.名称 || annotFileBase(page.文件).replace(/\.(html|page\.js)$/i, ''),
           labelColor: page.标题色 || '',
           num: typeof page.编号 === 'string' && page.编号 ? page.编号 : undefined,
           size: missing ? null : size,
@@ -139,7 +171,7 @@
           branch: page.分支 ? [].concat(page.分支).filter((b) => b && typeof b === 'object').map((b) => ({ to: b.到, text: b.文字, color: b.文字色 || '', auto: !!b.自动 })) : [],   /* 单个对象或数组都认；到 可以写数字（页面序数）或字符串（画布编号/名称/文件名）；自动: true 画虚线 */
           annot: page.标注 ? {
             file: page.标注,
-            label: page.标注名称 || ((page.名称 || E.annotFileBase(page.标注).replace(/\.(html|page\.js)$/i, '')).split(' · ')[0] + ' · 交互标注'),
+            label: page.标注名称 || ((page.名称 || annotFileBase(page.标注).replace(/\.(html|page\.js)$/i, '')).split(' · ')[0] + ' · 交互标注'),
             labelColor: page.标注名称色 || '',      /* 标注卡下方文字的颜色；不跟页卡的 标题色，要一样就两处都写 */
           } : null,
         };
@@ -181,7 +213,7 @@
     const frameCtxs = [];            /* 第 j 框的列位、卡片与元素：跨框连线、跨框锚最后统一处理时要用 */
     const deferredLinks = [];        /* 跨框的分支连线：全部框排完后统一画 */
     const pendingFrameArrows = new Map();   /* 框序号 → 该框全部连线：框里有指到后面框的锚时，等目标排好、卡挪定再画 */
-    const crossAnchorsLater = [];    /* 指到后面框的锚：全部排完后平移本卡（连同叠放与标注） */
+    const crossAnchorsLater = [];    /* 指到后面框的锚：全部框排完后平移本卡（连同叠放与标注） */
     const findInPlaced = (placed, key) => placed.findIndex((p) => p && (p.num === key || p.label === key || p.fileBase === key));
     const resolveTarget = (value, cur) => {
       if (typeof value === 'number') {
@@ -209,7 +241,7 @@
       return null;
     };
     /* 平移一张卡（连同它下方 40px 的编号留白、下方标注）：跨框锚用，没有同框锚那套整组避让 */
-    const shiftCardSimple = (p, cards, els, delta) => {
+    const shiftCardSimple = (p, cards, delta) => {
       if (!p || !delta) return;
       p.y += delta;
       p.bottom += delta;
@@ -217,17 +249,10 @@
       if (c) c.y += delta;
       const nxt = cards[p.specIdx + 1];
       if (nxt && nxt.annot) nxt.y += delta;
-      if (els) {
-        const el = els[p.specIdx];
-        if (el) el.style.top = p.y + 'px';
-        const el2 = nxt && nxt.annot ? els[p.specIdx + 1] : null;
-        if (el2) el2.style.top = nxt.y + 'px';
-      }
     };
     /* 跨框的锚：把本卡和它下面叠放的卡（同列、同一行，含下方标注）整体平移，
-       让本卡的中心对齐目标卡的竖直中心；上面有别的卡时只让到不叠上为止。
-       els 在框排完后才有（指到后面框的锚），那时连卡片元素一起挪 */
-    const applyCrossAnchorShift = (placed, cards, grid, from, t, els) => {
+       让本卡的中心对齐目标卡的竖直中心；上面有别的卡时只让到不叠上为止 */
+    const applyCrossAnchorShift = (placed, cards, grid, from, t) => {
       if (!from || !t) return;
       const members = [];
       grid.forEach((cell, idx) => {
@@ -244,12 +269,16 @@
         if (p.bottom <= groupTop + 0.5 && (!above || p.bottom > above.bottom)) above = p;
       });
       if (above && groupTop + delta < above.bottom + FLOW_STACK_GAP - 0.5) delta = above.bottom + FLOW_STACK_GAP - groupTop;
-      members.forEach((idx) => shiftCardSimple(placed[idx], cards, els, delta));
+      members.forEach((idx) => shiftCardSimple(placed[idx], cards, delta));
     };
-    /* 画布大标题：清单写了「名称」才显示。画在第一个虚线框的框名上方，左缘与各框名对齐；
-       重排（页面尺寸、标注高度变化后）会先清掉旧的再重建。文字里的 \n 换行。
-       先于各个框画出来：连线把它当作不能穿过的画布内容 */
-    world.querySelectorAll('.canvas-maintitle').forEach((el) => el.remove());
+    /* 连线不穿过的画布内容：已经排好的各个框名所在的留白（框顶上那一段）、画布大标题。
+       以前是从 DOM 上量的（.group-frame / .canvas-maintitle 的 offsetWidth），现在是排出来的数据 */
+    const frameObstacles = () => frames.map((f) => ({ x: f.left, y: f.top, w: f.width, h: GROUP_LABEL_SPACE }));
+    let mainTitle = null;
+    const titleObstacle = () => (mainTitle ? [{ x: mainTitle.left, y: mainTitle.top, w: mainTitle.w, h: mainTitle.h }] : []);
+    /* 画布大标题：清单写了「名称」才显示。画在第一个虚线框的框名上方，左缘与各框名对齐；文字里的 \n 换行。
+       先于各个框排出来：连线把它当作不能穿过的画布内容。
+       宽不量，按最长的一行估（中日韩一字一个字号宽，其它半个）；高 = 行数 × 字号 × 行高 */
     if (manifest.名称 && String(manifest.名称).trim()) {
       const n = Number(String(manifest.名称字号 === undefined ? '' : manifest.名称字号).replace(/[^\d.]/g, ''));
       const size = isFinite(n) && n >= 8 ? Math.min(200, n) : MAIN_TITLE_SIZE;
@@ -257,14 +286,14 @@
       const boxH = lines.length * size * MAIN_TITLE_LINE;
       /* 第一个虚线框的框名贴在框线上方 28px 处（行高 1.3，高约 21px），大标题再抬高一截 */
       const titleBottom = ORIGIN_Y - GROUP_LABEL_SPACE - 28 - 21 - MAIN_TITLE_GAP;
-      const el = document.createElement('div');
-      el.className = 'canvas-el canvas-maintitle';
-      el.id = E.uid('mainTitle');
-      el.style.left = (flowFirstX - GROUP_PAD_X) + 'px';
-      el.style.top = (titleBottom - boxH) + 'px';
-      el.style.fontSize = size + 'px';
-      el.textContent = lines.join('\n');
-      world.appendChild(el);
+      mainTitle = {
+        left: flowFirstX - GROUP_PAD_X,
+        top: titleBottom - boxH,
+        fontSize: size,
+        text: lines.join('\n'),
+        w: Math.max.apply(null, lines.map((line) => 文字宽(line, size))),
+        h: boxH,
+      };
     }
     canvasFrames.forEach((frame, frameIdx) => {
       const pages = frame.steps;
@@ -278,7 +307,7 @@
       const colWidth = (col) => {
         let w = 0;
         grid.forEach((cell, i) => { if (cell.col === col && pages[i].size) w = Math.max(w, pages[i].size.w); });
-        return w || E.DEFAULT_PAGE_W;
+        return w || DEFAULT_PAGE_W;
       };
       const colX = (col) => {
         let x = flowFirstX;
@@ -325,21 +354,21 @@
             const num = page.num || (`${rowIndex + 1}-${seqByRow.get(rowIndex).get(col)}` + (stacked ? `.${order + 1}` : ''));
             const specIdx = cards.length;                        /* 本页卡在 cards 里的位置：锚点挪卡时连下方标注一起挪 */
             cards.push({ x, y, w, h, label: page.label, labelColor: page.labelColor, src: staticSrc(page.file), num, annot: false });
-            let bottom = y + h + 40;                             /* 页卡元素含卡片下方 40px 的编号留白 */
+            let bottom = y + h + LABEL_STRIP;                    /* 页卡元素含卡片下方 40px 的编号留白 */
             let next = y + h + FLOW_STACK_GAP;                   /* 叠放的下一张卡默认从这里开始 */
             if (page.annot && !annotated.has(page.file)) {
               annotated.add(page.file);
-              const annotName = E.annotFileBase(page.annot.file);
+              const annotName = annotFileBase(page.annot.file);
               /* 标注卡的高度：标注页自己报来的 → 索引按宽度记的 → 兜底 240 */
-              const annotEntry = page.annot ? E.indexEntryOf(E.索引标注表, page.annot.file) : null;
+              const annotEntry = indexEntryOf(env.标注表, page.annot.file);
               const annotHMap = annotEntry && annotEntry.高度;
               const indexedAnnotH = annotHMap
                 ? (Number(annotHMap[String(w)]) || (Object.keys(annotHMap).length === 1 ? Number(annotHMap[Object.keys(annotHMap)[0]]) : 0))
                 : 0;
-              const annotH = E.annotHeights.get(annotName) || (indexedAnnotH > 0 ? indexedAnnotH : 0) || ANNOT_H_FALLBACK;
-              E.annotHUsed.set(annotName, annotH);                     /* 记下这次排版用的高度：之后报来不同的就重排 */
+              const annotH = (env.annotHeights && env.annotHeights.get(annotName)) || (indexedAnnotH > 0 ? indexedAnnotH : 0) || ANNOT_H_FALLBACK;
+              annotHUsed.set(annotName, annotH);                     /* 记下这次排版用的高度：之后报来不同的就重排 */
               cards.push({ x, y: y + h + ANNOT_GAP, w, h: annotH, label: page.annot.label, labelColor: page.annot.labelColor, src: page.annot.file + '?canvas=1', num: `${num}-b`, annot: true });
-              bottom = y + h + ANNOT_GAP + annotH + 40;
+              bottom = y + h + ANNOT_GAP + annotH + LABEL_STRIP;
               next = bottom + FLOW_STACK_GAP;                   /* 有标注时，下一张叠放的卡让到标注下方 */
             }
             placed[i] = { x, y, bottom, w, h, row: rowIndex, col, colX: colX(col), colW: colWidth(col), num, label: page.label, fileBase: page.fileBase, specIdx };
@@ -383,8 +412,8 @@
           anchors.push({ i, to: target.step });
           hasAnchor.add(i);
         } else if (target.kind === 'earlier') {
-          /* 目标在已排完的框里：现在就平移（卡片元素还没建，只挪 placed 和 cards） */
-          applyCrossAnchorShift(placed, cards, grid, placed[i], framePlaced[target.frame][target.step], null);
+          /* 目标在已排完的框里：现在就平移 */
+          applyCrossAnchorShift(placed, cards, grid, placed[i], framePlaced[target.frame][target.step]);
         } else {
           crossAnchorsLater.push({ frameIdx, placed, cards, grid, fromIdx: i, target });
           hasLaterAnchor = true;
@@ -467,7 +496,7 @@
         const cardBottom = (idx) => {           /* 卡的底边：有标注算到标注底边；没有标注去掉 40px 的编号留白 */
           const p = placed[idx];
           const annot = cards[p.specIdx + 1];
-          return annot && annot.annot ? p.bottom : p.bottom - 40;
+          return annot && annot.annot ? p.bottom : p.bottom - LABEL_STRIP;
         };
         /* 同一列里上下紧挨的两张 a、b，各算哪个整体：
            b 是一组的第一张 → 算整组；a、b 在同一组里 → 各算自己这一支（各自的后续互不重叠）；其余 a 也算它那个整体。
@@ -658,7 +687,7 @@
               const above = placed[list[k - 1]];
               const card = placed[list[k]];
               const aboveAnnot = cards[above.specIdx + 1];
-              const minY = (aboveAnnot && aboveAnnot.annot ? above.bottom : above.bottom - 40) + FLOW_STACK_GAP;
+              const minY = (aboveAnnot && aboveAnnot.annot ? above.bottom : above.bottom - LABEL_STRIP) + FLOW_STACK_GAP;
               if (card.y >= minY - 0.5) continue;
               moved = true;
               shift(tailOf(list[k]), minY - card.y);
@@ -702,16 +731,10 @@
           placed[i].nextRowTop = next ? next.top : null;
         });
       });
-      /* 卡片：第一次排版时新建；重排时按顺序复用已有的卡片元素（清单没变，卡的先后顺序就不变） */
-      const els = cards.map((spec) => {
-        const el = reuse[cursor];
-        cursor += 1;
-        return el ? E.placePageFrame(el, spec) : E.addPageFrame(spec.x, spec.y, spec.w, spec.h, spec.label, spec.src, spec.num, spec.annot, spec.labelColor);
-      });
       /* 连线：arrow 指向流程里的下一张卡；branch 是从同一张卡再引出的箭头（to 是目标卡在 steps 里的序号）。
          目标不存在就不画这一支：流程框最后一页写的箭头（没有下一页）、分支的「到」超出范围。
          自动（auto，2.4）：清单里声明为系统自动的流转，画成虚线。
-         走线、交汇点、文字都在 drawFlowArrows 里（v1.12） */
+         走线、交汇点、文字都在 画布-连线.js（v1.13） */
       const arrows = [];
       placed.forEach((card, i) => {
         if (!card) return;
@@ -723,7 +746,7 @@
         (step.branch || []).forEach((b) => {
           const target = resolveTarget(b.to, { placed, steps: frame.steps, frameIdx });
           if (!target) {
-            if (typeof b.to !== 'number') warnOnce('branch:' + b.to, E.UI_STRINGS.ungrouped.noTarget.split('{to}').join(String(b.to)));
+            if (typeof b.to !== 'number') warnOnce(env, 'branch:' + b.to, env.strings.noTarget.split('{to}').join(String(b.to)));
             return;
           }
           if (target.kind === 'same') {
@@ -736,13 +759,7 @@
       });
       /* 连线不穿过的画布内容：每张卡连同编号留白、标注算一个整体，中间不留通道；
          前面几个框已经排好的卡、它们的框名（在框顶部的留白里）和画布大标题也算 */
-      const obstacles = laidUnits.slice();
-      world.querySelectorAll('.group-frame').forEach((el) => {
-        obstacles.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: GROUP_LABEL_SPACE });
-      });
-      world.querySelectorAll('.canvas-maintitle').forEach((el) => {
-        obstacles.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: el.offsetHeight });
-      });
+      const obstacles = laidUnits.slice().concat(frameObstacles(), titleObstacle());
       placed.forEach((p) => {
         if (!p) return;
         p.unit = unitRect(p);
@@ -750,25 +767,16 @@
         laidUnits.push(p.unit);
       });
       /* 名称占位（v1.13）：卡片下方那行名称，缩小看时按 --page-label-scale 放大（最多 8 倍），连线也要避开。
-         占位按放大到 8 倍算：x 是卡元素左缘，y 从卡元素底边下方 32px（名称的 bottom）减去名称自身高度起，
-         宽是名称布局宽（.page-label 的 offsetWidth 不受 transform 影响）× 8、收到不超过卡宽，高是名称高 × 8。
-         名称元素这时都已在 DOM 里，尺寸集中一次读完；读不到名称元素时按「字数 × 11 + 16」估宽、高 15 */
+         占位按放大到 8 倍算：x 是卡左缘，y 从卡元素底边（页高 + 40px 编号留白）下方 32px（名称的 bottom）减去名称自身高度起，
+         宽是名称宽 × 8、收到不超过卡宽，高是名称高 × 8。
+         名称宽不量（2.4）：编号那一段字数 × 6（10px 等宽字体）+ 8px 间距 + 名称文字的宽度（11px：中日韩一字一个字号宽，其它半个）；高 15。
+         以前量的是 DOM 上 .page-label 的 offsetWidth，跟着机器上的字体变 */
       const nameOfIdx = {};
       cards.forEach((spec, i) => {
-        const el = els[i];
-        if (!el) return;
-        const label = el.querySelector('.page-label');
-        const lw = label ? label.offsetWidth : Array.from(String((spec.num || '') + (spec.label || ''))).length * 11 + 16;
-        const lh = label ? label.offsetHeight : 15;
-        const rect = {
-          num: spec.num,
-          x: el.offsetLeft,
-          y: el.offsetTop + el.offsetHeight + 32 - lh,
-          w: Math.min(lw * 8, el.offsetWidth),
-          h: lh * 8,
-        };
-        nameOfIdx[i] = rect;
-        laidNames.push(rect);
+        const lw = Array.from(String(spec.num || '')).length * 6 + 8 + 文字宽(spec.label || '', 11);
+        const lh = 15;
+        nameOfIdx[i] = { num: spec.num, x: spec.x, y: spec.y + spec.h + LABEL_STRIP + 32 - lh, w: Math.min(lw * 8, spec.w), h: lh * 8 };
+        laidNames.push(nameOfIdx[i]);
       });
       placed.forEach((p) => { if (p && nameOfIdx[p.specIdx]) p.name = nameOfIdx[p.specIdx]; });
       /* 行与行之间的走廊：跨行连线走这里 */
@@ -780,56 +788,50 @@
       }
       /* 框里有指到后面框的锚时，连线先不画（目标还没排、卡还要挪）：登记到 pendingFrameArrows，
          全部框排完、跨框锚挪完卡再画；没有的话照旧当场画 */
+      const colW = colWidth;
+      const maxCol = Math.max.apply(null, grid.map((cell) => cell.col));
       if (hasLaterAnchor) {
-        pendingFrameArrows.set(frameIdx, { arrows, colX, colW: colWidth, grid, els, placed, cards });
+        pendingFrameArrows.set(frameIdx, { arrows, colX, colW, maxCol, grid, placed, cards });
       } else {
-        E.drawFlowArrows(arrows, {
-          units: obstacles,
-          names: laidNames,
-          colX: colX,
-          colW: colWidth,
-          maxCol: Math.max.apply(null, grid.map((cell) => cell.col)),
-          gap: FLOW_GAP,
-          corridors: corridors,
-        });
+        const got = 连线模块().画(arrows, { units: obstacles, names: laidNames, colX: colX, colW: colW, maxCol: maxCol, gap: FLOW_GAP, corridors: corridors }, links);
+        Array.prototype.push.apply(arrowSpecs, got.arrows);
       }
-      const frameEl = addGroupFrame(frame.title, els, frame.titleColor, frame.titleNote, frame.titleNoteColor);
-      flowTop = parseFloat(frameEl.style.top) + frameEl.offsetHeight + GROUP_GAP + GROUP_PAD_TOP + GROUP_LABEL_SPACE;
+      /* 虚线框：框住这一框的卡。本框的卡在全部卡片里的起止下标记在框上 */
+      const cardStart = allCards.length;
+      Array.prototype.push.apply(allCards, cards);
+      const fr = groupFrame(frame.title, cards.length ? cards : allCards.slice(), frame.titleColor, frame.titleNote, frame.titleNoteColor, [cardStart, allCards.length]);
+      frames.push(fr);
+      flowTop = fr.top + fr.height + GROUP_GAP + GROUP_PAD_TOP + GROUP_LABEL_SPACE;
       /* 登记本框：后面的框解析跨框目标（编号/名称/文件名）时要到这里找卡片 */
       framePlaced.push(placed);
-      frameCtxs.push({ colX, colW: colWidth, maxCol: Math.max.apply(null, grid.map((cell) => cell.col)), els });
+      frameCtxs.push({ colX, colW: colWidth, maxCol: maxCol });
     });
     /* ===== 跨框目标收尾：所有框都排完了，后面框的目标现在都能解析 ===== */
-    /* 指到后面框的锚：平移本卡（连同叠放与标注，含卡片元素） */
+    /* 指到后面框的锚：平移本卡（连同叠放与标注） */
     crossAnchorsLater.forEach((ca) => {
       const t = resolveLater(ca.target);
       if (!t) return;
-      applyCrossAnchorShift(ca.placed, ca.cards, ca.grid, ca.placed[ca.fromIdx], t, frameCtxs[ca.frameIdx] ? frameCtxs[ca.frameIdx].els : null);
+      applyCrossAnchorShift(ca.placed, ca.cards, ca.grid, ca.placed[ca.fromIdx], t);
     });
     /* 有指到后面框的锚的框：连线现在画（卡挪定了，障碍按整张画布算） */
-    pendingFrameArrows.forEach((pending, frameIdx) => {
-      const units = laidUnits.slice();
-      world.querySelectorAll('.group-frame').forEach((el) => {
-        units.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: GROUP_LABEL_SPACE });
-      });
-      world.querySelectorAll('.canvas-maintitle').forEach((el) => {
-        units.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: el.offsetHeight });
-      });
-      E.drawFlowArrows(pending.arrows, {
+    pendingFrameArrows.forEach((pending) => {
+      const units = laidUnits.slice().concat(frameObstacles(), titleObstacle());
+      const got = 连线模块().画(pending.arrows, {
         units: units,
         names: laidNames,
         colX: pending.colX,
         colW: pending.colW,
-        maxCol: Math.max.apply(null, pending.grid.map((cell) => cell.col)),
+        maxCol: pending.maxCol,
         gap: FLOW_GAP,
         corridors: [],         /* 行间走廊只对框内跨行连线有意义；跨框连线走通用寻路 */
-      });
+      }, links);
+      Array.prototype.push.apply(arrowSpecs, got.arrows);
     });
     /* 跨框的分支连线：按出发的框分组画，走线用出发框的列位 */
     if (deferredLinks.length) {
       deferredLinks.forEach((l) => {
         l.to = resolveLater(l.target);
-        if (!l.to) warnOnce('branch:' + l.target.key, E.UI_STRINGS.ungrouped.noTarget.split('{to}').join(String(l.target.key)));
+        if (!l.to) warnOnce(env, 'branch:' + l.target.key, env.strings.noTarget.split('{to}').join(String(l.target.key)));
       });
       const byFrame = new Map();
       deferredLinks.forEach((l) => {
@@ -837,37 +839,41 @@
         if (!byFrame.has(l.fromFrame)) byFrame.set(l.fromFrame, []);
         byFrame.get(l.fromFrame).push({ from: l.from, to: l.to, text: l.text, color: l.color, auto: l.auto });
       });
-      const units = laidUnits.slice();
-      world.querySelectorAll('.group-frame').forEach((el) => {
-        units.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: GROUP_LABEL_SPACE });
-      });
-      world.querySelectorAll('.canvas-maintitle').forEach((el) => {
-        units.push({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: el.offsetHeight });
-      });
-      byFrame.forEach((links, frameIdx) => {
+      const units = laidUnits.slice().concat(frameObstacles(), titleObstacle());
+      byFrame.forEach((flow, frameIdx) => {
         const ctx = frameCtxs[frameIdx];
-        E.drawFlowArrows(links, {
+        const got = 连线模块().画(flow, {
           units: units,
           names: laidNames,
           colX: ctx ? ctx.colX : ((c) => c * 0),
-          colW: ctx ? ctx.colW : (() => E.DEFAULT_PAGE_W),
+          colW: ctx ? ctx.colW : (() => DEFAULT_PAGE_W),
           maxCol: ctx ? ctx.maxCol : 0,
           gap: FLOW_GAP,
           corridors: [],
-        });
+        }, links);
+        Array.prototype.push.apply(arrowSpecs, got.arrows);
       });
     }
-    reuse.slice(cursor).forEach((el) => el.remove());     /* 清单变短时多出来的旧卡片（正常不会发生） */
-    /* 连线不穿过的画布内容，给自动检查用：每张卡连同标注的整体、各个框名所在的留白、画布大标题 */
-    const rectOf = (el) => ({ x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: el.offsetWidth, h: el.offsetHeight });
-    window.画布连线.units = laidUnits.concat(
-      Array.from(world.querySelectorAll('.group-frame')).map((el) => Object.assign(rectOf(el), { h: GROUP_LABEL_SPACE })),
-      Array.from(world.querySelectorAll('.canvas-maintitle')).map(rectOf));
-    /* 各张卡的名称占位（带卡的编号），自动检查用 */
-    window.画布连线.names = laidNames;
-    /* 排版完按当前视野调度懒加载：视野附近的卡创建 iframe，其余保持占位 */
-    E.scheduleLazy();
-
+    const toObject = (m) => { const o = {}; m.forEach((v, k) => { o[k] = v; }); return o; };
+    return {
+      cards: allCards,
+      frames: frames,
+      arrows: arrowSpecs,
+      links: links,
+      mainTitle: mainTitle,
+      marks: links.marks || [],
+      names: laidNames,
+      /* 连线不穿过的画布内容，给自动检查用：每张卡连同标注的整体、各个框名所在的留白、画布大标题 */
+      units: laidUnits.concat(frameObstacles(), titleObstacle()),
+      laidOut: toObject(laidOut),
+      annotH: toObject(annotHUsed),
+    };
   }
-  E.buildCanvas = buildCanvas;
-})();
+
+  return {
+    排版: buildCanvas,
+    页尺寸: pageSizeOf, annotFileBase: annotFileBase, indexEntryOf: indexEntryOf, parseSize: parseSize,
+    MAIN_TITLE_SIZE: MAIN_TITLE_SIZE, MAIN_TITLE_LINE: MAIN_TITLE_LINE, MAIN_TITLE_GAP: MAIN_TITLE_GAP,
+    DEFAULT_PAGE_W: DEFAULT_PAGE_W, DEFAULT_PAGE_H: DEFAULT_PAGE_H, GROUP_LABEL_SPACE: GROUP_LABEL_SPACE, LABEL_STRIP: LABEL_STRIP,
+  };
+});

@@ -1,14 +1,20 @@
 
 /* ═══════════════════════════════════════════════════════════
-   画布引擎 · 流程连线（v1.13）：定端口 → 排次序、选车道 → 避开画布内容 → 标交汇点 → 放文字 → 画出来。
-   挂到 window.画布引擎（E）上的跨模块接口：
-     E.drawFlowArrows(links, info)            排版模块排完一个框（或跨框连线）后调用
-     E.ARROW_LABEL_SIZE / E.ARROW_LABEL_LINE / E.LABEL_COL   导出绘制箭头文字时用
-   window.画布连线 是全部连线的数据（自动检查用），排版模块负责清空、本模块负责追加。
+   画布引擎 · 流程连线（v1.13）：定端口 → 排次序、选车道 → 避开画布内容 → 标交汇点 → 放文字 → 算出画法。
+   2.4（预设 D7，第 6 步）：本文件是纯函数，不碰 DOM——走线、标记、文字位置都在数据上算，建元素（画出来）在 构建渲染.js。
+   浏览器里当经典脚本加载（window.画布连线核心），Node 里 require（scripts/build-layout.js 构建布局）：两边同一份文件、同一套算法，
+   所以「构建写的产物」和「画布里重算」逐字段一样。文字宽度不量（量出来的跟着机器上的字体变），按固定公式估（见 文字宽）。
+   接口：
+     画布连线核心.画(links, info, 表)   排版模块排完一个框（或跨框连线）后调用；返回 { arrows: [每支线的画法], }，
+                                         每支线的记录追加进 表（画布上是 window.画布连线，自动检查、导出用）
+     画布连线核心.ARROW_LABEL_SIZE / ARROW_LABEL_LINE / LABEL_COL   导出绘制箭头文字时用
    ═══════════════════════════════════════════════════════════ */
-(() => {
-  const E = window.画布引擎;
-  const world = E.dom.world;
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.画布连线核心 = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
 
   /* 箭头文字：字号、行高、文字底边离连线的间隙。和 画布.css、导出画布.js 里 .arrow-label 的写法保持一致 */
   const ARROW_LABEL_SIZE = 22;
@@ -42,9 +48,11 @@
   const LABEL_HALF = 80;
   const LABEL_COL = 34;
   const LABEL_ANCHOR = 16;
-  E.ARROW_LABEL_SIZE = ARROW_LABEL_SIZE;
-  E.ARROW_LABEL_LINE = ARROW_LABEL_LINE;
-  E.LABEL_COL = LABEL_COL;
+
+  /* 文字宽度不量，按固定公式估：中日韩文字（全角）一个字号宽，其它（数字、字母、半角标点）半个。
+     以前用 canvas 的 measureText 量，量出来的跟着机器上的字体走：构建机量的和打开画布的人机器量的不一样，
+     Node 里更是没有字体可量。估算的值两边一样，布局才不随机器变（v1.13 里量不了时的兜底公式，现在成了唯一的口径） */
+  const 文字宽 = (text, size) => Array.from(String(text)).reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? size : size / 2), 0);
 
   /* ===== 流程连线（v1.13）：定端口 → 排次序、选车道 → 避开画布内容 → 标交汇点 → 放文字 =====
      from / to 是两张页面卡在画布上的位置（placed[i]：x、y、w、h 是页卡；bottom 含编号留白和标注）。
@@ -70,8 +78,8 @@
   const nearPt = (p, q, d) => Math.abs(p[0] - q[0]) <= d && Math.abs(p[1] - q[1]) <= d;
   const round2 = (v) => Math.round(v * 100) / 100;
   const rectsHit = (a, b, gap) => a.x < b.x + b.w + gap && a.x + a.w > b.x - gap && a.y < b.y + b.h + gap && a.y + a.h > b.y - gap;
-  /* 画布上全部连线的数据，自动检查用：每支线从哪出、进哪、拐点、交叉数、是不是兜底的虚线 */
-  window.画布连线 = [];
+  /* 全部连线的数据（每支线从哪出、进哪、拐点、交叉数、是不是兜底的虚线；自动检查、导出用）由调用方建好传进来（表），
+     排版模块每次重排重新建一份，本模块只往里追加 */
 
   /* 卡片某条边上离中线 off 的位置（左右两条边往下为正，上下两条边往右为正）。卡太矮、太窄时收进来，不出边 */
   function clampOff(c, side, off) {
@@ -1469,9 +1477,10 @@
     return fallback;
   }
 
-  /* ===== 画出来 ===== */
-  /* 画一支线：路径、标记（分叉圆点、圆环）、箭头尖、文字。画法记在 el._arrow 上，导出图片、导出 HTML 画布据此重绘 */
-  function addFlowArrow(link, ctx) {
+  /* ===== 算出画法 ===== */
+  /* 一支线的画法：外框、路径、标记（分叉圆点、圆环）、箭头尖、文字。建元素在 构建渲染.js；
+     渲染器把 arrow 记在元素的 _arrow 上，导出图片、导出 HTML 画布据此重绘 */
+  function flowArrowSpec(link, ctx, 表) {
     const pad = 12;                            /* 箭头和文字四周留的余量 */
     const route = link.route;
     const pts = route.pts;
@@ -1496,44 +1505,6 @@
     const by = tip[1] - u[1] * 13;
     const head = [round2(bx - u[1] * 8), round2(by + u[0] * 8), round2(tip[0]), round2(tip[1]), round2(bx + u[1] * 8), round2(by - u[0] * 8)];
     const localMarks = marks.map((m) => ({ x: round2(m.p[0] - left), y: round2(m.p[1] - top), r: m.r, kind: m.kind }));
-    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    let labelHtml = '';
-    if (lab) {
-      /* 横排一折行一个 div；竖排一列一个 div，第一列贴着线，多出来的列向外排 */
-      labelHtml = `<div class="arrow-label${lab.onLine ? ' is-on-line' : ''}${lab.vertical ? ' is-vertical' : ''}" style="left:${round2(lab.x - left)}px;top:${round2(lab.y - top)}px;width:${round2(lab.w)}px;height:${lab.h}px;">`
-        + (lab.vertical
-          ? lab.rows.map((col, c) => `<div class="arrow-col" style="left:${(lab.side > 0 ? c : lab.rows.length - 1 - c) * LABEL_COL}px;">${Array.from(col).map((ch) => `<div>${esc(ch)}</div>`).join('')}</div>`).join('')
-          : lab.rows.map((row) => `<div>${esc(row)}</div>`).join(''))
-        + '</div>';
-    }
-    const el = document.createElement('div');
-    el.className = 'canvas-el canvas-arrow';
-    el.id = E.uid('flowArrow');
-    el.style.left = left + 'px';
-    el.style.top = top + 'px';
-    el.style.width = w + 'px';
-    el.style.height = h + 'px';
-    /* 先画线和标记，文字在最后：垫了底色的文字才盖在线的上面 */
-    el.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" style="position:absolute;inset:0;overflow:visible;">
-        <path class="arrow-line${route.fallback ? ' is-fallback' : ''}${link.auto ? ' is-auto' : ''}" d="${path}" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        ${localMarks.map((m) => (m.kind === 'ring'
-          ? `<circle class="arrow-mark" data-kind="ring" cx="${m.x}" cy="${m.y}" r="${m.r}" fill="var(--bg)" stroke="var(--accent)" stroke-width="2.5"/>`
-          : `<circle class="arrow-mark" data-kind="${m.kind}" cx="${m.x}" cy="${m.y}" r="${m.r}" fill="var(--accent)"/>`)).join('')}
-        <path class="arrow-head" d="M${head[0]} ${head[1]} L${head[2]} ${head[3]} L${head[4]} ${head[5]} Z" fill="var(--accent)"/>
-      </svg>${labelHtml}`;
-    /* 文字颜色用属性赋值：写错的值被样式表忽略，仍按默认色显示 */
-    if (link.color && lab) el.querySelector('.arrow-label').style.color = String(link.color);
-    world.appendChild(el);
-    link.el = el;
-    el._arrow = {
-      path: path,
-      dashed: !!route.fallback,
-      /* 自动流转（2.4）：清单里写了 自动 的线，导出图片 / HTML 画布时照样画成虚线 */
-      auto: !!link.auto,
-      marks: localMarks,
-      head: head,
-      label: lab ? { x: round2(lab.x - left), y: round2(lab.y - top), w: round2(lab.w), h: lab.h, rows: lab.rows, vertical: lab.vertical, side: lab.side, onLine: lab.onLine } : null,
-    };
     /* 记录里的交叉数和 markMeetings 一个口径：落在相连点（圆点、圆环）3px 以内的交点不算（v1.13）。
        走线时算代价用的 countCross 保持原样——那时相连点还没标出来，口径变了会改走线结果 */
     const joints = ctx.marks.filter((m) => m.kind === 'dot' || m.kind === 'ring').map((m) => m.p);
@@ -1541,7 +1512,6 @@
     const rec = {
       from: link.from.num, to: link.to.num, text: link.text, main: !!link.main,
       exit: { side: route.plan.exit[0], p: route.P0.slice() }, entry: { side: route.plan.entry[0], p: route.P1.slice() },
-      fromUnit: link.from.unit, toUnit: link.to.unit,
       pts: pts.map((p) => [round2(p[0]), round2(p[1])]), bends: pts.length - 2,
       cross: cross, fallback: !!route.fallback, auto: !!link.auto,
       marks: marks.map((m) => ({ kind: m.kind, p: m.p.slice() })),
@@ -1556,15 +1526,34 @@
     }
     /* 并线信息（v1.13）：这支线贴到了哪支干线上、从哪里开始共线 */
     if (route.merge) rec.merge = route.merge;
-    window.画布连线.push(rec);
+    表.push(rec);
+    /* 画法：left/top/w/h 是箭头元素的外框（画布坐标），其余坐标相对外框的左上角。
+       color 是清单里的「箭头文字色 / 文字色」，渲染器用属性赋值（写错的值被样式表忽略）；
+       ring：带空心圆环的线要画在最上面（后画的线不能从圆环里穿过去） */
+    return {
+      left: left, top: top, w: w, h: h,
+      arrow: {
+        path: path,
+        dashed: !!route.fallback,
+        /* 自动流转（2.4）：清单里写了 自动 的线，导出图片 / HTML 画布时照样画成虚线 */
+        auto: !!link.auto,
+        marks: localMarks,
+        head: head,
+        label: lab ? { x: round2(lab.x - left), y: round2(lab.y - top), w: round2(lab.w), h: lab.h, rows: lab.rows, vertical: lab.vertical, side: lab.side, onLine: lab.onLine } : null,
+      },
+      color: link.color || '',
+      ring: localMarks.some((m) => m.kind === 'ring'),
+    };
   }
 
-  /* 画一个流程框里的全部连线。
+  /* 走一个流程框里的全部连线，算出每一支的画法。
      links：{ from, to, text, color, main, auto }（main 是清单里的「箭头」，其余是「分支」；auto 是清单里声明为自动的流转）；
-     info：{ units 不穿过的画布内容, names 卡片名称占位（也不穿过）, colX, colW 列的位置和宽度, maxCol 最后一列, gap 列间距, corridors 行与行之间的走廊 } */
-  function drawFlowArrows(links, info) {
+     info：{ units 不穿过的画布内容, names 卡片名称占位（也不穿过）, colX, colW 列的位置和宽度, maxCol 最后一列, gap 列间距, corridors 行与行之间的走廊 }；
+     表：全部连线的数据（排版模块每次重排新建的那一份），记录和交汇点追加进去。
+     返回 { arrows }：按画的先后排好（带圆环的在最后），渲染器照这个次序建元素 */
+  function drawFlowArrows(links, info, 表) {
     links = links.filter((link) => link.from !== link.to);
-    if (!links.length) return;
+    if (!links.length) return { arrows: [] };
     const ctx = { info: info, units: info.units, names: info.names || [], done: [], laneOf: new Map(), corridorOf: new Map(), marks: [], placed: [] };
     links.forEach((link, i) => {
       link.idx = i;
@@ -1594,27 +1583,20 @@
     const lines = links.filter((link) => link.route);
     mergeSameEntry(lines, ctx);              /* 汇到同一个入口的线尽早并成一条干线（v1.13） */
     ctx.marks = markMeetings(lines);
-    window.画布连线.marks = (window.画布连线.marks || []).concat(ctx.marks.map((m) => ({ kind: m.kind, p: m.p.slice(), r: m.r })));
+    表.marks = (表.marks || []).concat(ctx.marks.map((m) => ({ kind: m.kind, p: m.p.slice(), r: m.r })));
     lines.forEach((link) => { link.bad = labelForbidden(link, lines); });
     lines.slice().sort((p, q) => p.rank - q.rank).forEach((link) => {     /* 文字：主线先放，后放的让先放的 */
       link.label = placeArrowLabel(link, ctx);
       if (link.label && !link.label.onLine) ctx.placed.push(link.label);
     });
-    lines.forEach((link) => addFlowArrow(link, ctx));
-    /* 带圆环的连线元素挪到最上面：后画的线不能从圆环里面穿过去 */
-    lines.filter((link) => link.el._arrow.marks.some((m) => m.kind === 'ring')).forEach((link) => world.appendChild(link.el));
+    const arrows = lines.map((link) => flowArrowSpec(link, ctx, 表));
+    /* 带圆环的连线挪到最上面（v1.13）：排在最后画。sort 是稳定的，其余的先后不变 */
+    arrows.sort((p, q) => (p.ring ? 1 : 0) - (q.ring ? 1 : 0));
+    return { arrows: arrows };
   }
-  E.drawFlowArrows = drawFlowArrows;
 
-  /* ===== 箭头文字：量宽、折行、找位置（字号、行高和页面上显示的一致） ===== */
-  let labelRuler = null;
-  function labelTextWidth(text) {
-    if (!labelRuler) labelRuler = document.createElement('canvas');
-    const ctx = labelRuler.getContext('2d');
-    if (!ctx || !ctx.measureText) return Array.from(text).reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? ARROW_LABEL_SIZE : ARROW_LABEL_SIZE / 2), 0);
-    ctx.font = ARROW_LABEL_SIZE + 'px ' + (E.FONT_SANS || 'sans-serif');
-    return ctx.measureText(text).width;
-  }
+  /* ===== 箭头文字：估宽、折行、找位置（字号、行高和页面上显示的一致） ===== */
+  const labelTextWidth = (text) => 文字宽(text, ARROW_LABEL_SIZE);
   /* 按最大宽度折行：先按 maxW 贪心折；末行太短就把上一行末尾的几个字挪下来，
      避免「……（普通版」/「本）」这样只剩一两个字的孤行 */
   function wrapLabel(text, maxW) {
@@ -1643,4 +1625,6 @@
     }
     return rows.length ? rows : [''];
   }
-})();
+
+  return { 画: drawFlowArrows, 文字宽: 文字宽, ARROW_LABEL_SIZE: ARROW_LABEL_SIZE, ARROW_LABEL_LINE: ARROW_LABEL_LINE, LABEL_COL: LABEL_COL };
+});

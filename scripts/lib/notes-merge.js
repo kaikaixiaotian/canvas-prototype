@@ -1,5 +1,5 @@
 /* 笔记三方合并引擎：把「基线 / 本地 / 线上」三份笔记合成一份（scripts/notes-sync.js 拉取时用）。
-   纯函数：不碰文件、不发网络请求；只用 Node 内置模块和 scripts/legacy/lib/notes.js 的 parseNote。
+   纯函数：不碰文件、不发网络请求；只用 Node 内置模块和 scripts/lib/notes.js 的 parseNote。
    规则（以本地为准；本文件头就是规则的出处）：
    - 文件级（相对路径 = 笔记/<页面名>/<文件名>.md，正斜杠）：
      · 只有一边有或只有一边改过 → 用改过的那边；
@@ -22,11 +22,11 @@
    - 附件按标识取并集（mergeAttachments），内容不冲突。
    - 幂等：同一份线上状态重复合并，第二次结果 = 第一次结果，不产生新的备份
      （第二次调用时基线已是线上状态，全部落到「取本地 / 不变」两条路）。
-   解析头部复用 scripts/legacy/lib/notes.js 的 parseNote；生成头部用本文件的 序列化笔记，
+   解析头部复用 scripts/lib/notes.js 的 parseNote；生成头部用本文件的 序列化笔记，
    格式严格按约定第 1 节：头部行序 页面、组件、卡片、名称、路径、位置、创建、修改、修订、状态（其余键跟在后面），
    头部结束 --- 后空一行接正文，正文去首尾空白，文件以一个换行结尾。 */
 "use strict";
-const { parseNote } = require("../legacy/lib/notes.js");
+const { parseNote } = require("./notes.js");
 
 /* ---------- 小工具 ---------- */
 

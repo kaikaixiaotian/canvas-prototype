@@ -522,8 +522,9 @@
   let _id = 0;
   function uid(prefix) { return (prefix || 'el') + '-' + (++_id); }
 
-  /* ===== 文件路径 → 文件名（去掉 ? 后面的参数：清单里可以写 原型/xxx.html?scene=group 这样的地址） ===== */
-  function annotFileBase(path) { return path.slice(path.lastIndexOf('/') + 1).split('?')[0]; }
+  /* ===== 文件路径 → 文件名（去掉 ? 后面的参数：清单里可以写 原型/xxx.html?scene=group 这样的地址） =====
+     取法在 画布-排版.js（纯函数，Node 构建布局用的同一份）；调用时才取，排版脚本排在本文件后面加载 */
+  function annotFileBase(path) { return window.画布排版核心.annotFileBase(path); }
 
   /* ===== 取景：按元素包围盒自动适配，左上角给目录按钮留安全区 =====
      打开时框住前 5 个流程框（不足 5 个就全部）并留边——开场的画面是离用户最近的流程，
@@ -640,10 +641,10 @@
     } else {
       document.title = (manifest.标题 || 'MO 画布') + ' · 模板v2.0';
       buildDrawer(manifest);
-      /* 2.0 新内核：有构建期产物（构建/布局.js）时只读渲染，不再现算；
-         ?rebuild=1 强制现算（构建器与对照调试用）；没有产物回退 1.x 现算 */
+      /* 2.4：布局只有一条路——构建渲染.js 取布局数据（产物有效就用产物，否则在浏览器里用纯函数重算）再按数据摆。
+         ?rebuild=1 不用产物，一律重算（构建、对照调试用） */
       const forceBuild = /[?&]rebuild=1/.test(location.search);
-      if (!forceBuild && window.画布构建 && E.renderBuilt) E.renderBuilt(manifest);
+      if (!forceBuild && E.renderBuilt) E.renderBuilt(manifest);
       else E.buildCanvas(manifest);
       fitView();
     }

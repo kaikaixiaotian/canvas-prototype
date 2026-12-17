@@ -36,8 +36,9 @@ function main() {
   for (const p of projects) {
     run("2.0 体检 " + p, path.join(HERE, "lint-2.js"), [path.join(CORPUS, p)]);
   }
-  run("§4.2 规则测试（排版/连线/箭头文字，只读渲染模式）", path.join(HERE, "test-layout-rules.js"), []);
-  run("P1 三对照（只读渲染 vs 现算逐字段）", path.join(HERE, "test-renderer.js"), []);
+  run("九类体检规则探针（死链 / 超卡 / 颜色 / 重复片段 / 组件 / 页面写法 / 清单 / 笔记 / 体积，2.4）", path.join(HERE, "test-lint-rules.js"), []);
+  run("§4.2 规则测试（排版 / 连线 / 箭头文字）", path.join(HERE, "test-layout-rules.js"), []);
+  run("P1 布局单路径自检（产物 / 浏览器重算 / DOM 一致，2.4）", path.join(HERE, "test-renderer.js"), []);
   run("段级编辑自动化", path.join(HERE, "test-notes-edit.js"), [path.join(CORPUS, "notes-demo"), runOut("test-notes-edit-ci")]);
   run("快照 notes-demo（含 JSON 页）", path.join(HERE, "capture-snapshots.js"), [path.join(CORPUS, "notes-demo")]);
   run("P2 双轨对等验收", path.join(HERE, "test-declarative.js"), []);

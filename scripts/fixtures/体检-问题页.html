@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-page-size="1440x900" data-page-name="问题页">
+<head>
+<meta charset="utf-8">
+<title>问题页</title>
+<link rel="stylesheet" href="组件/公共/基础.css">
+<link rel="stylesheet" href="https://cdn.example.com/x.css">
+<style>
+.card { color: #1677ff; background: #1667fa; }
+/* 注释里的 #ff0000 不算 */
+.near { color: #1679f9; }
+.fixed-a { position: fixed; top: 0; }
+.fixed-b { position:fixed; }
+</style>
+<script src="组件/公共/基础.js"></script>
+<script>
+  // 注释里的调用不算：window.fetch('/commented')
+  var PAGE_W = 1440, PAGE_H = 900;
+  location.href = '原型/也没有.html';
+  window.open('原型/缺.html');
+  window.fetch('/api/x');
+</script>
+<script type="module">import x from 'y';</script>
+</head>
+<body>
+<!-- <a href="原型/注释里的死链.html">注释</a> -->
+<a href="原型/不存在.html">死链</a>
+<a href="#top">锚点</a>
+<a href="b.html">活链</a>
+<img src="file:///C:/abs.png" alt="">
+<div data-go="home">去首页</div>
+<div data-go="nope">不在路由里</div>
+<foo-bar>未定义的组件</foo-bar>
+<my-widget></my-widget>
+<my-widget data-note="w2"></my-widget>
+<my-widget></my-widget>
+<x-card>套件卡片（免标识）</x-card>
+<x-field label="字段"></x-field>
+<x-field label="字段" data-note="f2"></x-field>
+</body></html>

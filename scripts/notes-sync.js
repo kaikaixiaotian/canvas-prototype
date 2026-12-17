@@ -1,6 +1,6 @@
 /* 笔记同步命令行：拉取线上笔记并按「以本地为准」合并（pull），以及「先拉取合并 → 搭部署包 →
    部署到 ZCode Sites」（deploy）。合并引擎在 scripts/lib/notes-merge.js，部署包在
-   scripts/lib/site-stage.js，笔记文件的解析和清单生成复用 scripts/legacy/lib/notes.js（和
+   scripts/lib/site-stage.js，笔记文件的解析和清单生成复用 scripts/lib/notes.js（和
    sync-index.js 同一份实现）。合并规则见 scripts/lib/notes-merge.js 文件头；笔记文件格式见模板 资源/笔记库.js 文件头。
 
    用法：
@@ -42,8 +42,8 @@ const dns = require("dns");
 const http = require("http");
 const https = require("https");
 const readline = require("readline");
-const core = require("./legacy/lib/core.js");
-const notesLib = require("./legacy/lib/notes.js");
+const core = require("./lib/core.js");
+const notesLib = require("./lib/notes.js");
 const mergeLib = require("./lib/notes-merge.js");
 const siteStage = require("./lib/site-stage.js");
 const jsObject = require("./lib/js-object.js");
@@ -259,7 +259,7 @@ function 原子写(file, content) {
 /* 收集一个笔记根（笔记/ 或 笔记/_同步/基线/）下的笔记：只认 <页面文件夹>/<文件名>.md（两层）。
    返回 Map<正斜杠相对路径, 文本>；文本统一去 BOM、CRLF 归一成 LF。
    散在根下的、层级更深的、非 .md 的文件记进 提示 并忽略；. / _ 开头的名字静默跳过
-   （_同步、_附件 都在这类，和 scripts/legacy/lib/notes.js 的扫描规则一致）。 */
+   （_同步、_附件 都在这类，和 scripts/lib/notes.js 的扫描规则一致）。 */
 function 读笔记集合(笔记目录, 提示) {
   const 集合 = new Map();
   const walk = (dir, rel前缀, depth) => {

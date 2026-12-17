@@ -67,7 +67,7 @@ async function main() {
     lint.status === 0 && lintReport && lintReport.汇总.错误 === 0 && lintReport.汇总.警告 === 0,
     lint.stdout.slice(0, 300) + (lint.stderr || "").slice(-160));
 
-  /* ③ 浏览器直开模板：只读渲染、三张页卡 + 一张标注卡、HTML 页卡直接开页面、套件组件正常 */
+  /* ③ 浏览器直开模板：按构建产物摆（产物过期就在浏览器里重算）、三张页卡 + 一张标注卡、HTML 页卡直接开页面、套件组件正常 */
   const server = createStaticServer(ROOT);
   const port = await listenSafePort(server);
   const origin = "http://127.0.0.1:" + port;
@@ -121,7 +121,7 @@ async function main() {
       info.labels.some((t) => t.includes("自定义组件")) && info.labels.some((t) => t.includes("完成态")),
       info.labels.join(" | "));
     check("页卡直接开 HTML 页面，没有卡走声明页壳", info.shellFrames === 0, "走声明页壳的卡：" + info.shellFrames);
-    check("构建产物指纹与当前清单 / 索引一致（走只读渲染）",
+    check("构建产物指纹与当前清单 / 索引一致（启动用产物摆的）",
       info.built && info.fp === info.builtFp, JSON.stringify({ fp: info.fp, built: info.builtFp }));
     check("右上角有拼装台与页面拼装台入口",
       info.toolLinks.includes("资源/拼装台.html") && info.toolLinks.includes("资源/页面拼装台.html"),

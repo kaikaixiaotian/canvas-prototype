@@ -147,8 +147,8 @@
 <script src="笔记/笔记清单.js"></script>
 <script src="页面索引.js"></script>
 <script src="页面清单.js"></script>
-<!-- 构建/布局.js：2.0 构建期产物（build-layout.js 生成），存在时画布只读渲染、不再现算；
-     没有这个文件回退 1.x 现算（404 不影响画布） -->
+<!-- 构建/布局.js：构建期布局数据（build-layout.js 在 Node 里用纯函数算的，不用开浏览器），画布打开时直接按它摆；
+     没有、过期（指纹对不上）或是旧版产物时，画布在浏览器里用同一份纯函数重算（404 不影响画布） -->
 <script src="构建/布局.js"></script>
 <script src="资源/画布.js"></script>
 <script src="资源/画布-页面.js"></script>

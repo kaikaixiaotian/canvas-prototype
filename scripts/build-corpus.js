@@ -1,4 +1,4 @@
-/* 黄金语料库生成器（2.0 P0，§7 前置）：确定性生成四个语料项目，作为三对照与规则测试的固定输入。
+/* 黄金语料库生成器（2.0 P0，§7 前置）：确定性生成四个语料项目，作为布局自检与规则测试的固定输入。
    用法：node scripts/build-corpus.js [--no-sync] [--only rules,large-84,notes-demo,deep-tree]
    - 引擎直接复制 2.0 模板 assets/template 的 index.html 与 资源/，不带示例页、示例笔记、快照、启动器。
    - 页面是极简 HTML（data-page-size + 画布桥），内容按名称确定性生成。

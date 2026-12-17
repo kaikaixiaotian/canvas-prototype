@@ -4,14 +4,14 @@
    - 套件词汇（未知的参数、插槽、数据块字段……）只管用了套件组件的页面，那都是新内容，写错就是错误；
    - 对所有 HTML 页生效的新规则（内联样式里的色值和字号、图标名、类名）先按警告上线一个版本，
      免得升级后存量项目的 verify 由绿变红（预设 1.2）。
-   死链与路由（还没迁移、仍用路由表的项目）、未定义的组件、页面写法的旧规则仍由 scripts/legacy/lint-prototype.js 跑，这里不重复；
+   死链与路由（还没迁移、仍用路由表的项目）、未定义的组件、页面写法的旧规则在 scripts/lib/lint-rules.js，这里不重复；
    按页名跳转的 data-go（目标存不存在、图上有没有线）在 scripts/lib/flow-rules.js。
    用法：const ctx = htmlRules.上下文(项目根, kit)；issues = htmlRules.检查页面(源码, ctx, "原型/xx.html") */
 "use strict";
 const fs = require("fs");
 const path = require("path");
 const tokens = require("./html-tokens.js");
-const core = require("../legacy/lib/core.js");
+const core = require("./core.js");
 
 const RE_HEX = /#(?:[0-9a-fA-F]{3,8})\b/g;
 const RE_RGB = /rgba?\([^()]*\)/g;

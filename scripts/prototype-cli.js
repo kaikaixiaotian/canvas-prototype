@@ -893,16 +893,7 @@ function makeStepRunner(steps, root, quiet) {
   };
 }
 
-/* 快照那一步要是不用开浏览器（没有要截的），整画布总览图就在这次构建的会话里顺手出——浏览器已经开着，不用再开一次；
-   快照那一步要开浏览器的话，总览图由它出（新截的页面内容才是新的），这里就不出。返回 {} 表示构建时要出图，null 表示不出 */
-function overviewInBuild(root, flags) {
-  if (flags["no-snapshot"]) return null;
-  const p = runNode([path.join(HERE, "capture-snapshots.js"), root, "--plan", "--no-sync"], root, true);
-  const line = String(p.stdout || "").split(/\r?\n/).find((l) => l.indexOf("快照计划 ") === 0);
-  if (!line) return null;
-  try { return JSON.parse(line.slice("快照计划 ".length)).可跳过 ? {} : null; } catch (err) { return null; }
-}
-
+/* verify：同步索引 → 体检 → 构建布局（2.4 起在 Node 里算，不用浏览器）→ 增量快照（顺带整画布总览图、页面脚本报错） */
 async function verifyProject(root, flags) {
   const started = Date.now();
   const steps = [];
@@ -941,10 +932,10 @@ async function verifyProject(root, flags) {
     failed = !step.ok;
   }
 
-  /* 3 构建布局：清单、页面索引、引擎文件都没变就沿用产物，不开浏览器；缺 Playwright 跳过并给安装命令 */
+  /* 3 构建布局（2.4 起在 Node 里直接调纯函数算，不用浏览器，缺 Playwright 照样构建）：清单、页面索引、引擎文件都没变就沿用产物。
+     项目里的布局引擎和模板的不是一套（旧版、或被人改过）时不算失败：跳过并提醒先跑 upgrade，画布打开时用它自己的引擎在浏览器里算 */
   if (failed) giveUp("构建布局");
   else if (flags["no-build"]) skipStep("构建布局", "--no-build");
-  else if (!pw.ok) skipStep("构建布局", pw.提示);
   else {
     const fresh = layoutState.isFresh(root);
     if (fresh.fresh) skipStep("构建布局", "清单、页面索引、引擎文件都没变，沿用 构建/布局.js");
@@ -952,20 +943,24 @@ async function verifyProject(root, flags) {
       const t0 = Date.now();
       let step;
       try {
-        const r = await buildLayout(root, { 总览: overviewInBuild(root, flags) });
-        step = { name: "构建布局", ok: true, ms: Date.now() - t0, 原因: fresh.原因, 卡片: r.卡片, 虚线框: r.虚线框, 箭头: r.箭头, 页面错误: r.页面错误, 页面错误列表: r.页面错误列表 };
-        if (r.总览) step.总览 = r.总览;
+        const r = buildLayout(root);
+        step = { name: "构建布局", ok: true, ms: Date.now() - t0, 原因: fresh.原因, 卡片: r.卡片, 虚线框: r.虚线框, 箭头: r.箭头, 连线记录: r.连线记录 };
       } catch (err) {
-        step = { name: "构建布局", ok: false, ms: Date.now() - t0, 错误: String((err && err.message) || err) };
+        if (err && err.code === "engine-differ") {
+          skipStep("构建布局", err.message + "；画布打开时自己算");
+          step = null;
+        } else step = { name: "构建布局", ok: false, ms: Date.now() - t0, 错误: String((err && err.message) || err) };
       }
-      steps.push(step);
-      if (!quiet) console.log((step.ok ? "✔ " : "✘ ") + "构建布局（" + step.ms + "ms，" + fresh.原因 + "）");
-      if (!step.ok) { console.error(step.错误); failed = true; }
-      else if (step.页面错误) console.error("页面脚本报错 " + step.页面错误 + " 条：\n" + step.页面错误列表.join("\n"));
+      if (step) {
+        steps.push(step);
+        if (!quiet) console.log((step.ok ? "✔ " : "✘ ") + "构建布局（" + step.ms + "ms，" + fresh.原因 + "）");
+        if (!step.ok) { console.error(step.错误); failed = true; }
+      }
     }
   }
 
-  /* 4 增量快照 + 整画布总览图：截图脚本自己判断「快照记录都没变」，没变就不开浏览器 */
+  /* 4 增量快照 + 整画布总览图 + 页面脚本报错：截图脚本自己判断「快照记录都没变」，没变就不开浏览器；
+     布局刚重排过（或还没有总览图）时它开一次浏览器只出图。页面脚本没捕获的报错由它在逐页截图时收集，这里带回来打出来 */
   let 新截 = [];
   if (failed) giveUp("增量快照");
   else if (flags["no-snapshot"]) skipStep("增量快照", "--no-snapshot");
@@ -974,8 +969,11 @@ async function verifyProject(root, flags) {
     const step = execStep("增量快照", path.join(HERE, "capture-snapshots.js"), [root, "--jobs", "2", "--no-sync", "--overview", "--json"], (r) => {
       const shot = parseShotResult(r.stdout);
       /* 没开浏览器也算「跳过」：机器可读的汇总里和其它跳过的步骤一个样子 */
-      return shot ? { 新截: shot.新截, 跳过: shot.跳过, 原因: shot.未开浏览器 ? "快照记录都没变，没开浏览器" : "",
-        skipped: !!shot.未开浏览器 } : {};
+      if (!shot) return {};
+      const out = { 新截: shot.新截, 跳过: shot.跳过, 原因: shot.未开浏览器 ? "快照记录都没变，总览图也不比布局产物旧，没开浏览器" : "",
+        skipped: !!shot.未开浏览器, 页面错误: shot.页面错误 || 0, 页面错误列表: shot.页面错误列表 || [] };
+      if (shot.总览) out.总览 = shot.总览;
+      return out;
     });
     新截 = step.新截 || [];
     /* 截图脚本带 --no-sync：新截的页面要把实测尺寸并回页面索引，这里补一次同步 */
@@ -983,20 +981,24 @@ async function verifyProject(root, flags) {
       const s = runNode([path.join(HERE, "sync-index.js"), root], root, true);
       if (s.status !== 0) step.警告 = "收尾同步页面索引失败：" + tail(s.stderr || s.stdout, 10);
       /* 量出来的尺寸并回索引后索引可能变了（比如标注高度和原来记的不一样）：布局跟着重建一次，verify 结束时产物是新的。
-         总览图也在这次重建里重出——刚才快照那一步出过一张，但那是按重建前的布局截的，不重出就比布局产物旧 */
+         总览图也要重出——刚才那一张是按重建前的布局截的，不重出就比布局产物旧；只为出图再开一次浏览器 */
       const after = layoutState.isFresh(root);
       if (!after.fresh) {
         try {
-          const r = await buildLayout(root, { 总览: {} });
-          step.收尾重建 = { 原因: after.原因, 卡片: r.卡片, 页面错误: r.页面错误 };
-          if (r.总览) step.总览 = r.总览;
+          const r = buildLayout(root);
+          step.收尾重建 = { 原因: after.原因, 卡片: r.卡片 };
+          const o = runNode([path.join(HERE, "capture-snapshots.js"), root, "--jobs", "2", "--no-sync", "--overview", "--json"], root, true);
+          const again = parseShotResult(o.stdout);
+          if (again && again.总览) step.总览 = again.总览;
+          else step.警告 = "收尾重出总览图失败：" + tail(o.stderr || o.stdout, 5);
         } catch (err) {
-          step.警告 = "收尾重建布局失败：" + String((err && err.message) || err);
+          if (!(err && err.code === "engine-differ")) step.警告 = "收尾重建布局失败：" + String((err && err.message) || err);
         }
       }
     }
     if (!quiet) console.log("  新截 " + 新截.length + " 张，跳过 " + step.跳过 + " 张" +
       (step.skipped ? "（快照记录都没变，没开浏览器）" : "") + (step.警告 ? "；" + step.警告 : ""));
+    if (step.ok && step.页面错误) console.error("页面脚本报错 " + step.页面错误 + " 条：\n" + step.页面错误列表.join("\n"));
     failed = !step.ok;
   }
 
@@ -1047,9 +1049,10 @@ const HELP = `canvas-prototype CLI
   snapshot <根> [--only 页名,页名 | --all | --png | --overview | --json | --no-sync]
       复用增量截图脚本
   verify <根> [--no-snapshot] [--no-build] [--no-lint] [--json]
-      一条命令依次执行：同步索引 → 体检 → 构建布局 → 增量快照（带总览图）。
-      布局产物还新、快照记录都没变时不开浏览器；缺 Playwright 时构建和快照两步跳过并提示安装命令。
-      --json 输出机器可读汇总：每步结果、体检的全部问题、总览图和快照路径（render）。
+      一条命令依次执行：同步索引 → 体检 → 构建布局 → 增量快照（带总览图、页面脚本报错）。
+      构建布局在 Node 里算，不用浏览器；布局产物还新、快照记录都没变、总览图不比布局旧时不开浏览器；
+      缺 Playwright 时只有快照那一步跳过并提示安装命令。
+      --json 输出机器可读汇总：每步结果、体检的全部问题、总览图和快照路径（render）、页面脚本报错（增量快照那一步的 页面错误列表）。
       通过之后先看图再交付：读 render.画布图，再读这一轮新截页面的快照（render.新截快照）。
   changes <根> [--drop 编号[,编号]]
       列出拼页面记下的用户改动（项目根 页面改动.js；改这些页面时要保留，verify 逐条核对，被覆盖报 user.edit-lost）；

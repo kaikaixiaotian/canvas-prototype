@@ -1,9 +1,9 @@
-/* 构建期产物（build-layout.js 生成，勿手改）：清单 + 索引 → 布局 / 连线，画布只读渲染。
-   指纹 1927095333540722（清单 + 页面索引 + 实测尺寸）；输入 5172300c0f530b05；引擎 d4fc81f3be76a15c；改页面或清单后重新构建。 */
+/* 构建期布局数据（build-layout.js 生成，勿手改）：清单 + 索引 → 布局 / 连线，画布按它摆。
+   指纹 7791813231643891（清单 + 页面索引）；输入 eaf974c3cf3550c1；引擎 0d6eedc7cae81d89；改页面或清单后重新构建。 */
 window.画布构建 = {
-  "版本": 1,
-  "生成时间": "2026-12-17T08:08:42.340Z",
-  "指纹": "1927095333540722",
+  "版本": 2,
+  "生成时间": "2026-12-17T15:04:17.939Z",
+  "指纹": "7791813231643891",
   "cards": [
     {
       "x": 100,
@@ -11,7 +11,7 @@ window.画布构建 = {
       "w": 1440,
       "h": 900,
       "label": "示例 · 首页",
-      "labelColor": "rgb(245, 34, 45)",
+      "labelColor": "#F5222D",
       "src": "原型/示例-首页.html?canvas=1",
       "num": "1-1",
       "annot": false
@@ -22,7 +22,7 @@ window.画布构建 = {
       "w": 1440,
       "h": 230,
       "label": "示例 · 交互标注",
-      "labelColor": "rgb(245, 34, 45)",
+      "labelColor": "#F5222D",
       "src": "标注/示例-首页-标注.html?canvas=1",
       "num": "1-1-b",
       "annot": true
@@ -52,18 +52,27 @@ window.画布构建 = {
   ],
   "frames": [
     {
-      "html": "<div class=\"canvas-el group-frame\" id=\"group-9\" style=\"left: -20px; top: -380px; width: 3480px; height: 2700px; --group-label-space: 210px;\"><div class=\"group-frame-border\" style=\"top: 210px;\"></div><div class=\"group-frame-title\" style=\"color: orange;\">示例流程</div></div>",
-      "cardIds": [
-        "page-1",
-        "page-2",
-        "page-3",
-        "page-4"
+      "left": -20,
+      "top": -380,
+      "width": 3480,
+      "height": 2700,
+      "labelSpace": 210,
+      "title": "示例流程",
+      "titleColor": "orange",
+      "titleNote": "",
+      "titleNoteColor": "",
+      "cardIdx": [
+        0,
+        4
       ]
     }
   ],
   "arrows": [
     {
-      "html": "<div class=\"canvas-el canvas-arrow\" id=\"flowArrow-5\" style=\"left: 1534px; top: 558px; width: 369px; height: 514px;\"><svg width=\"369\" height=\"514\" viewBox=\"0 0 369 514\" fill=\"none\" style=\"position:absolute;inset:0;overflow:visible;\">\n        <path class=\"arrow-line\" d=\" M12 502 L178 502 L178 502 L178 30 Q178 12 196 12 L357 12\" stroke=\"var(--accent)\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>\n        <circle class=\"arrow-mark\" data-kind=\"dot\" cx=\"178\" cy=\"502\" r=\"5\" fill=\"var(--accent)\"></circle>\n        <path class=\"arrow-head\" d=\"M344 20 L357 12 L344 4 Z\" fill=\"var(--accent)\"></path>\n      </svg><div class=\"arrow-label\" style=\"left:241px;top:20px;width:100px;height:30px;\"><div>查看详情</div></div></div>",
+      "left": 1534,
+      "top": 558,
+      "w": 369,
+      "h": 514,
       "arrow": {
         "path": " M12 502 L178 502 L178 502 L178 30 Q178 12 196 12 L357 12",
         "dashed": false,
@@ -96,10 +105,15 @@ window.画布构建 = {
           "side": 1,
           "onLine": false
         }
-      }
+      },
+      "color": "",
+      "ring": false
     },
     {
-      "html": "<div class=\"canvas-el canvas-arrow\" id=\"flowArrow-6\" style=\"left: 1534px; top: 1048px; width: 369px; height: 514px;\"><svg width=\"369\" height=\"514\" viewBox=\"0 0 369 514\" fill=\"none\" style=\"position:absolute;inset:0;overflow:visible;\">\n        <path class=\"arrow-line is-auto\" d=\" M12 12 L178 12 L178 12 L178 484 Q178 502 196 502 L357 502\" stroke=\"var(--accent)\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>\n        \n        <path class=\"arrow-head\" d=\"M344 510 L357 502 L344 494 Z\" fill=\"var(--accent)\"></path>\n      </svg><div class=\"arrow-label\" style=\"left:241px;top:434px;width:100px;height:60px;\"><div>提交后自</div><div>动进入</div></div></div>",
+      "left": 1534,
+      "top": 1048,
+      "w": 369,
+      "h": 514,
       "arrow": {
         "path": " M12 12 L178 12 L178 12 L178 484 Q178 502 196 502 L357 502",
         "dashed": false,
@@ -126,10 +140,15 @@ window.画布构建 = {
           "side": -1,
           "onLine": false
         }
-      }
+      },
+      "color": "",
+      "ring": false
     },
     {
-      "html": "<div class=\"canvas-el canvas-arrow\" id=\"flowArrow-7\" style=\"left: 1537px; top: 478px; width: 369px; height: 514px;\"><svg width=\"369\" height=\"514\" viewBox=\"0 0 369 514\" fill=\"none\" style=\"position:absolute;inset:0;overflow:visible;\">\n        <path class=\"arrow-line\" d=\" M357 12 L105 12 Q87 12 87 30 L87 484 Q87 502 69 502 L12 502\" stroke=\"var(--accent)\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>\n        \n        <path class=\"arrow-head\" d=\"M25 494 L12 502 L25 510 Z\" fill=\"var(--accent)\"></path>\n      </svg><div class=\"arrow-label is-vertical\" style=\"left:45px;top:366px;width:34px;height:120px;\"><div class=\"arrow-col\" style=\"left:0px;\"><div>返</div><div>回</div><div>首</div><div>页</div></div></div></div>",
+      "left": 1537,
+      "top": 478,
+      "w": 369,
+      "h": 514,
       "arrow": {
         "path": " M357 12 L105 12 Q87 12 87 30 L87 484 Q87 502 69 502 L12 502",
         "dashed": false,
@@ -155,10 +174,15 @@ window.画布构建 = {
           "side": -1,
           "onLine": false
         }
-      }
+      },
+      "color": "",
+      "ring": false
     },
     {
-      "html": "<div class=\"canvas-el canvas-arrow\" id=\"flowArrow-8\" style=\"left: 1537px; top: 1128px; width: 369px; height: 514px;\"><svg width=\"369\" height=\"514\" viewBox=\"0 0 369 514\" fill=\"none\" style=\"position:absolute;inset:0;overflow:visible;\">\n        <path class=\"arrow-line\" d=\" M357 502 L105 502 Q87 502 87 484 L87 30 Q87 12 69 12 L12 12\" stroke=\"var(--accent)\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>\n        \n        <path class=\"arrow-head\" d=\"M25 4 L12 12 L25 20 Z\" fill=\"var(--accent)\"></path>\n      </svg><div class=\"arrow-label is-vertical\" style=\"left:45px;top:28px;width:34px;height:120px;\"><div class=\"arrow-col\" style=\"left:0px;\"><div>返</div><div>回</div><div>首</div><div>页</div></div></div></div>",
+      "left": 1537,
+      "top": 1128,
+      "w": 369,
+      "h": 514,
       "arrow": {
         "path": " M357 502 L105 502 Q87 502 87 484 L87 30 Q87 12 69 12 L12 12",
         "dashed": false,
@@ -184,7 +208,9 @@ window.画布构建 = {
           "side": -1,
           "onLine": false
         }
-      }
+      },
+      "color": "",
+      "ring": false
     }
   ],
   "links": [
@@ -193,7 +219,20 @@ window.画布构建 = {
       "to": "1-2.1",
       "text": "查看详情",
       "main": true,
-      "auto": false,
+      "exit": {
+        "side": "r",
+        "p": [
+          1546,
+          1060
+        ]
+      },
+      "entry": {
+        "side": "l",
+        "p": [
+          1891,
+          570
+        ]
+      },
       "pts": [
         [
           1546,
@@ -213,22 +252,9 @@ window.画布构建 = {
         ]
       ],
       "bends": 2,
-      "exit": {
-        "side": "r",
-        "p": [
-          1546,
-          1060
-        ]
-      },
-      "entry": {
-        "side": "l",
-        "p": [
-          1891,
-          570
-        ]
-      },
       "cross": 0,
       "fallback": false,
+      "auto": false,
       "marks": [
         {
           "kind": "dot",
@@ -257,7 +283,20 @@ window.画布构建 = {
       "to": "1-2.2",
       "text": "提交后自动进入",
       "main": false,
-      "auto": true,
+      "exit": {
+        "side": "r",
+        "p": [
+          1546,
+          1060
+        ]
+      },
+      "entry": {
+        "side": "l",
+        "p": [
+          1891,
+          1550
+        ]
+      },
       "pts": [
         [
           1546,
@@ -277,22 +316,9 @@ window.画布构建 = {
         ]
       ],
       "bends": 2,
-      "exit": {
-        "side": "r",
-        "p": [
-          1546,
-          1060
-        ]
-      },
-      "entry": {
-        "side": "l",
-        "p": [
-          1891,
-          1550
-        ]
-      },
       "cross": 0,
       "fallback": false,
+      "auto": true,
       "marks": [],
       "events": [],
       "label": {
@@ -314,7 +340,20 @@ window.画布构建 = {
       "to": "1-1",
       "text": "返回首页",
       "main": false,
-      "auto": false,
+      "exit": {
+        "side": "l",
+        "p": [
+          1894,
+          490
+        ]
+      },
+      "entry": {
+        "side": "r",
+        "p": [
+          1549,
+          980
+        ]
+      },
       "pts": [
         [
           1894,
@@ -334,22 +373,9 @@ window.画布构建 = {
         ]
       ],
       "bends": 2,
-      "exit": {
-        "side": "l",
-        "p": [
-          1894,
-          490
-        ]
-      },
-      "entry": {
-        "side": "r",
-        "p": [
-          1549,
-          980
-        ]
-      },
       "cross": 0,
       "fallback": false,
+      "auto": false,
       "marks": [],
       "events": [],
       "label": {
@@ -370,7 +396,20 @@ window.画布构建 = {
       "to": "1-1",
       "text": "返回首页",
       "main": false,
-      "auto": false,
+      "exit": {
+        "side": "l",
+        "p": [
+          1894,
+          1630
+        ]
+      },
+      "entry": {
+        "side": "r",
+        "p": [
+          1549,
+          1140
+        ]
+      },
       "pts": [
         [
           1894,
@@ -390,22 +429,9 @@ window.画布构建 = {
         ]
       ],
       "bends": 2,
-      "exit": {
-        "side": "l",
-        "p": [
-          1894,
-          1630
-        ]
-      },
-      "entry": {
-        "side": "r",
-        "p": [
-          1549,
-          1140
-        ]
-      },
       "cross": 0,
       "fallback": false,
+      "auto": false,
       "marks": [],
       "events": [],
       "label": {
@@ -438,28 +464,28 @@ window.画布构建 = {
       "num": "1-1",
       "x": 100,
       "y": 1567,
-      "w": 648,
+      "w": 692,
       "h": 120
     },
     {
       "num": "1-1-b",
       "x": 100,
       "y": 1997,
-      "w": 920,
+      "w": 964,
       "h": 120
     },
     {
       "num": "1-2.1",
       "x": 1900,
       "y": 997,
-      "w": 1368,
+      "w": 1404,
       "h": 120
     },
     {
       "num": "1-2.2",
       "x": 1900,
       "y": 2137,
-      "w": 832,
+      "w": 876,
       "h": 120
     }
   ],

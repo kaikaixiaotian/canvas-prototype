@@ -1,6 +1,7 @@
 /* 给一个做好的项目按用例的「验收」打分。评测脚本不跑 agent，只看产物；读的都是文件本身，不执行项目里的 JS：
    - 构建/布局.js：头注释后面是纯 JSON（window.画布构建 = {…};），有卡片、流程框、连线——流程结构从这里看，
-     所以 .page.js 的项目和 HTML 的项目同一套打法（第 2 步比两种格式时用例不用改）；
+     所以 .page.js 的项目和 HTML 的项目同一套打法（第 2 步比两种格式时用例不用改）。
+     版本 2 的产物（2.4 起）流程框、箭头是纯数据；2.3 以前存的是 outerHTML，两种都认；
    - 快照/实测尺寸.json：内容有没有超出卡片；
    - 页面文件：.page.js 里的字符串、HTML 的正文和属性 → 「图文一致」（需求里点到的东西页面上有没有）；图标名另取（pageIcons）；
    - 标注文件：数据块里的文字 → 标注质量（色带条数、有没有提到需求里的规则、有没有把模板机制当需求写）；
@@ -127,6 +128,22 @@ function rectOf(html) {
   for (const p of s.matchAll(/(?:^|;)\s*([a-z-]+):\s*(-?[\d.]+)px/g)) rect[p[1]] = Number(p[2]);
   return ["left", "top", "width", "height"].every((k) => rect[k] !== undefined) ? rect : null;
 }
+/* 流程框 → { 名称, rect }。版本 2 的产物（2.4 起）直接是数据：title、left / top / width / height；
+   2.3 以前的产物存的是 outerHTML（html），从 style 和标题 div 里取。矩形取不到返回 null（调用方过滤掉） */
+function frameOf(f) {
+  if (f && typeof f.left === "number" && typeof f.top === "number" && typeof f.width === "number" && typeof f.height === "number") {
+    return { 名称: String(f.title === undefined || f.title === null ? "" : f.title).trim(), rect: { left: f.left, top: f.top, width: f.width, height: f.height } };
+  }
+  const t = String((f && f.html) || "").match(/<div class="group-frame-title">([\s\S]*?)<\/div>/);
+  return { 名称: t ? t[1].trim() : "", rect: rectOf(f && f.html) };
+}
+/* 箭头的矩形：版本 2 是 left / top / w / h；以前存在 html 的 style 里 */
+function arrowBox(a) {
+  if (a && typeof a.left === "number" && typeof a.top === "number" && typeof a.w === "number" && typeof a.h === "number") {
+    return { left: a.left, top: a.top, width: a.w, height: a.h };
+  }
+  return rectOf(a && a.html);
+}
 const inside = (rect, x, y) => x >= rect.left && x <= rect.left + rect.width && y >= rect.top && y <= rect.top + rect.height;
 /* 画布编号「1-3.2」→ [[1],[3,2]]，能按数值比大小 */
 function numKey(n) {
@@ -158,10 +175,7 @@ function modelOf(built) {
     名称: c.label, 文件: dropCanvas(c.src), 编号: c.num, x: c.x, y: c.y, w: c.w, h: c.h, 框: "", 标注文件: "",
   }));
   const annots = (built.cards || []).filter((c) => c.annot).map((c) => ({ 名称: c.label, 文件: dropCanvas(c.src), x: c.x, y: c.y, w: c.w, h: c.h }));
-  const frames = (built.frames || []).map((f) => {
-    const t = String(f.html || "").match(/<div class="group-frame-title">([\s\S]*?)<\/div>/);
-    return { 名称: t ? t[1].trim() : "", rect: rectOf(f.html) };
-  }).filter((f) => f.rect).sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+  const frames = (built.frames || []).map(frameOf).filter((f) => f.rect).sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
   pages.forEach((p) => {
     const f = frames.find((fr) => inside(fr.rect, p.x + 4, p.y + 4));
     p.框 = f ? f.名称 : "";
@@ -186,7 +200,7 @@ function modelOf(built) {
     if (fSame.length) F = fSame;
     const tSame = T.filter((t) => F.some((f) => f.框 === t.框));
     if (tSame.length) T = tSame;
-    const box = built.arrows && built.arrows[i] ? rectOf(built.arrows[i].html) : null;
+    const box = built.arrows && built.arrows[i] ? arrowBox(built.arrows[i]) : null;
     let best = null;
     F.forEach((f) => T.forEach((t) => {
       const d = box ? dist(box, f) + dist(box, t) : 0;

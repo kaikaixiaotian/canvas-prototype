@@ -1,16 +1,17 @@
-/* 同步页面索引：扫描项目里的原型页和标注页，把名称、尺寸、状态、组件依赖、内容指纹等
-   能自动得到的信息汇总成「页面索引.js」，给画布引擎和截图脚本用；顺带核对 页面清单.js，
-   并在项目有 原型\图标\、原型\组件\ 时维护 图标登记表（图标.js）和 组件清单.md。
-   还会同步两样笔记区的东西（解析、校验规则在 scripts/legacy/lib/notes.js）：
+/* 同步索引的主体（2.4 从 scripts/legacy/sync-index.js 搬进 lib，输出和写出的文件一字不变）：
+   扫描项目里的原型页和标注页，把名称、尺寸、状态、组件依赖、内容指纹等能自动得到的信息汇总成
+   「页面索引.js」，给画布引擎和截图脚本用；顺带核对 页面清单.js，并在项目有 原型\图标\、原型\组件\ 时
+   维护 图标登记表（图标.js）和 组件清单.md。还会同步两样笔记区的东西（解析、校验规则在 notes.js）：
      1. 笔记/笔记清单.js：扫描 笔记\<页面名>\*.md 生成；笔记/ 目录不存在也生成一份空的，
-        老项目升级后画布读它不会 404。笔记的错误算【问题】但不改退出码（体检脚本里才算错误）。
-     2. 项目根的启动器：主形式是 <文件夹名>.vbs（双击后台运行本地服务并打开浏览器，
-        关闭浏览器标签服务自动退出），机器上没有 WScript 或被禁用时回退 <文件夹名>.bat
-        （带命令窗，关窗即停）；只在文件不存在或内容是本脚本生成时才写，规则见
-        scripts/legacy/lib/launcher.js。非 Windows 不生成。模板目录也生成（文件名按文件夹名）。
-   用法：node scripts/sync-index.js <项目根目录> [--quiet]（2.0 入口 scripts/sync-index.js 会先调本文件再补声明页和组件登记表）
-     <项目根目录>  含 index.html 的画布项目文件夹
-     --quiet       只打印问题和汇总的最后一行
+        老项目升级后画布读它不会 404。笔记的错误算【问题】但不改退出码（体检里才算错误）。
+     2. 项目根的启动器：主形式 <文件夹名>.vbs，机器上没有 WScript 或被禁用时回退 <文件夹名>.bat；
+        只在文件不存在或内容是本脚本生成时才写，规则见 launcher.js。非 Windows 不生成。模板目录也生成。
+   两个入口（都不读命令行参数、不退出进程；入口 scripts/sync-index.js 打印 行、按 code 退出）：
+     sync(项目根, { quiet })     上面这些（1.x 同步）          → { code, stderr?, 行: [String] }
+     syncIndex(项目根, { quiet }) sync 之后再补双轨产物（2.0 那一层，以前在 scripts/sync-index.js 里）：
+                                  .page.js 声明式页面的尺寸与指纹补进 页面索引.js（与 HTML 页同构）、
+                                  组件机读登记表 原型/组件/公共/登记表.js（声明页渲染器按它加载组件）。
+   不执行项目里的任何文件：页面索引.js、页面清单.js、页面改动.js 都用模板里的对象字面量解析器读成数据。
    指纹算法（截图脚本按它判断页面内容变没变）：
      1. 逐个取内容：页面文件本身；「组件」列表里实际存在的每个文件；
         存在 原型\组件\公共\图标.js 且页面用了 data-icon 时，图标.js 也算一个；
@@ -22,36 +23,40 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const core = require("./lib/core.js");
-const notesLib = require("./lib/notes.js");
-const launcher = require("./lib/launcher.js");
-const jsObject = require("../lib/js-object.js");
+const crypto = require("crypto");
+const core = require("./core.js");
+const notesLib = require("./notes.js");
+const launcher = require("./launcher.js");
+const jsObject = require("./js-object.js");
+const { writeAtomic } = require("./atomic-write.js");
+const { readIndexText } = require("./index-file.js");
 
-/* ---------- 参数 ---------- */
-const args = process.argv.slice(2);
-const QUIET = args.includes("--quiet");
-const ROOT = path.resolve(args.filter((a) => !a.startsWith("--"))[0] || ".");
+/* 相对路径 → 绝对路径，并保证没跑出 base（base 先规范化，正反斜杠都认） */
+function inside(base, rel) {
+  const root = path.resolve(base);
+  const abs = path.resolve(root, rel);
+  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error("路径跑出目录之外：" + rel);
+  return abs;
+}
 
-const out = [];
-const problems = [];
-const notes = [];
-const generated = [];
+/* ---------- 主体 ---------- */
 
-function say(line) { if (!QUIET) out.push(line); }
+function sync(ROOT, opts) {
+  const QUIET = !!(opts && opts.quiet);
+  const ctx = { out: [], problems: [], notes: [], generated: [] };   /* say / 问题 / 提示 / 已生成 */
+  const say = (line) => { if (!QUIET) ctx.out.push(line); };
 
-function main() {
   if (!fs.existsSync(path.join(ROOT, "index.html"))) {
-    console.error("这个文件夹里没有 index.html，不是画布项目：" + ROOT);
-    process.exit(1);
+    return { code: 1, stderr: true, 行: ["这个文件夹里没有 index.html，不是画布项目：" + ROOT] };
   }
 
   /* ---------- 1. 扫描页面 ---------- */
   const scan = core.scanProject(ROOT);
   const 实测 = core.read实测尺寸(ROOT);
-  for (const n of scan.notes) notes.push(n);
+  for (const n of scan.notes) ctx.notes.push(n);
 
   /* ---------- 2. 图标登记表（要先做：页面指纹会用到 图标.js） ---------- */
-  syncIcons(ROOT, generated, notes);
+  syncIcons(ROOT, ctx);
 
   /* ---------- 3. 解析页面、算指纹 ---------- */
   const 页面记录 = [];
@@ -60,7 +65,7 @@ function main() {
     const 指纹 = core.pageFingerprint(ROOT, page.文件, parsed);
     页面记录.push({ 文件: page.文件, parsed, 指纹 });
     for (const miss of parsed.缺失组件) {
-      problems.push("页面 " + page.文件 + " 引用的组件文件在磁盘上不存在：" + miss);
+      ctx.problems.push("页面 " + page.文件 + " 引用的组件文件在磁盘上不存在：" + miss);
     }
     /* 多处尺寸声明互相矛盾时：取第一处（parsePage 已按它取值），提示一句 */
     const 全部 = parsed.尺寸声明.filter((d) => d.宽 && d.高);
@@ -71,7 +76,7 @@ function main() {
       if (!seenPair.has(key)) { seenPair.add(key); 不同.push(d.来源 + " " + d.宽 + "×" + d.高); }
     }
     if (不同.length > 1) {
-      notes.push("页面 " + page.文件 + " 有多处不一致的尺寸声明（" + 不同.join("、") + "），已取第一处 " +
+      ctx.notes.push("页面 " + page.文件 + " 有多处不一致的尺寸声明（" + 不同.join("、") + "），已取第一处 " +
         parsed.尺寸.宽 + "×" + parsed.尺寸.高 + "。");
     }
   }
@@ -80,7 +85,7 @@ function main() {
     指纹: core.parseAnnotation(ROOT, a.文件, 实测),
   }));
   /* 用户改动数（2.3）：项目根 页面改动.js 是拼页面保存时记的，按文件数还在生效的条数，画布据此给改过的卡打标记 */
-  const 改动记录 = 改动表(ROOT, generated);
+  const 改动记录 = 改动表(ROOT, ctx);
 
   /* ---------- 4. 写 页面索引.js ---------- */
   const indexPath = path.join(ROOT, "页面索引.js");
@@ -94,20 +99,20 @@ function main() {
   if (写了) {
     const ts = timestamp();
     core.writeIfChanged(indexPath, build(ts));
-    generated.push("页面索引.js（原型 " + 页面记录.length + " 页、标注 " + 标注记录.length + " 条）");
+    ctx.generated.push("页面索引.js（原型 " + 页面记录.length + " 页、标注 " + 标注记录.length + " 条）");
   } else {
-    generated.push("页面索引.js（内容没变，未重写）");
+    ctx.generated.push("页面索引.js（内容没变，未重写）");
   }
 
   /* ---------- 4b. 同步笔记清单（笔记/ 不存在也生成一份空的，画布读它不会 404） ---------- */
-  const 笔记条数 = syncNotes(ROOT, scan, generated, problems, notes);
+  const 笔记条数 = syncNotes(ROOT, scan, ctx);
 
   /* ---------- 4c. 同步启动器（主形式 <文件夹名>.vbs，回退 .bat；模板目录也生成） ---------- */
-  launcher.syncLauncher(ROOT, { generated, problems, notes });
+  launcher.syncLauncher(ROOT, ctx);
 
   /* ---------- 5. 组件清单 ---------- */
   if (fs.existsSync(path.join(ROOT, "原型", "组件"))) {
-    writeComponentCatalog(ROOT, 页面记录, generated, notes);
+    writeComponentCatalog(ROOT, 页面记录, ctx);
   }
 
   /* ---------- 6. 清单核对 ---------- */
@@ -118,9 +123,8 @@ function main() {
   } else {
     const syntaxErr = core.checkManifestSyntax(ROOT);
     if (syntaxErr) {
-      problems.push("页面清单.js 语法错误：" + syntaxErr);
-      flushAndExit(1, null);
-      return;
+      ctx.problems.push("页面清单.js 读不出来：" + syntaxErr);
+      return report(ROOT, 1, null, QUIET, ctx);
     }
     const check = core.checkManifest(ROOT, scan, manifest.引用);
     清单引用 = manifest.引用.length;
@@ -132,7 +136,7 @@ function main() {
     say("清单核对：引用 " + 清单引用 + " 条，缺文件 " + 缺文件数 + " 条，清单外页面 原型 " + 清单外原型 + " 个、标注 " + 清单外标注 + " 个。");
     for (const r of check.缺文件) {
       const line = "清单缺文件：" + r.路径 + "（页面清单.js 第 " + r.行号 + " 行的 " + r.键 + "）";
-      problems.push(line);
+      ctx.problems.push(line);
       say("  " + line);
     }
     if (清单外原型) {
@@ -145,37 +149,137 @@ function main() {
     }
   }
 
-  flushAndExit(0, { 页面: [scan.pages.length, scan.annotations.length], 清单引用, 缺文件数, 清单外原型, 清单外标注, 笔记: 笔记条数 });
+  return report(ROOT, 0, { 页面: [scan.pages.length, scan.annotations.length], 清单引用, 缺文件数, 清单外原型, 清单外标注, 笔记: 笔记条数 }, QUIET, ctx);
+}
+
+/* ---------- 2.0 入口的补充（以前在 scripts/sync-index.js 里）----------
+   在 1.x 同步之后补两样双轨产物。返回 { code, 行 }，行 是这一轮要打印的全部行（1.x 同步的 + 补充的）。
+   出错（页面索引读不出来、文件没写成）直接抛，入口负责打印和退出码。 */
+function syncIndex(ROOT, opts) {
+  /* 同步跑之前先把旧的 页面索引.js 读出来留着（原因见下面写文件那一段） */
+  const idxBefore = readIndexText(ROOT);
+  const first = sync(ROOT, opts);
+  if (first.code !== 0) return first;
+  const 行 = first.行.slice();
+
+  /* —— 1. .page.js 尺寸补进页面索引 —— */
+  const protoDir = inside(ROOT, "原型");
+  const idxFile = inside(ROOT, "页面索引.js");
+  const got = jsObject.读取(fs.readFileSync(idxFile, "utf8"), "页面索引");
+  if (!got.ok || !got.值 || typeof got.值 !== "object") throw new Error("页面索引.js 读不出来：" + (got.ok ? "不是对象" : got.错误));
+  const idx = got.值;
+  let added = 0;
+  for (const e of fs.existsSync(protoDir) ? fs.readdirSync(protoDir, { withFileTypes: true }) : []) {
+    if (!e.isFile() || !e.name.endsWith(".page.js")) continue;
+    const rel = "原型/" + e.name;
+    const text = fs.readFileSync(inside(ROOT, rel), "utf8");
+    /* 定义体可能是单引号手写，也可能是拼装台/CLI 的 JSON 双引号；键和值都按两种引号读取。 */
+    const field = (key) => {
+      const m = text.match(new RegExp("[\"']?" + key + "[\"']?\\s*:\\s*(?:\"([^\"]*)\"|'([^']*)')"));
+      return m ? (m[1] !== undefined ? m[1] : m[2]) : "";
+    };
+    const name = field("名称") || e.name.replace(/\.page\.js$/, "");
+    const size = field("尺寸") || "1440x900";
+    const [w, h] = size.split("x").map((n) => parseInt(n, 10) || 0);
+    idx.页面[rel] = {
+      名称: name, 宽: w || 1440, 高: h || 900,
+      指纹: crypto.createHash("sha256").update(text).digest("hex"),
+      有联动脚本: true,   /* 声明页壳负责上报尺寸（file = 页面文件名） */
+    };
+    added += 1;
+  }
+  if (added) {
+    const body = Object.entries(idx.页面).map(([k, v]) =>
+      '    "' + k + '": { 名称: ' + JSON.stringify(v.名称) + ", 宽: " + v.宽 + ", 高: " + v.高 +
+      ', 指纹: "' + v.指纹 + '", 有联动脚本: ' + v.有联动脚本 + " },"
+    ).join("\n");
+    const annotBody = idx.标注 ? Object.entries(idx.标注).map(([k, v]) =>
+      '    "' + k + '": ' + JSON.stringify(v) + ",").join("\n") : "";
+    /* 2.3：1.x 同步写进去的「改动」（各页还在生效的用户改动数）原样带着，画布按它给改过的卡打标记 */
+    const 改动Body = idx.改动 && typeof idx.改动 === "object" ? Object.keys(idx.改动).sort().map((k) =>
+      '    "' + k + '": ' + Number(idx.改动[k]) + ",").join("\n") : "";
+    const fullText = (ts) =>
+      "/* 页面索引：自动生成，请勿手改。由「sync-index.js」（2.0 补充 .page.js）生成于 " +
+      ts + "。 */\nwindow.页面索引 = {\n  生成时间: " + JSON.stringify(ts) +
+      ",\n  页面: {\n" + body + "\n  },\n" + (idx.标注 ? "  标注: {\n" + annotBody + "\n  },\n" : "") +
+      (改动Body ? "  改动: {\n" + 改动Body + "\n  },\n" : "") + "};\n";
+    /* 1.x 同步认不出本文件的格式，每跑一次都带着新时间把它重写一遍（它比的是自己生成的全文）。
+       这里按旧文件的生成时间重建全文，和同步前读到的旧文本比：一样就把旧文本原样写回去——
+       内容没变时 页面索引.js 一个字节都不变，构建布局才判断得出产物还能用（lib/layout-state.js），
+       画布打开时也才用产物而不用在浏览器里重算 */
+    let outText = fullText(idx.生成时间);
+    let kept = false;
+    if (idxBefore && idxBefore.生成时间 && fullText(idxBefore.生成时间) === idxBefore.文本) {
+      outText = idxBefore.文本;
+      kept = true;
+    }
+    const idxOut = writeAtomic(idxFile, outText);
+    if (!idxOut.ok) throw new Error("写页面索引失败：" + idxOut.error);
+    if (kept) 行.push("2.0 补充：页面索引.js 内容没变，保持原文件");
+  }
+  行.push("2.0 补充：.page.js 页面 " + added + " 个");
+
+  /* —— 2. 组件登记表 —— */
+  const compDir = inside(ROOT, "原型/组件");
+  if (fs.existsSync(compDir)) {
+    const registry = {};
+    for (const cat of fs.readdirSync(compDir, { withFileTypes: true })) {
+      if (!cat.isDirectory() || cat.name === "公共") continue;
+      for (const tag of fs.readdirSync(inside(compDir, cat.name), { withFileTypes: true })) {
+        if (!tag.isDirectory()) continue;
+        const dir = cat.name + "/" + tag.name;
+        if (fs.existsSync(inside(compDir, dir + "/" + tag.name + ".js"))) {
+          const entry = { 目录: dir, 样式: fs.existsSync(inside(compDir, dir + "/" + tag.name + ".css")) };
+          /* 可选 <标签>.json：组件说明、props 规则、插槽和可视化预览数据。
+             与运行时代码分离，sync 后嵌入机读登记表，浏览器无需额外请求元数据。 */
+          const metaFile = inside(compDir, dir + "/" + tag.name + ".json");
+          if (fs.existsSync(metaFile)) {
+            try {
+              const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+              for (const key of ["描述", "属性规则", "插槽", "预览"]) if (meta[key] !== undefined) entry[key] = meta[key];
+            } catch (err) { throw new Error("组件元数据不是合法 JSON：" + metaFile + "；" + err.message); }
+          }
+          registry[tag.name] = entry;
+        }
+      }
+    }
+    const regOut = writeAtomic(inside(compDir, "公共/登记表.js"),
+      "/* 组件登记表：sync-index.js 生成，勿手改。声明页渲染器按它加载组件 js/css。 */\n" +
+      "window.组件登记 = " + JSON.stringify(registry, null, 2) + ";\n");
+    if (!regOut.ok) throw new Error("写组件登记表失败：" + regOut.error);
+    行.push("2.0 补充：组件登记 " + Object.keys(registry).length + " 个");
+  }
+  return { code: 0, 行 };
 }
 
 /* ---------- 输出 ---------- */
 
-function flushAndExit(code, summary) {
+/* 把这一轮的项目行、说明、提示、已生成、问题、汇总行拼成要打印的行（以前是 flushAndExit：拼完直接退出） */
+function report(ROOT, code, summary, QUIET, ctx) {
   const lines = [];
   if (!QUIET) {
     lines.push("项目：" + ROOT);
-    for (const l of out) lines.push(l);
-    if (notes.length) {
+    for (const l of ctx.out) lines.push(l);
+    if (ctx.notes.length) {
       lines.push("");
       lines.push("提示：");
-      for (const n of notes) lines.push("  - " + n);
+      for (const n of ctx.notes) lines.push("  - " + n);
     }
     lines.push("");
     lines.push("已生成/更新：");
-    for (const g of generated) lines.push("  - " + g);
+    for (const g of ctx.generated) lines.push("  - " + g);
   }
   /* 问题不论 quiet 与否都要打印 */
-  if (problems.length) {
+  if (ctx.problems.length) {
     lines.push("");
-    for (const p of problems) lines.push("【问题】" + p);
+    for (const p of ctx.problems) lines.push("【问题】" + p);
   }
   lines.push("");
-  lines.push(summaryLine(summary));
-  console.log(lines.join("\n"));
-  process.exit(code);
+  lines.push(summaryLine(summary, ctx.generated));
+  return { code, 行: lines };
 }
 
-function summaryLine(s) {
+function summaryLine(s, generated) {
   if (!s) return "汇总：见上方输出。";
   const parts = [
     "原型 " + s.页面[0] + " 页、标注 " + s.页面[1] + " 页",
@@ -195,11 +299,11 @@ function timestamp() {
 }
 
 /* 页面改动.js（没有就返回空表）：只取 JSON，不执行；读不出来当作没有，并提一句（不让同步失败） */
-function 改动表(root, generated) {
+function 改动表(root, ctx) {
   const text = core.readText(path.join(root, "页面改动.js"));
   if (text === null) return {};
   const got = jsObject.读取(text, "页面改动");
-  if (!got.ok) { notes.push("页面改动.js 读不出来，页面索引里先不带用户改动数：" + got.错误); return {}; }
+  if (!got.ok) { ctx.notes.push("页面改动.js 读不出来，页面索引里先不带用户改动数：" + got.错误); return {}; }
   const out = {};
   ((got.值 && got.值.改动) || []).forEach((e) => {
     if (!e || e.状态 === "已放弃" || !e.文件) return;
@@ -266,10 +370,9 @@ function buildIndexContent(ts, 页面记录, 标注记录, 改动记录) {
 
 /* ---------- 笔记清单 ---------- */
 
-/* 扫描 笔记/ 生成 笔记/笔记清单.js。解析、校验、排序都在 scripts/legacy/lib/notes.js：
-   这里的职责只有汇报和写文件。返回进清单的条目数（汇总行用）。
-   「内容没变，未重写」的比法和 页面索引.js 相同：从磁盘旧文件里取生成时间重建全文再比较。 */
-function syncNotes(root, scan, generated, problems, notes) {
+/* 扫描 笔记/ 生成 笔记/笔记清单.js。解析、校验、排序都在 notes.js：这里的职责只有汇报和写文件。
+   返回进清单的条目数（汇总行用）。「内容没变，未重写」的比法和 页面索引.js 相同：从磁盘旧文件里取生成时间重建全文再比较。 */
+function syncNotes(root, scan, ctx) {
   const res = notesLib.readNotes(root, scan.pages);
   let 条目数 = 0;
   const 页面名s = Object.keys(res.清单);
@@ -277,8 +380,8 @@ function syncNotes(root, scan, generated, problems, notes) {
   const countText = "笔记 " + 条目数 + " 条、涉及 " + 页面名s.length + " 个页面";
   for (const p of res.问题) {
     const line = "笔记 " + p.文件 + (p.行 ? " 第 " + p.行 + " 行" : "") + "：" + p.信息 + (p.详情 ? "（" + p.详情 + "）" : "");
-    if (p.级别 === "错误") problems.push(line);
-    else notes.push((p.级别 === "警告" ? "警告：" : "") + line);
+    if (p.级别 === "错误") ctx.problems.push(line);
+    else ctx.notes.push((p.级别 === "警告" ? "警告：" : "") + line);
   }
   const target = path.join(root, "笔记", "笔记清单.js");
   const build = (ts) => notesLib.buildNotesManifest(res.清单, ts);
@@ -290,16 +393,16 @@ function syncNotes(root, scan, generated, problems, notes) {
   }
   if (写了) {
     core.writeIfChanged(target, build(timestamp()));
-    generated.push("笔记/笔记清单.js（" + countText + "）");
+    ctx.generated.push("笔记/笔记清单.js（" + countText + "）");
   } else {
-    generated.push("笔记/笔记清单.js（内容没变，未重写；" + countText + "）");
+    ctx.generated.push("笔记/笔记清单.js（内容没变，未重写；" + countText + "）");
   }
   return 条目数;
 }
 
 /* ---------- 图标登记表 ---------- */
 
-function syncIcons(root, generated, notes) {
+function syncIcons(root, ctx) {
   const iconDir = path.join(root, "原型", "图标");
   if (!fs.existsSync(iconDir)) return;
   const svgs = fs.readdirSync(iconDir, { withFileTypes: true })
@@ -320,7 +423,7 @@ function syncIcons(root, generated, notes) {
   }
   lines.push("};");
   const wrote = core.writeIfChanged(target, lines.join("\n") + "\n");
-  generated.push((wrote ? "生成" : "确认") + " 原型/组件/公共/图标.js（" + svgs.length + " 个图标）");
+  ctx.generated.push((wrote ? "生成" : "确认") + " 原型/组件/公共/图标.js（" + svgs.length + " 个图标）");
 }
 
 /* svg 内部标记：去掉 XML 声明、DOCTYPE、注释和外层 <svg>，压成一行 */
@@ -391,7 +494,7 @@ function parseComponentDocs(src) {
   return docs;
 }
 
-function writeComponentCatalog(root, 页面记录, generated, notes) {
+function writeComponentCatalog(root, 页面记录, ctx) {
   const compRoot = path.join(root, "原型", "组件");
   /* 组件扫描：组件/ 下除 公共/（保留名，公共文件不是组件）以外，递归找所有 .js；
      只有定义了 customElements.define 的才算组件脚本（组件文件夹里的子文件不算） */
@@ -422,9 +525,7 @@ function writeComponentCatalog(root, 页面记录, generated, notes) {
     const src = core.readText(file) || "";
     const docs = parseComponentDocs(src);
     const relSegs = path.relative(compRoot, file).replace(/\\/g, "/").split("/");
-    const re = /customElements\.define\(\s*(['"])([-\w]+)\1/g;
-    let m;
-    while ((m = re.exec(src))) {
+    for (const m of src.matchAll(/customElements\.define\(\s*(['"])([-\w]+)\1/g)) {
       const tag = m[2];
       if (seenTag.has(tag)) continue;
       seenTag.add(tag);
@@ -505,7 +606,7 @@ function writeComponentCatalog(root, 页面记录, generated, notes) {
         lines.push("| " + [mdCell(r.键), mdCell(r.到 || "（未写 到）")].join(" | ") + " |");
       }
     } else {
-      notes.push("组件/公共/路由.js 里没有解析出 window.路由 的条目，路由表是空的，请人工确认。");
+      ctx.notes.push("组件/公共/路由.js 里没有解析出 window.路由 的条目，路由表是空的，请人工确认。");
       lines.push("（没能从 组件/公共/路由.js 解析出路由条目，请人工确认。）");
     }
   } else {
@@ -525,7 +626,7 @@ function writeComponentCatalog(root, 页面记录, generated, notes) {
   lines.push("");
   const target = path.join(compRoot, "公共", "组件清单.md");
   const wrote = core.writeIfChanged(target, lines.join("\n"));
-  generated.push((wrote ? "生成" : "确认") + " 原型/组件/公共/组件清单.md（组件 " + rows.length + " 个、令牌 " + tokens.令牌.length + " 个、" +
+  ctx.generated.push((wrote ? "生成" : "确认") + " 原型/组件/公共/组件清单.md（组件 " + rows.length + " 个、令牌 " + tokens.令牌.length + " 个、" +
     (按页名 ? "跳转目标 " + 页们.length + " 页" : "路由 " + (routes.ok ? routes.条目.length : 0) + " 条") + "）");
 }
 
@@ -547,4 +648,4 @@ function 清单页表(root) {
   return out;
 }
 
-main();
+module.exports = { sync, syncIndex, buildIndexContent, svgInnerMarkup, parseComponentDocs, 清单页表, timestamp };

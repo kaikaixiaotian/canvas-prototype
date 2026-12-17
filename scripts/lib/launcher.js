@@ -1,5 +1,5 @@
-/* 项目启动器的生成与同步。sync-index.js 在「同步启动器」一步调用；
-   lint-prototype.js 用 isOurLauncher / listOurLaunchers 做启动器类检查。只用 Node 内置模块。
+/* 项目启动器的生成与同步。sync-core.js 在「同步启动器」一步调用；
+   lint-rules.js 用 isOurLauncher / listOurLaunchers 做启动器类检查。只用 Node 内置模块。
    - 主形式是 Windows 脚本 <项目文件夹名>.vbs：双击后完全不出现命令窗（后台运行），
      自动打开浏览器，关闭浏览器的画布标签后服务自己退出（见 资源/本地服务.js）。
      用 WScript 运行的前提：System32\wscript.exe 存在，且注册表 HKLM 和 HKCU 的
@@ -17,7 +17,8 @@
    - 换主形式或项目文件夹改名时，旧的我们生成的启动器留着不删，报一条提示。
    - 模板目录（assets/template）也生成：文件名按文件夹名（template → template.vbs）。
      模板复制进新项目后名字会不对，由文档约定复制时不带启动器；同步脚本发现
-     「我们生成的、文件名和当前文件夹名不一致」的启动器时照旧给提示。 */
+     「我们生成的、文件名和当前文件夹名不一致」的启动器时照旧给提示。
+   2.4 起在 scripts/lib/（2.0–2.3 在 scripts/legacy/lib/），生成的启动器文本一字不变。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -32,6 +33,22 @@ function launcherFileName(folderName, ext) {
   return String(folderName) + "." + (ext === "bat" ? "bat" : "vbs");
 }
 
+/* 启动器只写在项目根下（文件名 = 文件夹名 + 扩展名）：拼出目标路径后核一遍确实在项目根里面，不在就不写 */
+function launcherPath(root, name) {
+  const base = path.resolve(root);
+  const target = path.resolve(base, name);
+  if (target === base || !target.startsWith(base + path.sep)) throw new Error("启动器不在项目根下：" + name);
+  return target;
+}
+
+/* System32\wscript.exe 的完整路径。Windows 目录取环境变量 SystemRoot / windir（没有按 C:\Windows），
+   只认「盘符:」开头的绝对路径，分隔统一成反斜杠、去掉末尾的；不是这种写法返回 null（当作没有 WScript） */
+function wscriptPath() {
+  const raw = String(process.env.SystemRoot || process.env.windir || "C:\\Windows").trim();
+  if (!/^[a-zA-Z]:[\\/]/.test(raw)) return null;
+  return raw.replace(/\//g, "\\").replace(/\\+$/, "") + "\\System32\\wscript.exe";
+}
+
 /* 这台机器上 WScript 能不能用（决定生成 .vbs 还是回退 .bat）：
    - System32\wscript.exe 存在；
    - 注册表 HKLM 和 HKCU 的 Software\Microsoft\Windows Script Host\Settings 里
@@ -41,8 +58,8 @@ function launcherFileName(folderName, ext) {
    - 环境变量 CANVAS_LAUNCHER_FORCE_BAT=1 强制回退 .bat（自动化测试用）。 */
 function wscriptAvailable() {
   if (process.env.CANVAS_LAUNCHER_FORCE_BAT === "1") return false;
-  const wscript = path.join(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32", "wscript.exe");
-  if (!fs.existsSync(wscript)) return false;
+  const wscript = wscriptPath();
+  if (wscript === null || !fs.existsSync(wscript)) return false;
   const keys = [
     "HKLM\\Software\\Microsoft\\Windows Script Host\\Settings",
     "HKCU\\Software\\Microsoft\\Windows Script Host\\Settings",
@@ -107,15 +124,15 @@ function buildBatLauncher() {
    行为：切到本文件所在目录 → 后台（隐藏窗口）运行 node "资源\本地服务.js" --open，
    等它结束；服务的输出写进 %TEMP%\canvas-prototype-service.log（由服务自己写，
    环境变量 CANVAS_SERVICE_LOG 传路径）。退出码含义（与 资源/本地服务.js 约定一致）：
-   0 = 正常（浏览器标签关闭后自动退出、或手动停止），什么都不弹；
-   2 = 浏览器没能自动打开 / 画布页面没加载出来：弹窗（或写日志）提示手动运行命令
-       （会再试一次打开浏览器；没打开就手动访问窗口里显示的地址）和日志位置——
-       不写服务地址：地址跨项目跨次追加在共享日志里不可靠，而且退出码 2 时服务已经
-       退出、这个地址本来就打不开；
-   9009 = shell.Run 报 80070002（找不到 node），或 node 自己以 9009 退出（Windows
-       「应用执行别名」里有冒充 node 的占位程序）：弹安装提示；
-   其它 Run 错误（杀毒拦截、访问被拒等）：弹「无法启动本地服务（错误码 0x…）」，
-   不往「装 Node.js」上引导。
+     0 = 正常（浏览器标签关闭后自动退出、或手动停止），什么都不弹；
+     2 = 浏览器没能自动打开 / 画布页面没加载出来：弹窗（或写日志）提示手动运行命令
+         （会再试一次打开浏览器；没打开就手动访问窗口里显示的地址）和日志位置——
+         不写服务地址：地址跨项目跨次追加在共享日志里不可靠，而且退出码 2 时服务已经
+         退出、这个地址本来就打不开；
+     9009 = shell.Run 报 80070002（找不到 node），或 node 自己以 9009 退出（Windows
+         「应用执行别名」里有冒充 node 的占位程序）：弹安装提示；
+     其它 Run 错误（杀毒拦截、访问被拒等）：弹「无法启动本地服务（错误码 0x…）」，
+     不往「装 Node.js」上引导。
    环境变量 CANVAS_NO_MSGBOX=1（自动化测试用）不弹框，把提示追加进
    %TEMP%\canvas-prototype-launcher.log（UTF-16，用记事本可看）。
    不经过 cmd：shell.Run 直接运行 node，没有引号剥离和 & 拆行的问题，
@@ -218,7 +235,7 @@ function listOurLaunchers(root) {
   return out;
 }
 
-/* 同步启动器。out = { generated, problems, notes }，按 sync-index.js 的汇报习惯填。
+/* 同步启动器。out = { generated, problems, notes }，按 sync-core.js 的汇报习惯填。
    只在「文件不存在」或「文件是我们生成的」时才写；项目里同名文件不是我们生成的，
    不覆盖，报一条问题。换主形式（.bat → .vbs）或项目文件夹改名后，旧的我们生成的
    启动器留着不删，报一条提示。
@@ -238,7 +255,7 @@ function syncLauncher(root, out) {
   const folder = path.basename(root);
   const ext = wscriptAvailable() ? "vbs" : "bat";
   const name = launcherFileName(folder, ext);
-  const target = path.join(root, name);
+  const target = launcherPath(root, name);
   const content = ext === "bat" ? buildBatLauncher() : buildVbsLauncher();
   if (!fs.existsSync(target)) {
     const stale = listOurLaunchers(root).filter((n) => n !== name);
@@ -277,6 +294,7 @@ function syncLauncher(root, out) {
 module.exports = {
   MARKER_SNIPPET,
   launcherFileName,
+  launcherPath,
   wscriptAvailable,
   buildBatLauncher,
   buildVbsLauncher,

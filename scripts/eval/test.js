@@ -1,6 +1,7 @@
 /* 评测脚本自己的验收：打分（lib/score.js）和会话记录（lib/transcript.js）里的判断。
    尺子自己不准，后面的比较就都没意义——这里用最小的手造数据把每条判断钉住：
    ① 从构建产物读流程模型：框内按画布编号排序（不是纵坐标）、标注挂在哪页、连线两端是哪两页（编号在不同框里会重复）；
+      版本 2 的产物（纯数据）和以前的（outerHTML）读出来一样；
    ② 页面文字：.page.js 取字符串（注释不算），HTML 取正文和属性（style、script 不算，实体要还原），带 ?scene= 的文件路径照常读；
       图标名另从源码里取（E4 实测：在整页文字里搜 'data-icon': 'x' 永远搜不到）；
    ③ 会话记录的一行 → 模型调用 / 工具调用 / token，只数对话主轮，需求原文去掉运行环境塞的 <system-reminder>。
@@ -52,9 +53,26 @@ const BUILT = {
     { from: "1-2.2", to: "1-1", text: "驳回", main: false },
   ],
 };
+/* 同一份布局写成版本 2 的产物（2.4 起：流程框、箭头是纯数据，不再是 outerHTML）——读出来的流程模型要一模一样 */
+const BUILT2 = {
+  版本: 2,
+  cards: BUILT.cards,
+  frames: [
+    { left: -20, top: -380, width: 630, height: 1504, title: "移动端", cardIdx: [0, 1] },
+    { left: -20, top: 1524, width: 5280, height: 2700, title: "采购申请流程", cardIdx: [1, 6] },
+  ],
+  arrows: [
+    { left: 1546, top: 2406, w: 360, h: 560, arrow: {} },
+    { left: 2620, top: 2890, w: 40, h: 190, arrow: {} },
+    { left: 3346, top: 3496, w: 350, h: 40, arrow: {} },
+    { left: 1549, top: 3044, w: 360, h: 500, arrow: {} },
+  ],
+  links: BUILT.links,
+};
 
 function testModel() {
   const m = score.modelOf(BUILT);
+  check("版本 2 的产物（流程框、箭头是纯数据，2.4 起）读出的流程模型，和以前存 outerHTML 的产物一模一样", eq(score.modelOf(BUILT2), m));
   check("流程框按从上到下、从左到右排", eq(m.流程框.map((f) => f.名称), ["移动端", "采购申请流程"]), m.流程框.map((f) => f.名称));
   const main = m.流程框.find((f) => f.名称 === "采购申请流程");
   check("框内页面按画布编号排（= 清单顺序），不按纵坐标",

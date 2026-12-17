@@ -3,7 +3,7 @@
                                 [--rounds 3] [--skip-snapshots] [--skip-export] [--gpu]
    指标：打开到可交互（布局稳定）、热态重排、快照全量 / 增量墙钟、导出 JPG / HTML 墙钟与体积、
    卡片数 / 连线数 / 控制台错误。另统计 2.2 文档量（首载 SKILL + 它路由到的参考文档）。
-   布局 JSON 同时导出到 baseline/layout/<项目>.json（三对照的旧引擎基准）。 */
+   布局 JSON 同时导出到 baseline/layout/<项目>.json（布局对照的旧引擎基准）。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");

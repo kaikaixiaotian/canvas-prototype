@@ -10,7 +10,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const core = require("../legacy/lib/core.js");
+const core = require("./core.js");
 
 /* 画布上的卡只有两种：原型页（文件:）和挂在页下面的标注（标注:），地址可带 ?参数 */
 const RE_SRC = /^(原型\/[^\/\\:*?"<>|]+\.(?:html|page\.js)|标注\/[^\/\\:*?"<>|]+\.html)(?:\?[^#]*)?$/i;

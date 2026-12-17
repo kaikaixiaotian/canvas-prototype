@@ -1,7 +1,7 @@
 /* 笔记库：笔记文件格式的唯一实现。头部解析、按头部生成文件文本、组件标识 → 文件名、
    笔记清单的扫描与生成、保存一篇笔记（新建 / 更新）、存附件（按内容编号）、导出整个笔记根。
    谁在用：
-   - scripts/legacy/lib/notes.js 委托到这里（同步脚本、体检脚本的解析、校验、清单
+   - scripts/lib/notes.js 委托到这里（同步脚本、体检脚本的解析、校验、清单
      生成都是这一份，不再有第二份实现）；
    - 资源/本地服务.js 的笔记接口（/api/notes/save、/api/notes/attachment、/api/notes/export、
      清单再生成）直接调本文件的保存、附件、导出、清单函数；
@@ -256,7 +256,7 @@ function noteFileText(头部, 正文, 额外键) {
 
 /* ---------- 扫描 原型/ 目录直接子级的页面 ----------
 
-   scanPages(项目根) → [{ 文件: "原型/X.html", 绝对路径 }]，和技能里 scripts/legacy/lib/core.js 的
+   scanPages(项目根) → [{ 文件: "原型/X.html", 绝对路径 }]，和技能里 scripts/lib/core.js 的
    scanProject().pages 一致（只认 原型\ 下一级的 .html，_ / . 开头跳过，按路径排序）。
    服务里再生成清单时用它代替 core.scanProject（这里不能 require 项目外的文件）。 */
 function scanPages(root) {
