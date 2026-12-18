@@ -1,4 +1,4 @@
-/* canvas-prototype 体检：1.x 的九类规则 + 2.3 / 2.4 的规则一起执行。
+/* canvas-prototype 体检：1.x 的九类规则 + 2.3.0 的规则一起执行。
    用法：node scripts/lint-2.js <项目根> [--json]      当模块用：const { 体检 } = require("./lint-2.js"); 体检(项目根) → { 报告, 退出码 }
    在九类规则（lib/lint-rules.js：死链与死路由 / 内容超出卡片 / 颜色 / 重复片段 / 组件 / 页面写法 / 清单 / 笔记 / 体积）之上追加：
      - HTML 页（原型/*.html）：分词器读源码，查套件词汇（未知的参数、插槽、数据块字段）、
@@ -6,11 +6,11 @@
      - 同名 HTML 与 .page.js 双形态冲突；项目里还剩的 .page.js 提示去 upgrade；
      - 用户改动核对（2.3）：项目根 页面改动.js 里拼页面记下的每条改动还在不在——被覆盖是错误（user.edit-lost），
        元素 / 文件找不到是警告（user.edit-missing）。
-   - 图文一致（2.4）：清单的连线和页面的跳转逐条核对（flow.arrow-without-jump / flow.jump-without-arrow 警告），
+   - 图文一致（2.3）：清单的连线和页面的跳转逐条核对（flow.arrow-without-jump / flow.jump-without-arrow 警告），
        data-go 的目标存不存在（page.data-go：不存在是错误、清单外是警告）、分支目标、跳转脚本（scripts/lib/flow-rules.js）。
    2.2 给 .page.js 做的 JSON 校验（未知字段、data-go、data-icon）是一次性的，随 .page.js 轨道在这里删除，
    由 HTML 体检接管（2.2补足清单 第 3 条）。
-   2.4 起 lint-2.js 是体检的唯一入口：九类规则直接调函数（2.0–2.3 是起子进程跑 scripts/legacy/lint-prototype.js，
+   2.3.0 起 lint-2.js 是体检的唯一入口：九类规则直接调函数（2.2 及以前是起子进程跑 scripts/legacy/lint-prototype.js，
    再把它的 JSON 并进来；legacy 目录已删）。还在用路由表的项目（没迁移）图文一致不查，九类规则按路由表查。
    错误非 0 时退出码 1；--json 输出合并后的机器可读报告。
    问题对象统一为 { 级别, 类别, 规则, 文件, 行, 列, 信息 }（个别类别带附加字段，如重复片段的 页面）：
@@ -110,7 +110,7 @@ function 体检(root) {
       (日志.值.改动 || []).forEach((条) => {
         if (!条 || 条.状态 === "已放弃") return;
         const rel = String(条.文件 || "");
-        /* 核对按页面元素做（资源/页面补丁.js 的 核对）：外壳菜单卡记下的 菜单.js 条目（2.4）这类非页面文件只做记录，不核对 */
+        /* 核对按页面元素做（资源/页面补丁.js 的 核对）：外壳菜单卡记下的 菜单.js 条目（2.3）这类非页面文件只做记录，不核对 */
         if (!/\.(html|page\.js)$/i.test(rel)) return;
         if (!(rel in 页文本)) {
           const p = path.resolve(root, rel);
@@ -129,7 +129,7 @@ function 体检(root) {
     }
   }
 
-  /* ④ 图文一致（2.4，D3）：清单的连线和页面的跳转是同一份数据——每条线在页面上有出处、每个跳转都画在图上；
+  /* ④ 图文一致（2.3，D3）：清单的连线和页面的跳转是同一份数据——每条线在页面上有出处、每个跳转都画在图上；
      外壳菜单、x-tabs 这类导航的目标、分支 / 锚 的目标解析得到吗、页面有没有引入跳转脚本也在这里查。
      还在用路由表的项目（没迁移）这里不查，九类规则按路由表查（scripts/lib/flow-rules.js） */
   let flowError = "";

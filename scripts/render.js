@@ -1,6 +1,6 @@
 /* render（2.2 第 1 版）：出一张整画布总览图，并列出画布上每张卡的快照文件，给 agent「先看图再交付」用。
    用法：node scripts/prototype-cli.js render <项目根> [--json]    （校验项目根、解析参数都在 CLI 里做）
-   做什么：布局产物旧了先重新构建（直接调 build-layout.js 的 build，2.4 起在 Node 里同步算、不开浏览器；项目里的布局引擎
+   做什么：布局产物旧了先重新构建（直接调 build-layout.js 的 build，2.3 起在 Node 里同步算、不开浏览器；项目里的布局引擎
    和模板的不是一套时不替它算，画布打开时自己算）；然后打开画布，给每张卡盖上快照图、框住全图截一张（见 lib/overview.js）。
    结果写进 快照/画布总览.jpg。
    不重新截图：快照旧了图上就是旧样子。verify 会在快照那一步顺带出这张图，平时不用单独跑 render。
@@ -26,7 +26,7 @@ async function renderProject(arg, opts) {
   let 布局 = "沿用 构建/布局.js";
   if (!fresh.fresh) {
     try {
-      require("./build-layout.js").build(root);        /* 2.4 起是同步函数，在 Node 里算，不开浏览器 */
+      require("./build-layout.js").build(root);        /* 2.3 起是同步函数，在 Node 里算，不开浏览器 */
       布局 = "已重新构建（" + fresh.原因 + "）";
     } catch (err) {
       /* 项目里的布局引擎和模板的不是一套：不替它算（画布打开时用它自己的引擎在浏览器里算），照常出图 */

@@ -641,7 +641,7 @@
     } else {
       document.title = (manifest.标题 || 'MO 画布') + ' · 模板v2.0';
       buildDrawer(manifest);
-      /* 2.4：布局只有一条路——构建渲染.js 取布局数据（产物有效就用产物，否则在浏览器里用纯函数重算）再按数据摆。
+      /* 2.3：布局只有一条路——构建渲染.js 取布局数据（产物有效就用产物，否则在浏览器里用纯函数重算）再按数据摆。
          ?rebuild=1 不用产物，一律重算（构建、对照调试用） */
       const forceBuild = /[?&]rebuild=1/.test(location.search);
       if (!forceBuild && E.renderBuilt) E.renderBuilt(manifest);

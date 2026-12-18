@@ -6,7 +6,7 @@
    选项.页面名 / 选项.图标名：两个 Set，传了才查 data-go 的目标（页名 = 页面文件名去扩展名，或清单里卡片的名称）和 data-icon 的名字。
    查的是：节点结构、未知字段、组件登记与参数、备注唯一、跳转目标、图标名。
    2.3：拼页面打开 HTML 页时用 资源/页面补丁.js 的 建模 得到同一形状的 def（节点多一个 源），保存前用它查一遍。
-   2.4（图即事实）：跳转写目标页名，由 页面清单.js 解析，路由表取消——data-go 的目标按清单查，不再按路由表。 */
+   2.3（图即事实）：跳转写目标页名，由 页面清单.js 解析，路由表取消——data-go 的目标按清单查，不再按路由表。 */
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;

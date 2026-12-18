@@ -391,7 +391,7 @@
     const cardW = card.offsetWidth, cardH = card.offsetHeight;   /* 先读：写样式会强制排版 */
     /* 角标：集合变了先摘掉多余的，再逐个摆位置（变了才写）。
        这张卡的登记表必须先放进 badgeWraps 再调 badgeWrapOf：它往 badgeWraps 里这张卡的表上登记角标，
-       事后再 set 一张别的表会把登记好的角标丢掉——角标画在画布上却不在表里，点不中（2.4 修） */
+       事后再 set 一张别的表会把登记好的角标丢掉——角标画在画布上却不在表里，点不中（2.3 修） */
     let m = badgeWraps.get(card);
     if (!m) { m = new Map(); badgeWraps.set(card, m); }
     const want = new Set((d.badges || []).map((b) => b.key));

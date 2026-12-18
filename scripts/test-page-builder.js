@@ -1,4 +1,4 @@
-/* 2.3 拼页面端到端验收（HTML 页，所见即所得）；2.4 补上拼装：
+/* 2.3 拼页面端到端验收（HTML 页，所见即所得；拼装：
    画面点选 → 改文字 / 点选外观 → 元素属性（跳转下拉）→ 套件组件参数 → 样式类 / 额外属性 / 自定义样式 / 笔记标识 → 显隐
    → 加内容（点一下加、拖进画面：容器里 / 它后面）→ 参数控件（选项按钮 / 滑块 / 开关 / 对象选项）→ 上移下移 / 复制 / 删除 / 撤销
    → 结构树拖动排序 → 新增 / 删除状态浮层
@@ -154,7 +154,7 @@ async function main() {
     const 搜后可见 = await page.locator("#palette .comp-card:visible").count(), 搜后常用 = await page.locator("#basics button:visible").count();
     await page.fill("#librarySearch", ""); await sleep(100);
     check("搜索内容或组件：只留名字对得上的", 搜后可见 === 1 && 搜后常用 === 0, 搜后可见 + " / " + 搜后常用);
-    /* 2.4：搜索是模糊匹配（资源/工作台公共.js 的 模糊匹配）——拼音首字母、多个词都要对上 */
+    /* 2.3：搜索是模糊匹配（资源/工作台公共.js 的 模糊匹配）——拼音首字母、多个词都要对上 */
     const 可见组件 = () => page.locator("#palette .comp-card:visible").evaluateAll((els) => els.map((e) => e.getAttribute("data-tag")));
     await page.fill("#librarySearch", "sjbg"); await sleep(150);
     const 拼音搜 = await 可见组件();
@@ -254,7 +254,7 @@ async function main() {
     await 按钮行().click(); await sleep(250);
     await page.click('[data-tab="advanced"]'); await sleep(250);
     check("高级里的样式类名是下拉选择", await page.evaluate(() => document.getElementById("pClass").tagName === "SELECT"));
-    /* 2.4：页面里所有下拉都走美化下拉；美化下拉自己——选项多时带筛选框（模糊匹配）、弹层里能滚动、页面滚动才关 */
+    /* 2.3：页面里所有下拉都走美化下拉；美化下拉自己——选项多时带筛选框（模糊匹配）、弹层里能滚动、页面滚动才关 */
     check("页面里的下拉都走了美化下拉（原生 select 藏在包裹层里，触发钮是它的兄弟）", await page.evaluate(() => {
       const all = Array.from(document.querySelectorAll("select"));
       return all.length >= 6 && all.every((s) => !!s._wb美化 && s.parentNode.classList.contains("wb-select") && s.parentNode.querySelector(".wb-select__btn"));
@@ -601,7 +601,7 @@ async function main() {
     await sleep(900);
     check("保存后拼页面显示「已与文件同步」、画面与文件一致", (await page.locator("#saveState").textContent()).includes("已与文件同步") && (await page.locator("#previewBadge").textContent()).includes("与文件一致"), await page.locator("#saveState").textContent() + " / " + await page.locator("#previewBadge").textContent());
 
-    /* ⑦b 2.4：组件里的内容也能点、能改——x-table 的内容在数据块里，以前只能选到 <x-table> 整个组件。
+    /* ⑦b 2.3：组件里的内容也能点、能改——x-table 的内容在数据块里，以前只能选到 <x-table> 整个组件。
        点画面里的某一格 → 选中组件、右侧「内容」里是表格编辑器、焦点落在那一格；改完画面更新；保存只动数据块里的那几行 */
     {
       const 块id = "成员数据", 数据 = 补丁.建模(盘, {}).def.数据块[块id].值, 行数 = 数据.rows.length, 键 = 数据.columns[0].key;
@@ -714,7 +714,7 @@ async function main() {
     check("同名页面被拒绝（不覆盖）", dupErr.includes("同名"), dupErr);
     await page.click("#btnCancelNew");
 
-    /* ⑪ 2.4：拼清单的页面库——目录里有、还没进 页面索引.js 的页面（AI 新生成、没跑同步）也列出来（标「未登记」），
+    /* ⑪ 2.3：拼清单的页面库——目录里有、还没进 页面索引.js 的页面（AI 新生成、没跑同步）也列出来（标「未登记」），
        搜索是模糊匹配（拼音首字母）。接口是本地服务的 GET /api/canvas/pages（按同步脚本同一套规则现扫 原型/ 和 标注/） */
     {
       const 名字 = "AI新生成的订单页", 文件 = path.join(WORK, "原型", 名字 + ".html");
@@ -898,7 +898,7 @@ async function main() {
         JSON.stringify([savedB.错误 || savedB.日志, 条]));
     }
 
-    /* ---------- 新建数据块（2.4 补）：需要 src 的组件当场配一份新内容，不用先去页面文件里手写数据块 ----------
+    /* ---------- 新建数据块（2.3 补）：需要 src 的组件当场配一份新内容，不用先去页面文件里手写数据块 ----------
        用户反馈「src 只能写已有内容，想加新内容做不到」。这一段切到 ⑨ 新建的「验收新页」（占位页：x-shell >
        x-page-head + x-card，没有数据块），从组件库拖一张数据表格进画面：自动配上一份新数据块、src 指向它；
        「参数」里 src 是下拉（已有块带简介 + ＋ 新建数据块 + 手写 #id）；新建的块保存时整段写进文件

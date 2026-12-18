@@ -5,7 +5,7 @@
    导出名和委托前一致：KNOWN_KEYS、ENTRY_KEYS、parseNote、keyToFileName、readNotes、
    buildNotesManifest，行为不变（readNotes 只收 (项目根, 页面) 两个参数，笔记根固定是
    <项目根>/笔记；要传别的笔记根直接用 资源/笔记库.js 的 readNotes / regenManifest）。
-   2.4 起在 scripts/lib/（2.0–2.3 在 scripts/legacy/lib/）。格式约定见 资源/笔记库.js 的文件头。 */
+   2.3.0 起在 scripts/lib/（之前在 scripts/legacy/lib/）。格式约定见 资源/笔记库.js 的文件头。 */
 "use strict";
 const lib = require("../../assets/template/资源/笔记库.js");
 

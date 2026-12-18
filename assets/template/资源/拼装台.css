@@ -194,7 +194,7 @@ input[type=checkbox]{width:auto;min-height:0}
 .wb-details summary{cursor:pointer;color:var(--ink-3);font-size:12.5px;font-weight:600;user-select:none;outline:none}
 .wb-details summary:hover{color:var(--brand)}
 .wb-details[open] summary{margin-bottom:6px}
-/* ============ 数据块编辑器（拼页面「内容」tab，2.4）：表格 + 列设置、列表项卡片、字段表 ============ */
+/* ============ 数据块编辑器（拼页面「内容」tab，2.3）：表格 + 列设置、列表项卡片、字段表 ============ */
 .data-grid-wrap{overflow:auto;max-height:440px;border:1px solid var(--border);border-radius:9px}
 /* 面板不宽：格子给足最小宽度，表格横向滚动；行首的序号、行尾的按钮钉在两边 */
 .data-grid{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}

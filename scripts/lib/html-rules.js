@@ -37,7 +37,7 @@ function css类名(cssText, set) {
   return set;
 }
 
-/* 整个项目算一次的上下文：图标名、令牌、已知类名（2.4 起 data-go 的目标按 页面清单.js 查，在 lint-2 的图文一致体检里） */
+/* 整个项目算一次的上下文：图标名、令牌、已知类名（2.3 起 data-go 的目标按 页面清单.js 查，在 lint-2 的图文一致体检里） */
 function 上下文(root, kit) {
   const 图标名 = new Set();
   const iconDir = path.join(root, "原型", "图标");

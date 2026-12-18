@@ -1,7 +1,7 @@
 /* 同步索引（sync-core.js）、体检规则（lint-rules.js）、线上同步、快照计划、HTML 规则共用的代码：
    扫描项目、解析页面、算指纹、读页面清单、解析令牌和路由。只用 Node 内置模块和模板里的 资源/JS对象.js。
    约定：凡「相对路径」都指相对项目根、正斜杠分隔（如 原型/X.html）。
-   2.4 起放在 scripts/lib/（2.0–2.3 在 scripts/legacy/lib/，行为不变；读 页面清单.js 不再起 node --check，见 checkManifestSyntax）。 */
+   2.3.0 起放在 scripts/lib/（之前在 scripts/legacy/lib/，行为不变；读 页面清单.js 不再起 node --check，见 checkManifestSyntax）。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");

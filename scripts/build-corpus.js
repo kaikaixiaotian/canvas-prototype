@@ -41,7 +41,7 @@ function copyEngine(root) {
 /* 极简原型页：声明尺寸（可关）、确定性内容、画布桥。
    opts.declare=false 时不写 data-page-size（测清单兜底 / 默认尺寸）；
    opts.notes=true 时带 shell / btn-new / member-list / done-dialog 等笔记锚点；
-   opts.jumps 是这一页在清单里引出的连线的目标页名（2.4 图即事实：每条线在页面上要有出处）→ 渲染成一排跳转按钮，
+   opts.jumps 是这一页在清单里引出的连线的目标页名（2.3 图即事实：每条线在页面上要有出处）→ 渲染成一排跳转按钮，
    固定在右上角、不占文档流的高度（语料页面的内容是按声明尺寸配好的，多出一行就会「内容超出卡片」）。 */
 function pageHtml(name, title, w, h, opts) {
   const o = opts || {};
@@ -98,7 +98,7 @@ ${jumps ? '<script src="组件/公共/跳转.js"></script>' : ""}
 `;
 }
 
-/* 2.4 图即事实：清单里的每条连线（箭头 = 到同框下一页；分支 = 到，数字 / 卡片名称 / 页名 / 编号都按画布的同一套解析）
+/* 2.3 图即事实：清单里的每条连线（箭头 = 到同框下一页；分支 = 到，数字 / 卡片名称 / 页名 / 编号都按画布的同一套解析）
    在出发页的源码里要有对应的 data-go。语料页面是生成的，按清单给每页补上跳转按钮：返回 Map<页名, [目标…]>，
    目标是状态卡时写成 "页名?scene=状态"。解析直接用体检那份连线表（lib/flow-rules.js），两边永远对得上 */
 function 出边(frames) {
@@ -199,7 +199,7 @@ ${script ? "<script>" + script + "</script>" : ""}
 </body>
 </html>
 `;
-      /* 示例页A 在清单里用箭头连到示例页B：页面上要有对应的跳转（2.4 起模板不再带路由表，也不用再复制模板的示例页） */
+      /* 示例页A 在清单里用箭头连到示例页B：页面上要有对应的跳转（2.3 起模板不再带路由表，也不用再复制模板的示例页） */
       write(root, "原型/示例页A.html", examplePage("示例页A", "示例页A · 首页",
         '<div data-note="member-list">成员列表 · 示例页A</div>\n<button data-note="btn-new">新建成员</button>\n<button data-go="示例页B">点击进入下一页</button>'));
       write(root, "原型/示例页B.html", examplePage("示例页B", "示例页B · 详情",
@@ -223,11 +223,11 @@ ${script ? "<script>" + script + "</script>" : ""}
     },
     done() {
       copyEngine(root);
-      /* 页面里的跳转脚本（2.4）：没带模板组件库的语料也放一份，页面引用得到 */
+      /* 页面里的跳转脚本（2.3）：没带模板组件库的语料也放一份，页面引用得到 */
       if (!fs.existsSync(path.join(root, "原型/组件/公共/跳转.js"))) {
         write(root, "原型/组件/公共/跳转.js", fs.readFileSync(path.join(TEMPLATE, "原型/组件/公共/跳转.js"), "utf8"));
       }
-      /* 2.4 起模板不带路由表：语料目录不重建、旧构建残留的 路由.js 清掉（留着会被体检当成死路由） */
+      /* 2.3 起模板不带路由表：语料目录不重建、旧构建残留的 路由.js 清掉（留着会被体检当成死路由） */
       try { fs.unlinkSync(path.join(root, "原型/组件/公共/路由.js")); } catch (err) { /* 本来就没有 */ }
       /* 笔记编辑器换 Milkdown 后模板不再带 cherry（约 3.1MB，无代码加载）：旧构建残留的整目录清掉 */
       fs.rmSync(path.join(root, "资源/编辑器/cherry"), { recursive: true, force: true });
@@ -235,7 +235,7 @@ ${script ? "<script>" + script + "</script>" : ""}
          声明页壳按老顺序加载它，没有这个文件浏览器会报一条 404 */
       if (frames.some((f) => (f.页面 || []).some((p) => /\.page\.js$/i.test(String(p.文件 || ""))))) {
         write(root, "原型/组件/公共/路由.js",
-          "/* 黄金语料的路由表（build-corpus.js 生成，勿手改）：模拟没升级的存量项目；2.4 起跳转写页名、不用它 */\nwindow.路由 = {};\n");
+          "/* 黄金语料的路由表（build-corpus.js 生成，勿手改）：模拟没升级的存量项目；2.3 起跳转写页名、不用它 */\nwindow.路由 = {};\n");
       }
       const jumps = 出边(frames);
       pages.forEach((p) => write(root, "原型/" + p.file + ".html",

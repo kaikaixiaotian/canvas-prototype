@@ -319,7 +319,7 @@ async function main() {
     check("导出文件断网打开：全程没有网络请求、没有页面错误", netRequests.length === 0 && viewErrors.length === 0,
       JSON.stringify({ netRequests, viewErrors }));
 
-    /* 2.4（图即事实）：跳转写目标页名，跳转.js 按 页面清单.js 把页名换成地址——页面单独打开（http 和 file:// 双击）都点得到 */
+    /* 2.3（图即事实）：跳转写目标页名，跳转.js 按 页面清单.js 把页名换成地址——页面单独打开（http 和 file:// 双击）都点得到 */
     const 单页 = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     单页.on("pageerror", (e) => errors.push("单页：" + String(e).slice(0, 160)));
     单页.on("console", (m) => { if (m.type() === "error") errors.push("单页：" + m.text().slice(0, 160)); });

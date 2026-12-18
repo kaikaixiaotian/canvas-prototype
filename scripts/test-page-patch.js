@@ -556,7 +556,7 @@ check("转发：CLI new-page 的骨架和拼页面新建用的是同一份", 模
   check("存量页面 " + 页们.length + " 个：改一段文字只动那几个字、预览标记不破坏结构（" + 一致 + " 个通过，" + 结构坏 + " 个本来就有结构问题）", 失败.length === 0, 失败.slice(0, 4).join("；"));
 }
 
-/* ———— 2.4 数据块（x-table 这类组件的内容）———— */
+/* ———— 2.3 数据块（x-table 这类组件的内容）———— */
 (function 数据块用例() {
   const 块 = (体) => '<!doctype html>\n<html>\n<body>\n  <x-table src="#t"></x-table>\n  <script type="application/json" id="t">\n' + 体 + '</script>\n  <script type="application/json" id="坏">\n  { 不是 json\n  </script>\n</body>\n</html>\n';
   const 多行 = "  {\n    \"columns\": [\n      { \"title\": \"姓名\", \"key\": \"name\" },\n      { \"title\": \"状态\", \"key\": \"state\" }\n    ],\n    \"rows\": [\n      { \"name\": \"张三\", \"state\": \"<span class=\\\"tag\\\">待审</span>\" },\n      { \"name\": \"李四\", \"state\": \"\" }\n    ]\n  }\n  ";
@@ -626,7 +626,7 @@ check("转发：CLI new-page 的骨架和拼页面新建用的是同一份", 模
   const 回 = 补丁.建模(out6.文本, {}).def.数据块;
   check("模板示例首页的数据块：改一个列标题后，文件里只有那一处变了，写法一字不差", out6.ok && out6.文本 === 存量.replace('"title": "成员", "key": "name"', '"title": "成员（改）", "key": "name"') && JSON.stringify(回.成员数据.值) === JSON.stringify(d6.数据块.成员数据.值), (中间差异(存量, out6.文本).前) + "：" + 中间差异(存量, out6.文本).旧 + " → " + 中间差异(存量, out6.文本).新);
 
-  /* ———— 拼页面新建的数据块（2.4 补）：差异出「数据块新增」，整段 <script> 写进文件；落点、缩进、幂等、字节核对 ———— */
+  /* ———— 拼页面新建的数据块（2.3 补）：差异出「数据块新增」，整段 <script> 写进文件；落点、缩进、幂等、字节核对 ———— */
   {
     const m7 = 补丁.建模(存量, {}), d7 = clone(m7.def);
     d7.数据块["新表"] = { 值: { columns: [ { title: "名称", key: "name" }, { title: "状态", key: "state" } ], rows: [ { name: "张三", state: "" } ] } };

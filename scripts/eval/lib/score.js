@@ -1,7 +1,7 @@
 /* 给一个做好的项目按用例的「验收」打分。评测脚本不跑 agent，只看产物；读的都是文件本身，不执行项目里的 JS：
    - 构建/布局.js：头注释后面是纯 JSON（window.画布构建 = {…};），有卡片、流程框、连线——流程结构从这里看，
      所以 .page.js 的项目和 HTML 的项目同一套打法（第 2 步比两种格式时用例不用改）。
-     版本 2 的产物（2.4 起）流程框、箭头是纯数据；2.3 以前存的是 outerHTML，两种都认；
+     版本 2 的产物（2.3.0 起）流程框、箭头是纯数据；更早存的是 outerHTML，两种都认；
    - 快照/实测尺寸.json：内容有没有超出卡片；
    - 页面文件：.page.js 里的字符串、HTML 的正文和属性 → 「图文一致」（需求里点到的东西页面上有没有）；图标名另取（pageIcons）；
    - 标注文件：数据块里的文字 → 标注质量（色带条数、有没有提到需求里的规则、有没有把模板机制当需求写）；
@@ -134,7 +134,7 @@ function rectOf(html) {
   for (const p of s.matchAll(/(?:^|;)\s*([a-z-]+):\s*(-?[\d.]+)px/g)) rect[p[1]] = Number(p[2]);
   return ["left", "top", "width", "height"].every((k) => rect[k] !== undefined) ? rect : null;
 }
-/* 流程框 → { 名称, rect }。版本 2 的产物（2.4 起）直接是数据：title、left / top / width / height；
+/* 流程框 → { 名称, rect }。版本 2 的产物（2.3 起）直接是数据：title、left / top / width / height；
    2.3 以前的产物存的是 outerHTML（html），从 style 和标题 div 里取。矩形取不到返回 null（调用方过滤掉） */
 function frameOf(f) {
   if (f && typeof f.left === "number" && typeof f.top === "number" && typeof f.width === "number" && typeof f.height === "number") {

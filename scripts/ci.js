@@ -36,9 +36,9 @@ function main() {
   for (const p of projects) {
     run("2.0 体检 " + p, path.join(HERE, "lint-2.js"), [path.join(CORPUS, p)]);
   }
-  run("九类体检规则探针（死链 / 超卡 / 颜色 / 重复片段 / 组件 / 页面写法 / 清单 / 笔记 / 体积，2.4）", path.join(HERE, "test-lint-rules.js"), []);
+  run("九类体检规则探针（死链 / 超卡 / 颜色 / 重复片段 / 组件 / 页面写法 / 清单 / 笔记 / 体积，2.3）", path.join(HERE, "test-lint-rules.js"), []);
   run("§4.2 规则测试（排版 / 连线 / 箭头文字）", path.join(HERE, "test-layout-rules.js"), []);
-  run("P1 布局单路径自检（产物 / 浏览器重算 / DOM 一致，2.4）", path.join(HERE, "test-renderer.js"), []);
+  run("P1 布局单路径自检（产物 / 浏览器重算 / DOM 一致，2.3）", path.join(HERE, "test-renderer.js"), []);
   run("笔记渲染器无回归与新语法（T0，笔记区重构）", path.join(HERE, "test-notes-syntax.js"), []);
   run("笔记编辑器内核往返（T1 / T2，笔记区重构）", path.join(HERE, "test-notes-roundtrip.js"), [runOut("test-notes-roundtrip-ci")]);
   run("笔记里嵌入页面：带笔记导出的单文件断网可开、弹窗状态可见（笔记区重构）", path.join(HERE, "test-notes-embed.js"), []);
@@ -50,16 +50,16 @@ function main() {
   run("P3 写路径安全 spike", path.join(HERE, "spike-write-path.js"), [runOut("spike-write-path-ci")]);
   run("线上同步：笔记三方合并 / 站点文件 / 部署包 / 线上模式起服务", path.join(HERE, "test-notes-merge.js"), [runOut("test-notes-merge-ci")]);
   run("P3 拼装台端到端验收", path.join(HERE, "test-editor.js"), [runOut("test-editor-ci")]);
-  run("页面补丁单元验收（建模 / 最小编辑 / 结构改动 / 预览 / 改动日志核对，2.3–2.4）", path.join(HERE, "test-page-patch.js"), []);
-  run("图文一致与 3 号迁移验收（线 ↔ 跳转 / 自动流转 / 状态 / 路由表换页名，2.4）", path.join(HERE, "test-flow-rules.js"), [runOut("test-flow-rules-ci")]);
-  run("P3 拼页面端到端验收（HTML 轨道：轻改 + 拼装 + 保存 + 改动日志，2.3–2.4）", path.join(HERE, "test-page-builder.js"), [runOut("test-page-builder-ci")]);
+  run("页面补丁单元验收（建模 / 最小编辑 / 结构改动 / 预览 / 改动日志核对，2.3）", path.join(HERE, "test-page-patch.js"), []);
+  run("图文一致与 3 号迁移验收（线 ↔ 跳转 / 自动流转 / 状态 / 路由表换页名，2.3）", path.join(HERE, "test-flow-rules.js"), [runOut("test-flow-rules-ci")]);
+  run("P3 拼页面端到端验收（HTML 轨道：轻改 + 拼装 + 保存 + 改动日志，2.3）", path.join(HERE, "test-page-builder.js"), [runOut("test-page-builder-ci")]);
   run("P4 CLI 端到端验收", path.join(HERE, "test-cli.js"), [runOut("test-cli-ci")]);
-  run("骨架先行验收（plan 出骨架 / 重跑 / 改方案 / 浏览器点去向，2.4）", path.join(HERE, "test-plan.js"), [runOut("test-plan-ci")]);
+  run("骨架先行验收（plan 出骨架 / 重跑 / 改方案 / 浏览器点去向，2.3）", path.join(HERE, "test-plan.js"), [runOut("test-plan-ci")]);
   run("upgrade 与迁移验收（2.2 / 2.3）", path.join(HERE, "test-upgrade.js"), [runOut("test-upgrade-ci")]);
   run("套件目录与元数据同步（build-kit-docs --check，2.3）", path.join(HERE, "build-kit-docs.js"), ["--check"]);
-  run("骨架方案文档同步（build-plan-docs --check，2.4）", path.join(HERE, "build-plan-docs.js"), ["--check"]);
+  run("骨架方案文档同步（build-plan-docs --check，2.3）", path.join(HERE, "build-plan-docs.js"), ["--check"]);
   run("套件浏览器验收（19 个组件，2.3）", path.join(HERE, "test-kit.js"), []);
-  run("表格选框验收（预览里的悬停 / 选中框不被滚动容器裁掉，2.4 补）", path.join(HERE, "test-table-frame.js"), []);
+  run("表格选框验收（预览里的悬停 / 选中框不被滚动容器裁掉，2.3 补）", path.join(HERE, "test-table-frame.js"), []);
   run("声明页转 HTML 与 2 号迁移验收（截图逐字节相同，2.3）", path.join(HERE, "test-migrate.js"), []);
   run("2.0 模板验收", path.join(HERE, "test-template.js"), []);
   run("文档与脚本里的路径引用检查（2.2）", path.join(HERE, "check-refs.js"), []);

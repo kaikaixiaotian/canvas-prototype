@@ -1,4 +1,4 @@
-/* canvas-prototype agent CLI（2.0 P4 建立，2.2 补齐，2.3 页面换成 HTML，2.4 图即事实 + 骨架先行）：小改动直达命令 + 统一 verify。
+/* canvas-prototype agent CLI（2.0 P4 建立，2.2 补齐，2.3 页面换成 HTML、图即事实、骨架先行）：小改动直达命令 + 统一 verify。
    用法：node scripts/prototype-cli.js <命令> ...；帮助：... help
    命令：
      new <目录> [--title 标题] [--name 画布标题] [--export-name 文件名前缀] [--keep-examples] [--no-sync]
@@ -285,7 +285,7 @@ function commandNew(argv) {
     fs.rmSync(path.join(dest, "笔记"), { recursive: true, force: true });   /* 模板示例笔记与附件随示例页一起清掉 */
     fs.mkdirSync(path.join(dest, "笔记"), { recursive: true });
     /* 2.3：新项目自带中性的外壳菜单（原型/组件/公共/菜单.js，按标题生成，不是示例的那两项）和一页占位首页。
-       2.4 起跳转写目标页名、由 页面清单.js 解析（原型/组件/公共/跳转.js 随模板带进来），不再生成路由表 */
+       2.3 起跳转写目标页名、由 页面清单.js 解析（原型/组件/公共/跳转.js 随模板带进来），不再生成路由表 */
     const wMenu = writeAtomic(path.join(dest, "原型/组件/公共/菜单.js"), pageTemplate.菜单文件(title));
     if (!wMenu.ok) throw new Error("菜单文件写入失败：" + wMenu.error);
     const wHome = writeAtomic(path.join(dest, "原型/首页.html"), pageTemplate.首页(title));
@@ -667,7 +667,7 @@ function commandEditPage(argv) {
     } else if (has(flags, "branch-text") && !flags["clear-branch"]) {
       throw new Error("--branch-text 需与 --branch-to 一起使用");
     }
-    /* 2.4 图即事实：系统自动的流转（提交后进完成态这类）标成 自动，画布上画虚线、体检不要求页面上有跳转。
+    /* 2.3 图即事实：系统自动的流转（提交后进完成态这类）标成 自动，画布上画虚线、体检不要求页面上有跳转。
        --auto 管箭头那条线；--branch-auto 配 --branch-to 管那一条分支，单独写管这一页的全部分支 */
     const 自动 = optBool(flags, "auto");
     if (自动 === null) delete p.自动; else if (自动 !== undefined) p.自动 = 自动;
@@ -729,7 +729,7 @@ function commandChanges(argv) {
   return 0;
 }
 
-/* ---------- plan：骨架先行（2.4，预设 D4）----------
+/* ---------- plan：骨架先行（2.3，预设 D4）----------
    plan <项目根> --from 方案.json [--dry-run] [--no-sync] [--json]
    按流程方案出骨架：清单 + 每页的灰盒（意图、内容块、去向按钮）+「待确认」红色标注，写法见 references/骨架方案.md。
    目标目录还不是项目（没有 index.html / 页面清单.js）时先按 new 建一个再出骨架：new 自带的那页占位首页删掉，
@@ -885,7 +885,7 @@ function makeStepRunner(steps, root, quiet) {
   };
 }
 
-/* verify：同步索引 → 体检 → 构建布局（2.4 起在 Node 里算，不用浏览器）→ 增量快照（顺带整画布总览图、页面脚本报错） */
+/* verify：同步索引 → 体检 → 构建布局（2.3 起在 Node 里算，不用浏览器）→ 增量快照（顺带整画布总览图、页面脚本报错） */
 async function verifyProject(root, flags) {
   const started = Date.now();
   const steps = [];
@@ -924,7 +924,7 @@ async function verifyProject(root, flags) {
     failed = !step.ok;
   }
 
-  /* 3 构建布局（2.4 起在 Node 里直接调纯函数算，不用浏览器，缺 Playwright 照样构建）：清单、页面索引、引擎文件都没变就沿用产物。
+  /* 3 构建布局（2.3 起在 Node 里直接调纯函数算，不用浏览器，缺 Playwright 照样构建）：清单、页面索引、引擎文件都没变就沿用产物。
      项目里的布局引擎和模板的不是一套（旧版、或被人改过）时不算失败：跳过并提醒先跑 upgrade，画布打开时用它自己的引擎在浏览器里算 */
   if (failed) giveUp("构建布局");
   else if (flags["no-build"]) skipStep("构建布局", "--no-build");
@@ -1050,7 +1050,7 @@ const HELP = `canvas-prototype CLI
       列出拼页面记下的用户改动（项目根 页面改动.js；改这些页面时要保留，verify 逐条核对，被覆盖报 user.edit-lost）；
       --drop 把某几条标成已放弃（用户确认这条改动不要了才用），并同步页面索引
 
-从讨论到页面（2.4）：
+从讨论到页面（2.3）：
   plan <根> --from 方案.json [--dry-run] [--no-sync] [--json]
       骨架先行：按流程方案出骨架——清单 + 每页的灰盒（意图、内容块、去向按钮）+「待确认」红色标注；目录还不是项目就先建。
       先让用户在画布上确认流程，改流程 = 改方案再跑一次（只动还是骨架的页面，填过内容的不动），确认后再逐页填。
@@ -1061,7 +1061,7 @@ const HELP = `canvas-prototype CLI
 
 流程框：--frame 写的框不存在会自动建；--new-frame 要求必须不存在；不写框名时，项目里只有一个流程框就放进去，
         没有框或有多个框会报错。批量建页每条都加 --no-sync，最后一次 verify 会同步。
-跳转（2.4）：页面里只写目标页名（data-go="页面名"，进某个状态再加 data-params="scene=状态名"），由 原型/组件/公共/跳转.js
+跳转（2.3）：页面里只写目标页名（data-go="页面名"，进某个状态再加 data-params="scene=状态名"），由 原型/组件/公共/跳转.js
         按 页面清单.js 换成地址，不再有路由表；清单里的每条箭头 / 分支在页面上要有对应的跳转，体检会核对。
 
 帮助：node scripts/prototype-cli.js help

@@ -131,7 +131,7 @@ function copyTree(src, dst, skip) {
    成品是 2.2 存的，页面还是 .page.js：盖完依次跑 2 号、3 号迁移，和存量项目 upgrade 之后一样是 HTML、跳转写目标页名
    （渲染结果不变，见 test-migrate；3 号迁移见 test-flow-rules）；opts.迁移 === false 时不跑（转换前后对比的测试要留着 .page.js）。
    new 带的占位首页没被成品登记就删掉，不留一张画布不显示的页；new 带的默认外壳菜单指着它，成品没带 菜单.js 的换成指到成品第一页的一条
-   （同 plan 给新项目的默认；留着就是死目标，2.4 体检按 page.data-go 报错）。
+   （同 plan 给新项目的默认；留着就是死目标，2.3 体检按 page.data-go 报错）。
    模板示例页留下的 快照/、构建/ 不留着，verify 按这个项目重新生成。
    dest 得是还没建的目录：每次跑评测进一个新建的工作目录，不删旧的东西 */
 async function materialize(layers, dest, opts) {

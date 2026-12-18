@@ -178,7 +178,7 @@
         path: m.path,
         pathStroke: pathEl ? cssColor(pathEl.getAttribute('stroke')) : '',
         dashed: m.dashed,
-        /* 自动流转（2.4）：清单里写了 自动 的箭头 / 分支，画成虚线 */
+        /* 自动流转（2.3）：清单里写了 自动 的箭头 / 分支，画成虚线 */
         auto: !!m.auto,
         dots: m.marks.map((mk) => ({
           x: mk.x, y: mk.y, r: mk.r, kind: mk.kind,

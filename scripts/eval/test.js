@@ -58,7 +58,7 @@ const BUILT = {
     { from: "1-2.2", to: "1-1", text: "驳回", main: false },
   ],
 };
-/* 同一份布局写成版本 2 的产物（2.4 起：流程框、箭头是纯数据，不再是 outerHTML）——读出来的流程模型要一模一样 */
+/* 同一份布局写成版本 2 的产物（2.3 起：流程框、箭头是纯数据，不再是 outerHTML）——读出来的流程模型要一模一样 */
 const BUILT2 = {
   版本: 2,
   cards: BUILT.cards,
@@ -77,7 +77,7 @@ const BUILT2 = {
 
 function testModel() {
   const m = score.modelOf(BUILT);
-  check("版本 2 的产物（流程框、箭头是纯数据，2.4 起）读出的流程模型，和以前存 outerHTML 的产物一模一样", eq(score.modelOf(BUILT2), m));
+  check("版本 2 的产物（流程框、箭头是纯数据，2.3 起）读出的流程模型，和以前存 outerHTML 的产物一模一样", eq(score.modelOf(BUILT2), m));
   check("流程框按从上到下、从左到右排", eq(m.流程框.map((f) => f.名称), ["移动端", "采购申请流程"]), m.流程框.map((f) => f.名称));
   const main = m.流程框.find((f) => f.名称 === "采购申请流程");
   check("框内页面按画布编号排（= 清单顺序），不按纵坐标",

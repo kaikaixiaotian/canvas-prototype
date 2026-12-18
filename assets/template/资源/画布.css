@@ -262,7 +262,7 @@
   .arrow-line.is-fallback {
     stroke-dasharray: 6 6;
   }
-  /* 自动流转（2.4）：清单里写了 自动: true 的箭头 / 分支——系统自己走的，不是用户点出来的 */
+  /* 自动流转（2.3）：清单里写了 自动: true 的箭头 / 分支——系统自己走的，不是用户点出来的 */
   .arrow-line.is-auto {
     stroke-dasharray: 8 6;
   }

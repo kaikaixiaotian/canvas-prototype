@@ -1,4 +1,4 @@
-/* 布局单路径自检（2.4，预设 D7）：构建期产物、浏览器重算、画出来的 DOM，三者一致。
+/* 布局单路径自检（2.3，预设 D7）：构建期产物、浏览器重算、画出来的 DOM，三者一致。
    用法：node scripts/test-renderer.js [--only rules,large-84,deep-tree,notes-demo]
    前置：语料已切当前引擎（build-corpus.js），且已对项目跑过 build-layout.js（ci.js 先跑）。
    2.3 以前叫「三对照」：只读渲染（贴产物的 outerHTML）和 1.x 现算是两套代码，靠对照证明画出来的一样。

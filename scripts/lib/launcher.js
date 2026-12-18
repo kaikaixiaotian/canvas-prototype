@@ -18,7 +18,7 @@
    - 模板目录（assets/template）也生成：文件名按文件夹名（template → template.vbs）。
      模板复制进新项目后名字会不对，由文档约定复制时不带启动器；同步脚本发现
      「我们生成的、文件名和当前文件夹名不一致」的启动器时照旧给提示。
-   2.4 起在 scripts/lib/（2.0–2.3 在 scripts/legacy/lib/），生成的启动器文本一字不变。 */
+   2.3.0 起在 scripts/lib/（之前在 scripts/legacy/lib/），生成的启动器文本一字不变。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");

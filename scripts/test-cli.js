@@ -71,7 +71,7 @@ function main() {
     /技能:\s*"2\./.test(fs.readFileSync(path.join(project, "引擎版本.js"), "utf8")) &&
     JSON.stringify(upgradeLib.readStamp(project).迁移) === JSON.stringify(upgradeLib.allMigrationIds()),
     fs.existsSync(path.join(project, "引擎版本.js")) ? fs.readFileSync(path.join(project, "引擎版本.js"), "utf8") : "没有 引擎版本.js");
-  /* 2.4：跳转只写目标页名、由 页面清单.js 解析——新项目不再有路由表，带进来的是 组件/公共/跳转.js */
+  /* 2.3：跳转只写目标页名、由 页面清单.js 解析——新项目不再有路由表，带进来的是 组件/公共/跳转.js */
   check("new 的项目带 跳转.js（跳转写目标页名、按 页面清单.js 解析），不再有路由表",
     fs.existsSync(path.join(project, "原型/组件/公共/跳转.js")) && !fs.existsSync(path.join(project, "原型/组件/公共/路由.js")),
     fs.readdirSync(path.join(project, "原型/组件/公共")).join(","));

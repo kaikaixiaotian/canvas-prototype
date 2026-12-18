@@ -7,7 +7,7 @@
      const { composeOverview, composeInPage } = require("./lib/overview.js");
      const r = await composeOverview(browser, origin, root);            // 自己开一个标签页 → { 文件, 宽, 高, 缩放, 卡, 缺快照 }
      const r = await composeInPage(page, origin, root);                 // 用一个已经打开的标签页
-   出图的那一步是谁（2.4 起构建布局不开浏览器了，图只在这里出）：verify 里由「增量快照」那一步出——capture-snapshots.js 带 --overview，
+   出图的那一步是谁（2.3 起构建布局不开浏览器了，图只在这里出）：verify 里由「增量快照」那一步出——capture-snapshots.js 带 --overview，
    快照不用重截而图比布局产物旧（或还没有）时它也开一次浏览器只为出图；render 命令单独出。 */
 "use strict";
 const fs = require("fs");

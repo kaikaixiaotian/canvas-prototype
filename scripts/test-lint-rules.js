@@ -1,4 +1,4 @@
-/* 九类体检规则探针（2.4，scripts/legacy 搬进 scripts/lib 之后给这些规则补的第一道单元回归）：
+/* 九类体检规则探针（2.3，scripts/legacy 搬进 scripts/lib 之后给这些规则补的第一道单元回归）：
    node scripts/test-lint-rules.js
    每类规则各造一个带问题的小项目（out/test-lint-rules-<pid>/），直接调 lib/lint-rules.js 的 体检()，
    核对该报的都报了（级别、类别、文件、行）、不该报的没报；最后过一遍 lint-2.js 的 体检()（合并后的报告和退出码）。
