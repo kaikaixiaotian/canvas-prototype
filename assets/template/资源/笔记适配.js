@@ -545,6 +545,24 @@
       if (地址) 框.src = 地址;
       else 框.setAttribute("data-off", "");
       框.className = "note-embed-frame";
+      // 页面嵌入：iframe 按页面自己的尺寸铺开（页面照桌面宽度排版），整体缩小到笔记
+      // 宽度里——整页连居中的弹窗都在块里看得见。比例是定值：面板宽 400 画布坐标、
+      // 正文宽约 365，1440 宽的页缩到 0.24 正好放下；窄页放大一档
+      let 台 = null;
+      if (node.attrs.kind === "page" && 地址) {
+        const 尺寸 = typeof 选项.嵌入尺寸 === "function" ? 选项.嵌入尺寸(node) : null;
+        const 宽 = 尺寸 && 尺寸.宽 > 0 ? 尺寸.宽 : 1440;
+        const 高 = 尺寸 && 尺寸.高 > 0 ? 尺寸.高 : 900;
+        const 缩放 = 宽 >= 1000 ? 0.24 : 0.5;
+        框.style.width = 宽 + "px";
+        框.style.height = 高 + "px";
+        框.style.transformOrigin = "0 0";
+        框.style.transform = "scale(" + 缩放 + ")";
+        台 = document.createElement("div");
+        台.className = "note-embed-scale";
+        台.style.height = Math.round(高 * 缩放) + "px";
+        台.appendChild(框);
+      }
       dom.appendChild(条);
       if (!地址 && typeof 选项.嵌入不可用文本 === "function") {
         const 说明 = document.createElement("div");
@@ -552,7 +570,7 @@
         说明.textContent = String(选项.嵌入不可用文本(node) || "");
         dom.appendChild(说明);
       }
-      dom.appendChild(框);
+      dom.appendChild(台 || 框);
       // 悬停右上角「删除」：节点视图的删除动作经 选项.嵌入删除 交界面层
       // （笔记编辑器.js，dispatch 由它做）；没给回调就不出现（只读 / 测试页）
       if (typeof 选项.嵌入删除 === "function") {

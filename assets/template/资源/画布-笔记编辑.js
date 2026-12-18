@@ -173,6 +173,7 @@
         变更: onEditorChange,
         可编辑: canEdit,
         嵌入地址: 嵌入地址,
+        嵌入尺寸: 嵌入尺寸,
         图片地址: 解析地址,
         提示: 状态,
         粘贴: 粘贴,
@@ -202,6 +203,14 @@
     if (!m) return '';
     const 页面 = (索引 && 索引.页面) || {};
     return Object.prototype.hasOwnProperty.call(页面, m[1]) ? s : '';
+  }
+  /* 页面嵌入块的页面尺寸（笔记里把整页缩小显示用）：取页面索引里的宽、高，取不到给 1440×900 */
+  function 嵌入尺寸(node) {
+    const s = String((node && node.attrs && node.attrs.value) || '').trim();
+    const m = s.match(/^([^?#]+)/);
+    const 页面 = (window.页面索引 && window.页面索引.页面) || {};
+    const 条 = m && Object.prototype.hasOwnProperty.call(页面, m[1]) ? 页面[m[1]] : null;
+    return { 宽: 条 && 条.宽 > 0 ? 条.宽 : 1440, 高: 条 && 条.高 > 0 ? 条.高 : 900 };
   }
   /* 进面板（或换层）：编辑器就位后整篇设值。异步装载用序号防串台 */
   async function 装载编辑器() {

@@ -87,7 +87,7 @@
       https / mailto / #锚点 / _附件/），不过就不调命令、经 选项.提示 说一句。
       文档模型不受影响——白名单外的地址照旧按适配层的规则画成不可点的文字。
    ▍粘贴（对等原 Cherry 封装，约定第 4 节）：图片文件 → 选项.粘贴 交调用方上传
-   成附件并以 ![](_附件/…) 插回；.html 文件、以 < 开头的纯文本 → 片段块；
+   成附件并以 ![](_附件/…) 插回；.html 文件、以 < 开头的纯文本 → 片段块；整段正好是一个 ```x-page / ```x-html 围栏块的纯文本 → 嵌入块；
    网页 / Word 的富文本只剩纯文字（编辑器自己复制的内容除外——ProseMirror
    在自己的剪贴板 HTML 里带 data-pm-slice 标记，照常解析，笔记内复制粘贴
    保留格式）。拦截经 editorViewOptionsCtx 的 handlePaste 做（ProseMirror 的
@@ -640,6 +640,22 @@
         event.preventDefault();
         分发({ 片段: 修剪, 图片: [] });
         return true;
+      }
+      /* 整段正好是一个 ```x-page / ```x-html 围栏块（从别处复制来的正确写法）：解析成
+         嵌入块原样插进文档，不当普通文字插。页面嵌入没有插入菜单项，粘贴和手写源码
+         是它的入口（方案 5.9，2026-12-18 收窄）。只认「整段就是一个块」——混在长文里
+         的围栏照常走下面的纯文字路径 */
+      if (/^```x-(page|html)[ \t]*\n[\s\S]*\n?```$/.test(修剪) && 编辑器ctx) {
+        const 解析 = 编辑器ctx.get(MK.core.parserCtx)(修剪);
+        const 块 = 解析 && 解析.firstChild;
+        if (块) {
+          event.preventDefault();
+          规范落点(view);
+          const M = MK.pm.model;
+          const 空段 = view.state.schema.nodes.paragraph.create(null, null);
+          view.dispatch(view.state.tr.replaceSelection(new M.Slice(M.Fragment.fromArray([块, 空段]), 0, 1)).scrollIntoView());
+          return true;
+        }
       }
       /* 网页 / Word 的富文本只剩纯文字。编辑器自己复制的内容带 data-pm-slice
          标记（ProseMirror 写进自己剪贴板 HTML 的），照常解析——笔记内复制粘贴

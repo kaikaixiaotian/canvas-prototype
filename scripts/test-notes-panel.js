@@ -14,6 +14,8 @@
         入口浮在面板之上、点得到。
      4. 1024 窄视口：取景后页卡和面板仍在视口里。
      5. 隔离：点 / 拖面板不动画布、面板不关、选中不变；滚轮在面板上滚面板内容，不缩放画布。
+     6. 页面嵌入块：把 ```x-page 块的源码整段粘贴进笔记，渲染成嵌入块（地址只认项目里的
+        页面）并自动保存、源码原样写回——页面嵌入没有插入菜单项，粘贴 / 手写源码是它的入口。
    产出：out/test-notes-panel/ 里四张整屏截图——1440×900 下双击打开、缩放按钮放大后、
    缩小后各一张（面板应该跟着页卡一起变大变小、始终等高），1024 窄视口一张。
    前置：没装 Playwright 时按 scripts/lib/playwright-avail.js 的约定提示并跳过；
@@ -308,6 +310,54 @@ async function main() {
       } else {
         console.log("注：这一层内容没长过面板体（不可滚），滚动本身由 test-notes-edit.js 用例 25 覆盖，这里只断了不缩放画布和 isPanelTarget。");
       }
+    }
+
+    /* ===== 5. 页面嵌入块：整段粘贴 ```x-page 块的源码 → 渲染成嵌入块并自动保存 ===== */
+    {
+      await 关面板();
+      await 摆画布(0.5);
+      await 打开面板();
+      const 前 = await page.evaluate(() => document.querySelectorAll("#notePanel .note-embed-page iframe").length);
+      /* 光标落到正文末尾，另起一段再粘（粘在最后一个块后面） */
+      await page.evaluate(() => {
+        const root = document.querySelector("#notePanel .note-prose");
+        root.focus();
+        const sel = window.getSelection();
+        sel.selectAllChildren(root);
+        sel.collapseToEnd();
+      });
+      await sleep(200);
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      const 源码 = "```x-page\n原型/N-状态页.html?scene=done\n```";
+      /* 合成一次粘贴事件（剪贴板里只有纯文本）。dispatchEvent 返回 false = 事件被
+         preventDefault 了 = 编辑器接管了这次粘贴；true = 没人接管、走内核默认 */
+      const 受理 = await page.evaluate((文本) => {
+        const root = document.querySelector("#notePanel .note-prose");
+        const dt = new DataTransfer();
+        dt.setData("text/plain", 文本);
+        return root.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, 源码);
+      await sleep(1500);
+      const 后 = await page.evaluate(() => Array.from(document.querySelectorAll("#notePanel .note-embed-page iframe")).map((f) => ({
+        src: f.getAttribute("src"), 框宽: f.offsetWidth, 台高: f.parentElement.classList.contains("note-embed-scale") ? f.parentElement.offsetHeight : 0,
+      })));
+      check("5 粘贴 ```x-page 块的源码 → 编辑器接管、渲染成嵌入块（多了一块）", 受理 === false && 后.length === 前 + 1, JSON.stringify({ 受理, 前, 后 }));
+      check("5 嵌入块的地址是项目里的页面（带状态）", 后.length === 前 + 1 && /N-状态页\.html\?scene=done/.test(后[后.length - 1].src || ""), JSON.stringify(后));
+      check("5 整页缩小显示：iframe 按页面尺寸铺开（1440 宽），外框高 = 页面高 × 0.24（216）",
+        后.length === 前 + 1 && 后[后.length - 1].框宽 === 1440 && 后[后.length - 1].台高 === 216, JSON.stringify(后));
+      const 盘 = await new Promise((resolve) => {
+        const t0 = Date.now();
+        (function 等() {
+          let t = "";
+          try { t = fs.readFileSync(path.join(WORK, "笔记/N-首页/页面.md"), "utf8"); } catch (err) { /* 还没写 */ }
+          if (t.indexOf("N-状态页.html?scene=done") !== -1) return resolve(t);
+          if (Date.now() - t0 > 15000) return resolve("");
+          setTimeout(等, 150);
+        })();
+      });
+      check("5 粘贴的块自动保存，源码原样写回（围栏 + 地址一行）", 盘.indexOf(源码) !== -1, 盘.slice(-200));
+      await page.screenshot({ path: path.join(WORK, "嵌入块-粘贴后.png") });
     }
 
     check("全程没有未捕获的错误", errors.length === 0, errors.slice(0, 5).join(" | "));
