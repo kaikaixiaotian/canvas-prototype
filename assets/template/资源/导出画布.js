@@ -766,7 +766,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 .enote-body .note-md { font-size: 16px; line-height: 1.7; color: #1f1f1f; word-break: break-word; }
 .enote-body .note-md > :first-child { margin-top: 0; }
 .enote-body .note-md > :last-child { margin-bottom: 0; }
-/* ===== 段级结构（约定 12.1）：渲染结果可能给每个块级单元套一层
+/* ===== 块级结构：渲染结果给每个块级单元套一层
    <div class="note-block" data-u="序号" data-type="p|h|quote|table|code|frag|hr|list">，
    列表项里内容套 <div class="note-li-body">。两种结构都要成立：
    · 无滚动的块（p / h / quote / hr / frag）：.note-block 自身无边距、无内边距，

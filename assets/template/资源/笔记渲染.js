@@ -1,6 +1,7 @@
 /* ═══════════════════════════════════════════════════════════
-   笔记渲染：笔记区（画布-笔记.js）、就地编辑（画布-笔记编辑.js，约定第 12 节
-   段级编辑）和导出（E）共用的 Markdown → HTML 渲染器。
+   笔记渲染：只读渲染器——笔记区只读装载（画布-笔记.js：file://、没有鼠标、
+   编辑器不可用时的退路）、编辑器只读态的对照和导出（E）共用。编辑态是 Milkdown
+   （笔记适配.js / 笔记编辑器.js），不走这里。
    window.笔记渲染(源码, 选项) 返回 HTML 字符串。
      选项.地址  可选：function (相对地址) → 图片 URL；返回空 = 这张图不画。
                 不传时默认「笔记/ + 相对地址」。
@@ -11,20 +12,13 @@
                 尺寸（和备用地址）来自它。没给或返回空时嵌入块输出占位说明。
      选项.页面地址 可选：function (路径, 状态) → 嵌入 iframe 的地址；给了就以它
                 为准，没给时默认「相对项目根的路径 + 原样的查询串」。
-   window.笔记渲染.切单元(源码) → [{ start, end, type }]（字符串偏移，左闭右开）：
-   段级编辑的单元切分（约定第 12 节）。单元 = 内容行 + 跟在后面的空行，首尾相接
-   铺满整篇（每个字符恰好属于一个单元）。块级单元（段落 / 标题 / 引用 / 表格 /
-   代码 / x-html 片段 / x-page 页面嵌入 / 分隔线）各是一个单元；列表块按项切，每个列表项行（任意
-   缩进的 `- `、`* `、`+ `、`数字. `）开始一个新单元。type：p / h / quote /
-   table / code / frag / page / hr / list。
 
-   阅读态的渲染结果带单元标记（段级编辑用）：块级单元外层是
-   <div class="note-block" data-u="序号" data-type="类型">，列表项是
-   <li data-u="序号">（项内容包在 <div class="note-li-body"> 里，子列表跟在
-   后面）。序号从 0 起、按文档顺序，和 切单元 的数组下标一一对应——两者用同一套
-   分块（分块()），不是两套正则。列表 / 表格 / 代码块的内层套
-   <div class="note-block-scroll">（超宽时这一块自己横向滚动）。只读场景
-   （file:、预览、导出）的渲染结果带同样的标记，只是没有交互。
+   渲染结果带块级标记：块级单元（段落 / 标题 / 引用 / 表格 / 代码 / x-html 片段 /
+   x-page 页面嵌入 / 分隔线）外层是 <div class="note-block" data-u="序号" data-type="类型">，
+   列表项是 <li data-u="序号">（项内容包在 <div class="note-li-body"> 里，子列表跟在
+   后面）。序号按文档顺序从 0 起——现在没有交互消费者（段级编辑已随所见即所得撤掉），
+   留着给样式和测试定位块。列表 / 表格 / 代码块的内层套
+   <div class="note-block-scroll">（超宽时这一块自己横向滚动）。
 
    支持（块级）：标题（#～######，块上带 data-level，样式按层级缩进）、段落（段里
                 的换行照排；只有空格的行算内容行，用来在段里保留一个空行）、引用、
@@ -348,7 +342,7 @@
     return null;
   }
 
-  /* ===== 分块：把正文按行切成块级单元（渲染和 切单元 共用同一套判定）=====
+  /* ===== 分块：把正文按行切成块级单元（渲染用的块级判定）=====
      返回 [{ type, start, end, items? }]，行下标左闭右开；列表块带 items
      （每个列表项行的下标，文档顺序；任意缩进的列表项行都开新项）。
      列表块的结束：缩进 ≤ 首项缩进的「非列表、非空行」。 */
@@ -421,34 +415,6 @@
     return blocks;
   }
 
-  /* ===== 切单元：约定第 12 节的单元切分（和渲染同一套 分块）=====
-     单元 = 内容行 + 跟在后面的空行：单元 i 的结束 = 下一个单元第一行的起点
-     （或全文末尾），首尾相接铺满整篇 */
-  function 切单元(源码) {
-    try {
-      const prepared = String(源码 === undefined || 源码 === null ? '' : 源码).replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
-      const lines = prepared.split('\n');
-      const starts = [];
-      let off = 0;
-      for (const l of lines) { starts.push(off); off += l.length + 1; }
-      const blocks = 分块(lines);
-      const units = [];
-      for (const b of blocks) {
-        if (b.type === 'list') {
-          for (const s of b.items) units.push({ start: starts[s], end: 0, type: 'list' });
-        } else {
-          units.push({ start: starts[b.start], end: 0, type: b.type });
-        }
-      }
-      for (let k = 0; k < units.length; k += 1) {
-        units[k].end = k + 1 < units.length ? units[k + 1].start : prepared.length;
-      }
-      return units;
-    } catch (err) {
-      return [];
-    }
-  }
-
   /* ===== 表格 ===== */
   function splitRow(row) {
     let s = row.trim();
@@ -488,8 +454,7 @@
   /* ===== 列表（渲染 + 切分同源）：任意缩进的列表项行都是一个项节点；缩进的
      非列表行是当前项的续行；同层记号类型变化（无序 ↔ 有序）拆成两个列表。
      序号状态 = { starts: [项起始行下标], next: 起始序号 } 或 null（引用内部不标）。
-     树的先序遍历恰好是文档顺序，所以渲染时给每个 <li> 依次取 starts[next]，和
-     切单元 的数组下标一一对应 */
+     树的先序遍历恰好是文档顺序，所以渲染时给每个 <li> 依次取 starts[next] */
   function 渲染列表(seg, 序号状态) {
     const nodes = [];
     const stack = [];
@@ -515,7 +480,7 @@
       }
       i += 1;
     }
-    /* data-u 用共享计数器按先序（= 文档顺序）依次分配，和 切单元 的数组下标一致 */
+    /* data-u 用共享计数器按先序（= 文档顺序）依次分配 */
     const counter = 序号状态 ? { n: 序号状态.next } : null;
     return 渲染列表层(nodes, counter, null);
   }
@@ -671,7 +636,7 @@
     return '<p>' + 段落(seg) + '</p>\n';
   }
 
-  /* ===== 入口：整篇渲染。块级单元套 note-block / data-u / data-type（约定 12.1），
+  /* ===== 入口：整篇渲染。块级单元套 note-block / data-u / data-type，
      列表 / 表格 / 代码的内层套 note-block-scroll（超宽横向滚动）===== */
   window.笔记渲染 = function (源码, 选项) {
     let src = '';
@@ -708,5 +673,4 @@
       ctx = prevCtx;
     }
   };
-  window.笔记渲染.切单元 = 切单元;
 })();
