@@ -46,21 +46,12 @@
        （页面没了，不回发 clear；卡片重新加载后角标随几何上报回来）
      6 点面板自己不算点到外面（规则 1 里排除）
      7 隐藏之后只有再次 canvas-notes-select / canvas-notes-root（选中）才重新打开
-   ▍面板（方案 10-② / 重构方案 5.8：屏幕尺寸，不随画布缩放）
-     div#notePanel.note-panel 挪出画布层：直接挂在 body 下（和导出菜单、目录抽屉
-     同一套「界面自己的一块」），position: fixed、层级 1200 同层（目录抽屉的遮罩
-     1300 / 抽屉 1400 在它之上）；不带 canvas-el class（取景 fitView / fitAllView、
-     导出 collectScene、测试都用 .canvas-el 找卡）。它不在 #viewport 里，画布的
-     指针按下 / 滚轮 / 触摸监听（都挂在 viewport 上）天然收不到——点面板不触发
-     平移缩放、滚轮原生滚面板内容；角标拾取的 UI_COVER 把它算成遮挡。位置按页卡
-     的屏幕坐标算：left = 页卡右缘屏幕坐标 + 8（画布里留着看蓝框伸出的 3px）、
-     top 0、高度 = 视口高、宽 380（窄视口按比例收，见 panelWidthFor）；画布平移 /
-     缩放写 #world 的 style，syncHitSize 的观察器顺带把开着的面板挪到新位置。
-     页卡右缘跑出视口左边时面板贴视口左边（留 8px），不跟着跑出去。靠页卡那一侧
-     仍是面板的 border-left 2px 深灰（#4b4b4b）竖线，无圆角，阴影只往右投。
-     面板开着时固定界面避让：摆位把面板左缘写进根元素的 --notes-left、body 加
-     notes-open 类（隐藏时在 cancel 里清掉），右上角操作行 / 缩放控件 / 导出菜单
-     靠它挪到面板左边（画布.css 的 body.notes-open 规则）——面板盖着的入口要一直点得到。
+   ▍面板（方案 10-②：紧贴原型，中间只用一条深灰竖线区分）
+     div#notePanel.note-panel，放在 #world 里跟画布一起缩放平移；不带 canvas-el
+     class（取景 fitView / fitAllView、导出 collectScene、测试都用 .canvas-el 找卡）。
+     位置紧贴被选中卡右侧：left = 卡 left + 卡宽（无间距）、top = 卡 top、宽 400、
+     高 = 页面高（卡 offsetHeight − 40，40 是卡下方编号留白，引擎多处写死同一口径）；
+     和原型之间只有面板的 border-left 2px 深灰（#4b4b4b）竖线，靠原型一侧无圆角无阴影。
      ① 底色跟页面右缘（canvas-notes-geometry 的 bg / fg），正文字色按对比度挑（WCAG
      ≥ 4.5 用页面的，否则按底色明暗选深字 / 浅字），取不到 bg 默认白底；头部 / 表格线 /
      引用条 / 代码块底 / 分隔线 / 链接色都从这对颜色派生（画布.css 的 --np-bg / --np-fg）。
@@ -69,15 +60,13 @@
      （2px 蓝 + 淡白外圈），和「页面矩形外扩 4px」及页面报来的滚动可视交集（clip）
      求交后用 clip-path 裁出看得见的部分；角标 .note-badge-wrap 定位在页面报来的锚点
      上，20px 圆（视觉随缩放变小是预期的），命中区反向缩放保持约 28px 屏幕尺寸——
-     缩放到 25% 以下也能稳定点到。层级 40，高于卡片（面板挪到了屏幕层，盖过它的
-     遮挡判定在 nearestBadge 的 UI_COVER 里；贴页面边缘的角标在画布上完整露出）。
-     角标用不带语义的 div（不设 tabindex），不用 button：手指 / 鼠标从角标
+     缩放到 25% 以下也能稳定点到。层级 40，高于卡片也高于面板（贴页面边缘的角标
+     完整露出）。角标用不带语义的 div（不设 tabindex），不用 button：手指 / 鼠标从角标
      上起手拖动照常进画布的平移手势；单击的判定在画布侧（位移 > 6px 不算干净），
      干净抬起发 canvas-notes-pick；滚轮落在角标上转发 canvas-scroll 给页面。
    ▍双击
      双击已加载的卡：页面发 canvas-notes-select（选中整页）再发 canvas-dblclick；
-     画布-交互.js 聚焦时经 window.画布笔记.asideFor(card) 给右侧面板留位
-     （aside = 面板占位宽，屏幕 px = 面板宽 380 + 间距 8 + 右缘边距 24 = 412）。
+     画布-交互.js 聚焦时经 window.画布笔记.asideFor(card) 给右侧面板留位（aside = 400）。
      原生双击还没加载的卡：这里记下「刚被原生双击过」，等这张卡的页面发来
      canvas-bridge 后补发 canvas-notes-root 并按「卡 + 面板」重新取景，面板随之打开。
      点角标（canvas-notes-pick → select）时卡可能没放大：面板打开后不在视野里就把它
@@ -116,32 +105,16 @@
     pasteBadImage: '不支持的图片类型：只支持 png、jpg、jpeg、gif、webp、svg。',
   };
 
-  const PANEL_W = 380;               /* 面板宽（屏幕 px，不随画布缩放——重构方案 5.8 / N2） */
-  const PANEL_GAP = 8;               /* 面板与卡的间距（屏幕 px，方案 5.8「留 8px」；画布里留着看蓝框伸出卡外的 3px） */
-  const PANEL_DOCK_PAD = 8;          /* 页卡右缘跑出视口左边时，面板贴视口左边留的边距（屏幕 px） */
-  const PANEL_MIN_W = 220;           /* 窄视口下面板收窄的下限（屏幕 px，再小没法用了） */
-  const PANEL_SHRINK_RATIO = 0.32;   /* 窄视口下面板宽 = 视口宽 × 这个比例（面板全宽放不下时才起作用） */
+  const PANEL_W = 400;               /* 面板宽（画布坐标 px） */
+  const PANEL_GAP = 0;               /* 面板与卡的间距：紧贴（方案 10-②），中间只用面板的深灰左边线区分 */
   const CARD_LABEL_H = 40;           /* 卡高 = 页面高 + 40（编号留白，与引擎 / 脚本同一口径） */
-  const PANEL_EDGE_PAD = 24;         /* 取景给面板右缘留的边距（屏幕 px，和 ENSURE_MARGIN 同一口径） */
-  const NOTES_ASIDE = PANEL_W + PANEL_GAP + PANEL_EDGE_PAD;   /* focusPage 取景给「卡 + 面板」留的宽度 = 412（屏幕 px，满宽面板） */
+  const NOTES_ASIDE = PANEL_W + PANEL_GAP;   /* focusPage 取景给「卡 + 面板」留的宽度 = 400 */
   const FRAME_OUT = 3;               /* 蓝框画在选中矩形外侧 3px（画布渲染，可以出原型范围） */
   const PAGE_EXTEND = 4;             /* 蓝框最多伸出页面矩形 4px：和「页面矩形外扩 4px」求交，防框飘远 */
   const PICK_SLOP = 6;               /* 角标按压位移超过这个屏幕像素数就不算「干净地点了角标」 */
   const ROOT_PENDING_MS = 8000;      /* 原生双击后等多久内的 canvas-bridge 还算「刚双击过」 */
   const ENSURE_DELAY_MS = 450;       /* 面板打开后过多久查「在不在视野里」（让双击的取景动画先跑完） */
   const ENSURE_MARGIN = 24;          /* 带进视野时四周留的边距（屏幕 px） */
-
-  /* 窄视口的面板宽：视口宽 × 比例和下限取大、和满宽取小，最后绝不超出视口。
-     ≥ 1188px 的视口都是满宽 380（1280 / 1440 / 1920 全在内），再窄按比例收 */
-  function panelWidthFor(viewW) {
-    const w = Math.min(PANEL_W, Math.max(PANEL_MIN_W, Math.round(viewW * PANEL_SHRINK_RATIO)));
-    return Math.max(24, Math.min(w, viewW - PANEL_DOCK_PAD * 2));
-  }
-  /* 当前视口下 focusPage 的 aside（屏幕 px）：面板宽 + 间距 + 右缘边距；
-     满宽面板时就是 NOTES_ASIDE（412） */
-  function asideWidthFor(viewW) {
-    return panelWidthFor(viewW) + PANEL_GAP + PANEL_EDGE_PAD;
-  }
 
   let sel = null;                    /* 当前选中：{ card, key, name, path } | null */
   const missingByCard = new Map();   /* 卡片地址 → 失联笔记 key 数组 */
@@ -160,11 +133,9 @@
   }
 
   /* ===== 面板骨架：启动时建好、hidden 着；打开只是摆位置 + 填内容 =====
-     挂在 body 下（重构方案 5.8：面板是屏幕尺寸的「界面自己的一块」，和导出菜单、
-     目录抽屉同层，见文件头▍面板）。头部右侧的保存状态 + 「清空」在这里建、默认
-     hidden：可见性和点击都归 画布-笔记编辑.js（能编辑且这一层有内容才显示；清空
-     是两段确认）。没有「编辑 / 保存 / 取消」按钮——编辑是点进正文就地开始（约定
-     第 11 节） */
+     头部右侧的保存状态 + 「清空」在这里建、默认 hidden：可见性和点击都归
+     画布-笔记编辑.js（能编辑且这一层有内容才显示；清空是两段确认）。没有
+     「编辑 / 保存 / 取消」按钮——编辑是点进正文就地开始（约定第 11 节） */
   function buildPanel() {
     panel = document.createElement('div');
     panel.id = 'notePanel';
@@ -189,7 +160,7 @@
     panelBody = panel.querySelector('.note-panel-body');
     panelFoot = panel.querySelector('.note-panel-foot');
     panelClear.textContent = NOTES_STRINGS.editorClear;
-    document.body.appendChild(panel);
+    world.appendChild(panel);
   }
 
   /* ===== 清单（可选）：按卡片取条目；清单不存在（404）时返回空 =====
@@ -266,33 +237,18 @@
     scheduleEnsure();                 /* 稍后确认面板在视野里（等双击的取景动画先跑完） */
   }
 
-  /* ===== 面板摆位（屏幕坐标，重构方案 5.8）：left = 页卡右缘的屏幕坐标 + 8，
-     top 0、高 = 视口高、宽 380（窄视口按 panelWidthFor 收，绝不超出视口）。
-     页卡右缘的屏幕坐标 = 视口原点 + 画布坐标 × zoom + pan；右缘跑到视口左边
-     外面时面板贴视口左边（留 PANEL_DOCK_PAD），不跟着跑出去。
-     同时把面板左缘的屏幕坐标写进根元素的 --notes-left、给 body 加 notes-open 类：
-     右上角操作行、缩放控件、导出菜单 / 提示条这些固定界面据此避让到面板左边
-     （画布.css 的 body.notes-open 规则）。位置是「页卡右缘 + 8」不是贴死右边，
-     所以每次摆位都要重写这个变量；面板藏起来时在 cancel 里清掉，界面回原位 */
-  function layoutPanel() {
-    const r = viewport.getBoundingClientRect();
-    const z = E.view.zoom > 0 ? E.view.zoom : 1;
-    const px = parseFloat(sel.card.style.left) || 0;
-    const cardRight = r.left + (px + sel.card.offsetWidth) * z + E.view.panX;
-    const left = Math.round(Math.max(cardRight + PANEL_GAP, r.left + PANEL_DOCK_PAD));
-    panel.style.left = left + 'px';
-    panel.style.top = Math.round(r.top) + 'px';
-    panel.style.height = Math.round(r.height) + 'px';
-    panel.style.width = panelWidthFor(r.width) + 'px';
-    document.documentElement.style.setProperty('--notes-left', left + 'px');
-    document.body.classList.add('notes-open');
-  }
-
   function renderPanel() {
     const card = sel.card;
     const pageName = pageNameOf(card);
     applyPanelColors(card);                         /* 底色 / 字色跟页面右缘（取不到 = 白底深字） */
-    layoutPanel();
+    const px = parseFloat(card.style.left) || 0;
+    const py = parseFloat(card.style.top) || 0;
+    const w = card.offsetWidth;
+    const h = card.offsetHeight - CARD_LABEL_H;      /* 页面高：卡高去掉编号留白 */
+    panel.style.left = (px + w + PANEL_GAP) + 'px';
+    panel.style.top = py + 'px';
+    panel.style.width = PANEL_W + 'px';
+    panel.style.height = h + 'px';
     panelCrumb.textContent = sel.path;
     panelName.textContent = sel.name;
     panelKeyEl.textContent = NOTES_STRINGS.keyLine.split('{key}').join(sel.key);
@@ -358,9 +314,8 @@
   /* ===== 装饰层：蓝框 + 角标（画布渲染，可以超出原型范围；方案 10-③）===== */
   /* 页面按 rAF 节流上报 canvas-notes-geometry（rect / clip / badges / bg / fg，文档坐标），
      这里按卡片在画布里的位置换算成画布坐标，画成 #world 里的 DOM 元素：跟缩放平移，
-     不带 canvas-el class（取景 / 导出 / 测试都以 .canvas-el 找卡），层级 40 高于卡片。
-     蓝框 / 角标留在画布层跟缩放（面板挪出去了，屏幕层的遮挡判定在 nearestBadge
-     的 UI_COVER 里）——贴着页面边缘的角标要完整露出来 */
+     不带 canvas-el class（取景 / 导出 / 测试都以 .canvas-el 找卡），层级高于卡片也高于
+     面板——贴着页面边缘的角标要完整露出来 */
   function buildDecor() {
     decor = document.createElement('div');
     decor.id = 'noteDecor';
@@ -573,18 +528,11 @@
     const hz = Math.max(28, 20 * z + 8) / z;
     const s = hz.toFixed(4);
     if (s !== lastHz) { lastHz = s; decor.style.setProperty('--hz', s); }
-    /* 面板跟随（重构方案 5.8）：面板是屏幕尺寸、不随缩放，但页卡的屏幕位置跟着
-       缩放平移变了——updateTransform 每次都写 #world 的 style，同一个观察器顺带
-       把开着的面板挪到页卡右缘的新屏幕位置（宽高不变） */
-    if (sel && panel && !panel.hidden) layoutPanel();
   }
   buildPanel();
   buildDecor();   /* 面板骨架和装饰层先建好：下面的模块级监听（角标拾取等）要用到 decor */
   syncHitSize();
   new MutationObserver(syncHitSize).observe(world, { attributes: true, attributeFilter: ['style'] });
-  /* 视口大小变了：面板是屏幕尺寸（高度占满视口、窄视口按比例收宽），跟着重摆。
-     画布自己的缩放平移不派发 resize——那条路走上面的观察器 */
-  window.addEventListener('resize', () => { if (sel && panel && !panel.hidden) layoutPanel(); });
 
   /* ===== 取消选中并隐藏（toPage 为假时不回发消息：页面自己清的、页面已经没了）===== */
   function cancel(toPage) {
@@ -601,17 +549,12 @@
     const ed = window.画布笔记编辑;
     if (ed && typeof ed.选中失效 === 'function') ed.选中失效();
     panel.hidden = true;
-    /* 固定界面回原位：清掉避让变量和「面板开着」标记（见 layoutPanel） */
-    document.body.classList.remove('notes-open');
-    document.documentElement.style.removeProperty('--notes-left');
     hideFrame();                      /* 取消选中：蓝框清掉（角标保留，还能点选） */
     if (toPage !== false) sendToCard(card, { type: 'canvas-notes-clear' });
   }
 
   /* ===== 带进视野：放得下只平移（留 24px 边距、尽量少动），放不下按「卡 + 面板」取景 =====
-     全按屏幕像素算（重构方案 5.8：面板是屏幕尺寸，「放不放得下」看卡的屏幕矩形 +
-     面板宽 + 间距；面板自己不再随缩放变大变小）。这段平移 / 取景不派发
-     canvas:gesturestart——单击角标打开面板不能把自己取消掉 */
+     这段平移 / 取景不派发 canvas:gesturestart——单击角标打开面板不能把自己取消掉 */
   function scheduleEnsure() {
     if (ensureTimer) clearTimeout(ensureTimer);
     ensureTimer = setTimeout(() => { ensureTimer = 0; ensurePanelVisible(); }, ENSURE_DELAY_MS);
@@ -623,17 +566,16 @@
     const z = E.view.zoom;
     const px = parseFloat(card.style.left) || 0;
     const py = parseFloat(card.style.top) || 0;
-    const pw = panelWidthFor(r.width);
-    const cardW = card.offsetWidth * z;
+    const pw = PANEL_W * z;
     const ph = Math.max(80, (card.offsetHeight - CARD_LABEL_H)) * z;
-    if (cardW + PANEL_GAP + pw > r.width - ENSURE_MARGIN * 2 || ph > r.height - ENSURE_MARGIN * 2) {
-      E.focusPage(card, { aside: asideWidthFor(r.width) });
+    if (pw > r.width - ENSURE_MARGIN * 2 || ph > r.height - ENSURE_MARGIN * 2) {
+      E.focusPage(card, { aside: NOTES_ASIDE });
       return;
     }
-    /* 屏幕位置 = 视口原点 + 画布坐标 × zoom + pan；由「卡和面板（卡右缘 + 8 + 面板宽）
-       各边要留出边距」解出 pan 的可行区间，现值夹进去就是最小平移 */
-    const loX = ENSURE_MARGIN - px * z;
-    const hiX = (r.right - r.left - ENSURE_MARGIN) - (px + card.offsetWidth) * z - PANEL_GAP - pw;
+    /* 屏幕位置 = 视口原点 + 画布坐标 × zoom + pan；由「面板各边要留出边距」解出 pan 的可行区间，
+       现值夹进去就是最小平移 */
+    const loX = ENSURE_MARGIN - px * z - (PANEL_GAP + card.offsetWidth) * z;
+    const hiX = (r.right - r.left - ENSURE_MARGIN) - (px + PANEL_GAP + card.offsetWidth + PANEL_W) * z;
     const loY = ENSURE_MARGIN - py * z;
     const hiY = (r.bottom - r.top - ENSURE_MARGIN) - (py + card.offsetHeight - CARD_LABEL_H) * z;
     const nx = Math.min(Math.max(E.view.panX, Math.min(loX, hiX)), Math.max(loX, hiX));
@@ -671,7 +613,7 @@
         /* 原生双击当时走的是不带留位的放大（面板还没开，asideFor 返回 0）；这里按
            「原型页 + 笔记区」重新取一次景，最终画面和双击已加载的卡一致。
            页面没带画布桥时收不到 canvas-bridge、走不到这里，还是原来的放大 */
-        E.focusPage(card, { aside: asideWidthFor(viewport.getBoundingClientRect().width) });
+        E.focusPage(card, { aside: NOTES_ASIDE });
       }
       delete card._notesRootPending;
       return;
@@ -885,13 +827,8 @@
     state() { return sel ? { card: sel.card, key: sel.key, name: sel.name, path: sel.path } : null; },
     /* 面板的屏幕矩形（getBoundingClientRect），没开着时 null */
     panel() { return (panel && !panel.hidden) ? panel.getBoundingClientRect() : null; },
-    /* 画布-交互.js 用：canvas-dblclick 聚焦时给右侧面板留位（笔记区开着且是这张卡时
-       返回面板占位宽，屏幕 px = 面板宽 + 间距 8 + 右缘边距 24；满宽面板 = NOTES_ASIDE，
-       窄视口面板收窄时跟着变小，见 asideWidthFor） */
-    asideFor(card) {
-      if (!sel || sel.card !== card) return 0;
-      return asideWidthFor(viewport.getBoundingClientRect().width);
-    },
+    /* 画布-交互.js 用：canvas-dblclick 聚焦时给右侧面板留位（笔记区开着且是这张卡时返回 400） */
+    asideFor(card) { return sel && sel.card === card ? NOTES_ASIDE : 0; },
     /* 画布.js 用：落点在笔记区面板里时滚轮 / 触摸留给面板自己（面板内部滚动；
        编辑器就在面板里，编辑态的滚轮同样走这条——普通滚轮滚编辑器内容，
        Ctrl/⌘+滚轮不进这条、照旧缩放画布，约定 11.3）。编辑器弹出的小面板
@@ -932,8 +869,6 @@
       }));
       return out;
     },
-    /* focusPage 的满宽 aside（屏幕 px）：面板宽 380 + 间距 8 + 右缘边距 24 = 412。
-       窄视口面板收窄后实际占位用 asideFor(card) 拿 */
     NOTES_ASIDE: NOTES_ASIDE,
   };
 

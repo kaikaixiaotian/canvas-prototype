@@ -11,7 +11,7 @@
   // 本文件创建并暴露 window.画布引擎（E）：view 是缩放平移状态（zoom / panX / panY 可读写），
   // dom 是 viewport / world 引用，其余是各模块共用的函数和常量。挂到 E 上给其它模块用的接口：
   //   applyWheel（应用一次 Ctrl/⌘ 滚轮缩放）  endCanvasPan（结束平移）  focusPage（动画放大并居中到一张卡，
-  //   可选 opts.aside 给右侧笔记区留位，屏幕 px）
+  //   可选 opts.aside 给右侧笔记区留位）
   //   updateTransform  updateLiveDiag  cardByContentWindow（按 iframe 的 contentWindow 找到卡片）
   // 触屏的双指捏合在核心里统一按 pointer 事件算（空白处的原生手指 + 卡片里转发来的合成手指），
   // 画布-交互.js 只要把每根手指的 pointer 事件派发上来，不需要另调接口。
@@ -418,20 +418,17 @@
   document.getElementById('zoomReset').title = UI_STRINGS.zoom.reset;
 
   /* ===== 点击页面：动画放大并居中进入该页面 =====
-     opts.aside（可选，屏幕 px）：右侧笔记区的占位宽。笔记面板已挪出画布层、是屏幕
-     尺寸（面板宽 380 + 间距 8 + 右缘边距 24 = 412，见 画布-笔记.js 的 NOTES_ASIDE），
-     这里按屏幕像素扣：可用宽度 = 视口宽 − 120（常规边距）− aside，卡在这块区域里
-     取景，并居中于「视口宽 − aside」的左半区——面板贴在卡右侧时不被挤出视口。
-     aside 不带（目录抽屉跳转、缩放按钮、原生双击等）时公式和以前逐一样 */
+     opts.aside（可选，画布坐标 px）：右侧笔记区的占位宽（面板 400，紧贴原型、无间距）。
+     带上它就按「卡宽 + aside」取景和居中，卡和右侧笔记区一起落进视口；
+     不带（目录抽屉跳转、缩放按钮、原生双击等）行为不变 */
   function focusPage(el, opts) {
     const r = viewport.getBoundingClientRect();
     const px = parseFloat(el.style.left), py = parseFloat(el.style.top);
     const w = el.offsetWidth, h = el.offsetHeight;
     const aside = opts && typeof opts.aside === 'number' && opts.aside > 0 ? opts.aside : 0;
-    const availW = aside > 0 ? Math.max(320, r.width - 120 - aside) : r.width - 120;
-    const fit = Math.min(availW / w, (r.height - 120) / h);
+    const fit = Math.min((r.width - 120) / (w + aside), (r.height - 120) / h);
     const tz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fit));
-    const tx = (r.width - aside) / 2 - (px + w / 2) * tz;
+    const tx = r.width / 2 - (px + (w + aside) / 2) * tz;
     const ty = r.height / 2 - (py + h / 2) * tz;
     const sx = panX, sy = panY, sz = zoom, t0 = performance.now(), D = 350;
     function step(t) {

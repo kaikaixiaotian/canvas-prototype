@@ -1,51 +1,49 @@
-/* 面板屏幕尺寸验收（重构方案 5.8 / N2，第 8 节第 5 步；方案第 9 节交互用例 26）。
-   用法：node scripts/test-notes-panel.js [项目根，默认 corpus/notes-demo] [输出目录]
-   在项目的临时副本（默认 out/test-notes-panel-d1/）里跑：真本地服务（随机端口）+
-   无头 Chromium。查什么：
-     1. 三档视口（1280×720、1440×900、1920×1080）× 四档缩放（30% / 67% / 100% / 150%）
-        共十二种组合：先按 preset 把画布缩放平移到「卡居中」，双击页卡打开面板，等
-        取景 / 带进视野的动画落定，然后断言——面板屏幕宽 380、正文（.note-prose）15px、
-        面板高 = 视口高；页卡（页面区）完整在视口里；页卡屏幕矩形和面板屏幕矩形不相交。
-        宽度 / 字号在十二种组合下必须全一样（同视口不同缩放尤其要一样）。
-        窄视口公式：面板宽 = min(380, max(220, round(视口宽 × 0.32)))，再绝不超出视口
-        （画布-笔记.js panelWidthFor；1188px 以上视口都是满宽 380）。
-     2. 跟随：面板开着时点缩放按钮（不走手势、面板不关）和程序性平移（updateTransform
-        这条路——面板跟随就挂在它上面），面板都跟着页卡右缘挪（左 = 卡右缘 + 8），
-        宽高不变。用户手势平移 / 捏合会按自动隐藏规则 3 关面板（N5 拍板不变），
-        那条不用例 22 已盖，这里不重复。
-     3. 1024 宽的窄视口：面板宽 = 328（按上面的公式），不超出视口，页卡仍然可见。
-     4. 隔离：点面板里面（含在面板里拖一下）不动画布的缩放 / 平移，面板不关、选中不变；
-        滚轮落在面板上不缩放画布，滚的是面板内容（内容不长过面板体时退而断
-        isPanelTarget 这条机制——用例 25 在 test-notes-edit.js 已断过滚动本身）。
-     5. 固定界面避让：面板开着（body.notes-open + 根元素 --notes-left = 面板左缘屏幕
-        坐标）时，右上角操作行（拼清单 / 拼页面 / 导出）、缩放控件、导出菜单都让到
-        面板左边（right = 100vw − 面板左缘 + 12px）：四角加中心 elementFromPoint 都
-        落在按钮自己上（完整可见、点得到）、不压左上角目录按钮、不出视口左边
-        （1280 / 1440 / 1920 / 1024 四档都查）；1440 下真点一次「导出」，菜单跟到
-        按钮下方；面板关掉后全部回原位（right 24、标记清掉）。
-   产出：输出目录里五张整屏截图——1440×900 视口下 30% / 100% / 150% 缩放各一张
-   （面板大小应该一眼看上去一样）、1440 避让一张、1024 窄视口避让一张。
+/* 笔记面板是页卡的附属部分：跟着画布一起缩放、和页卡等高、不挪动固定界面
+   （2026-12-18 看过「挪出画布层、改成屏幕尺寸」的实际效果后定的口径；重构方案第 9 节
+   交互用例 26 按这个口径查）。
+   用法：node scripts/test-notes-panel.js（不带参数：固定用 corpus/notes-demo，临时副本固定在
+   out/test-notes-panel/，每次整目录重建）
+   在项目的临时副本里跑：真本地服务（随机端口）+ 无头 Chromium。查什么：
+     1. 几何随缩放：面板在画布层（#world 里、position: absolute）。三档视口各双击打开一次，
+        之后用缩放按钮放大、缩小——任何缩放下都是：面板顶 = 页面区顶、面板高 = 页面区高、
+        面板左 = 页面区右缘、面板屏幕宽 = 面板画布宽 × 缩放、正文字号 15（画布坐标，
+        屏幕上就是 15 × 缩放）。面板跟着页卡一起缩放，始终和它等高。
+     2. 双击打开后「页卡 + 面板」整体取景：页面区完整在视口里，面板右缘不出视口，两者不重叠。
+     3. 固定界面不挪位：右上角操作行（拼清单 / 拼页面 / 导出）、缩放控件、目录按钮、
+        快捷键提示——面板开着和关着的位置一模一样（四档视口都查）；没有避让标记；
+        入口浮在面板之上、点得到。
+     4. 1024 窄视口：取景后页卡和面板仍在视口里。
+     5. 隔离：点 / 拖面板不动画布、面板不关、选中不变；滚轮在面板上滚面板内容，不缩放画布。
+   产出：out/test-notes-panel/ 里四张整屏截图——1440×900 下双击打开、缩放按钮放大后、
+   缩小后各一张（面板应该跟着页卡一起变大变小、始终等高），1024 窄视口一张。
    前置：没装 Playwright 时按 scripts/lib/playwright-avail.js 的约定提示并跳过；
    语料的 资源/ 会被模板当前的 资源/ 盖上（测的是当前引擎）。
    全部通过退出码 0，任一失败退出码 1。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
-const { copyTree, overlayDir } = (() => {
-  /* 和 test-notes-edit.js 同一套临时项目做法：整树拷贝 + 模板资源盖上（只覆盖不删除） */
-  function walkCopy(src, dst) {
-    fs.mkdirSync(dst, { recursive: true });
-    for (const e of fs.readdirSync(src, { withFileTypes: true })) {
-      if (e.name.startsWith(".") || e.name === "node_modules") continue;
-      const s = path.join(src, e.name), d = path.join(dst, e.name);
-      if (e.isDirectory()) walkCopy(s, d);
-      else fs.writeFileSync(d, fs.readFileSync(s));
-    }
-  }
-  return { copyTree: walkCopy, overlayDir: walkCopy };
-})();
 const { startService } = require("./lib/local-service.js");
 const { findPlaywright } = require("./lib/playwright-avail.js");
+
+const REPO = path.dirname(__dirname);               /* 仓库根（scripts/ 的上一级） */
+const 项目 = path.join(REPO, "corpus", "notes-demo");
+const 模板资源 = path.join(REPO, "assets", "template", "资源");
+const WORK = path.join(REPO, "out", "test-notes-panel");   /* 临时副本：固定位置，不从命令行取路径 */
+
+/* 整树拷贝（只覆盖不删除；跳过点开头的和 node_modules）：和 test-notes-edit.js 同一套
+   临时项目做法。readdir 拿到的名字拼成目标路径后，校验仍落在目标根之下才写盘 */
+function copyTree(from, to) {
+  const root = path.resolve(to);
+  fs.mkdirSync(root, { recursive: true });
+  for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+    if (e.name.startsWith(".") || e.name === "node_modules") continue;
+    const s = path.join(from, e.name);
+    const d = path.resolve(root, e.name);
+    if (!d.startsWith(root + path.sep)) continue;
+    if (e.isDirectory()) copyTree(s, d);
+    else fs.writeFileSync(d, fs.readFileSync(s));
+  }
+}
 
 const results = [];
 function check(name, ok, detail) {
@@ -53,25 +51,7 @@ function check(name, ok, detail) {
   console.log((ok ? "通过 " : "失败 ") + name + (detail !== undefined && !ok ? "  （" + String(detail).slice(0, 400) + "）" : ""));
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/* 和 画布-笔记.js 的 panelWidthFor 同一个公式（引擎里改了这里要跟着改） */
-function 期望面板宽(视口宽) {
-  const w = Math.min(380, Math.max(220, Math.round(视口宽 * 0.32)));
-  return Math.max(24, Math.min(w, 视口宽 - 16));
-}
-
-/* 卡下方 40 画布坐标是编号留白（引擎 / 脚本多处写死同一口径）：「页卡完整在视口里」
-   按页面区算（不含编号条），屏幕矩形 = 卡矩形去掉底部 40 × zoom */
-async function 页面区矩形(page) {
-  return page.evaluate(() => {
-    const E = window.画布引擎;
-    const st = window.画布笔记.state();
-    if (!st) return null;
-    const r = st.card.getBoundingClientRect();
-    const z = E.view.zoom;
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom - 40 * z, w: r.width, h: r.height - 40 * z };
-  });
-}
+const 近 = (a, b, 差) => Math.abs(a - b) <= (差 || 1);
 
 async function main() {
   const pw = findPlaywright();
@@ -79,11 +59,9 @@ async function main() {
     console.log("跳过 " + pw.提示);
     return;
   }
-  const src = path.resolve(process.argv[2] || path.join(__dirname, "../corpus/notes-demo"));
-  const WORK = path.resolve(process.argv[3] || path.join(__dirname, "../out/test-notes-panel-d1"));
   fs.rmSync(WORK, { recursive: true, force: true });
-  copyTree(src, WORK);
-  overlayDir(path.join(__dirname, "../assets/template/资源"), path.join(WORK, "资源"));
+  copyTree(项目, WORK);
+  copyTree(模板资源, path.join(WORK, "资源"));
   const svc = await startService(WORK);
   const browser = await pw.mod.chromium.launch({ headless: true });
   const errors = [];
@@ -99,8 +77,7 @@ async function main() {
 
     const 卡名 = "原型/N-首页.html";
 
-    /* 把画布摆到「zoom preset、卡居中」：缩放和平移都走 updateTransform 这条
-       写变换的路（跟引擎自己的缩放按钮 / 取景同一条），面板若开着会跟着挪 */
+    /* 把画布摆到「zoom preset、卡居中」：缩放和平移都走 updateTransform 这条写变换的路 */
     async function 摆画布(zoom) {
       await page.evaluate(([z, 名]) => {
         const E = window.画布引擎;
@@ -115,9 +92,7 @@ async function main() {
     }
 
     /* 关掉面板（Esc 一层层退，退无可退面板隐藏）：每组都从「没选中」开始双击，
-       页面桥才会走「选中整页 + canvas-dblclick」这条路（画布随之按「卡 + 面板」取景；
-       已有选中时双击按 DOM 链切层、可以什么都不发——画布桥 notesOnDblclick 的约定），
-       十二组的落点是同一个机制给出的，不是残留状态的巧合 */
+       页面桥才会走「选中整页 + canvas-dblclick」这条路（画布随之按「页卡 + 面板」取景） */
     async function 关面板() {
       for (let i = 0; i < 8; i++) {
         if (await page.evaluate(() => document.getElementById("notePanel").hidden)) return;
@@ -129,9 +104,8 @@ async function main() {
       }
     }
 
-    /* 双击卡打开面板（点在卡里、页面桥判定双击 → canvas-notes-select + canvas-dblclick），
-       等取景动画（350ms）和「带进视野」的延迟检查（450ms + 平移 240ms）都落定。
-       放大档（150%）时卡比视口大、矩形四边出屏：点夹在视口里（卡居中，夹完仍在卡上） */
+    /* 双击卡打开面板（页面桥判定双击 → canvas-notes-select + canvas-dblclick），
+       等取景动画（350ms）和「带进视野」的延迟检查（450ms + 平移 240ms）都落定 */
     async function 打开面板() {
       const 点 = await page.evaluate((名) => {
         const el = Array.from(document.querySelectorAll('#world .canvas-el[id^="page-"]'))
@@ -147,119 +121,134 @@ async function main() {
       await page.waitForSelector("#notePanel:not([hidden])", { timeout: 8000 });
       await page.waitForSelector("#notePanel .note-prose", { timeout: 20000 });
       await sleep(1400);
-      const 落定 = await page.evaluate(() => {
-        const st = window.画布笔记.state();
-        if (!st) return false;
-        const r = st.card.getBoundingClientRect();
-        const z = window.画布引擎.view.zoom;
-        return r.left >= -1 && r.top >= -1 &&
-          r.right <= window.innerWidth + 1 && (r.bottom - 40 * z) <= window.innerHeight + 1;
-      });
-      if (!落定) throw new Error("双击打开面板后页卡仍超出视口（取景没落定）：" + JSON.stringify(点));
     }
 
-    /* ===== 一组（视口 × 缩放）的断言：面板宽 / 字号 / 高度、页卡完整、两矩形不相交 ===== */
-    async function 验组合(组合名, 期望宽) {
-      const 面 = await page.evaluate(() => {
-        const p = window.画布笔记.panel();
-        const pr = document.querySelector("#notePanel .note-prose");
-        return {
-          panel: p ? { left: p.left, top: p.top, right: p.right, bottom: p.bottom, width: p.width, height: p.height } : null,
-          字号: pr ? getComputedStyle(pr).fontSize : null,
-          vw: window.innerWidth, vh: window.innerHeight,
-        };
-      });
-      const 卡 = await 页面区矩形(page);
-      let ok = !!面.panel && !!卡;
-      const 细节 = JSON.stringify({ 面板: 面.panel, 字号: 面.字号, 卡: 卡 });
-      check(组合名 + " 面板开着", ok, 细节);
+    /* 面板、页面区、缩放的一组几何（都是屏幕坐标；页面区 = 卡矩形去掉底部 40 × 缩放的编号留白；
+       面板画布宽取 offsetWidth——版式宽，含边线，不受 box-sizing 影响） */
+    const 量 = () => page.evaluate(() => {
+      const E = window.画布引擎;
+      const st = window.画布笔记.state();
+      const p = document.getElementById("notePanel");
+      if (!st || !p || p.hidden) return null;
+      const z = E.view.zoom;
+      const pr = p.getBoundingClientRect();
+      const cr = st.card.getBoundingClientRect();
+      const cs = getComputedStyle(p);
+      const prose = document.querySelector("#notePanel .note-prose");
+      return {
+        在画布层: !!p.parentElement && p.parentElement.id === "world",
+        position: cs.position,
+        zoom: z,
+        面板画布宽: p.offsetWidth,
+        panel: { left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom, width: pr.width, height: pr.height },
+        页: { left: cr.left, top: cr.top, right: cr.right, bottom: cr.bottom - 40 * z },
+        字号: prose ? parseFloat(getComputedStyle(prose).fontSize) : null,
+        vw: window.innerWidth, vh: window.innerHeight,
+      };
+    });
+
+    /* 一组几何断言：在画布层、和页面区等高顶对齐、贴着右缘、宽 = 画布宽 × 缩放 */
+    function 验几何(步骤, s) {
+      let ok = !!s;
+      check(步骤 + " 面板开着", ok, JSON.stringify(s));
       if (!ok) return;
-      check(组合名 + " 面板宽 " + 期望宽 + "px（屏幕像素，不随缩放）", Math.abs(面.panel.width - 期望宽) < 0.5, "实际 " + 面.panel.width);
-      check(组合名 + " 正文字号 15px", 面.字号 === "15px", 面.字号);
-      check(组合名 + " 面板高 = 视口高、top 0", Math.abs(面.panel.height - 面.vh) < 0.5 && Math.abs(面.panel.top) < 0.5,
-        "高 " + 面.panel.height + " / 视口 " + 面.vh + "，top " + 面.panel.top);
-      check(组合名 + " 页卡（页面区）完整在视口里",
-        卡.left >= -1 && 卡.top >= -1 && 卡.right <= 面.vw + 1 && 卡.bottom <= 面.vh + 1,
-        JSON.stringify({ 卡: 卡, 视口: [面.vw, 面.vh] }));
-      const 相交 = 面.panel.left < 卡.right - 1 && 面.panel.right > 卡.left + 1 && 面.panel.top < 卡.bottom - 1 && 面.panel.bottom > 卡.top + 1;
-      check(组合名 + " 页卡屏幕矩形和面板屏幕矩形不相交", !相交,
-        JSON.stringify({ 面板: 面.panel, 卡: 卡 }));
+      const 细节 = JSON.stringify({ panel: s.panel, 页: s.页, zoom: s.zoom, 字号: s.字号 });
+      check(步骤 + " 面板在画布层（#world 里、position: absolute）", s.在画布层 && s.position === "absolute", 细节);
+      check(步骤 + " 面板和页面区等高、顶对齐", 近(s.panel.top, s.页.top) && 近(s.panel.height, s.页.bottom - s.页.top), 细节);
+      check(步骤 + " 面板贴着页面区右缘", 近(s.panel.left, s.页.right), 细节);
+      check(步骤 + " 面板屏幕宽 = 画布宽 × 缩放（跟着画布缩放）", 近(s.panel.width, s.面板画布宽 * s.zoom, 1.5), 细节);
+      check(步骤 + " 正文字号 15（画布坐标）", s.字号 === 15, "字号 " + s.字号);
     }
 
-    /* ===== 1. 十二种组合（方案第 9 节用例 26）===== */
+    /* ===== 1. 三档视口：双击打开后「页卡 + 面板」在视口里；缩放按钮放大、缩小，面板跟着页卡缩放 ===== */
     const 视口s = [[1280, 720], [1440, 900], [1920, 1080]];
-    const 缩放s = [[0.30, "30%"], [0.67, "67%"], [1.0, "100%"], [1.5, "150%"]];
-    const 记录 = [];   /* 每组的（宽、字号），收尾时断言十二组全一样 */
+    const 比例记录 = [];   /* 每一步的 面板屏幕宽 ÷ 缩放 ÷ 画布宽，收尾断言全是 1 */
     for (const [vw, vh] of 视口s) {
       await page.setViewportSize({ width: vw, height: vh });
-      await sleep(250);
-      for (const [z, z名] of 缩放s) {
-        await 关面板();
-        await 摆画布(z);
-        await 打开面板();
-        await 验组合(vw + "×" + vh + " @" + z名, 380);
-        const 面 = await page.evaluate(() => ({
-          w: window.画布笔记.panel() ? window.画布笔记.panel().width : null,
-          字号: getComputedStyle(document.querySelector("#notePanel .note-prose")).fontSize,
-        }));
-        记录.push(面.w + "@" + 面.字号);
-        /* 三张人眼核对图：1440×900 下的 30% / 100% / 150%，面板大小应一眼一样 */
-        if (vw === 1440 && (z === 0.30 || z === 1.0 || z === 1.5)) {
-          await page.screenshot({ path: path.join(WORK, "面板-" + Math.round(z * 100) + ".png") });
-        }
-      }
-    }
-    const 全同 = new Set(记录).size === 1 && 记录[0] === "380@15px";
-    check("十二种组合面板宽度和字号全部一样（380 / 15px）", 全同, 记录.join("，"));
-
-    /* ===== 2. 跟随：缩放按钮（不走手势、面板不关）和程序性平移，面板跟着卡右缘 + 8 ===== */
-    {
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await sleep(250);
-      await 关面板();
-      await 摆画布(0.30);
-      await 打开面板();
-      const 前尺寸 = await page.evaluate(() => {
-        const p = window.画布笔记.panel();
-        return { w: p.width, h: p.height };
-      });
-      const 跟随断言 = async (步骤) => {
-        const s = await page.evaluate(() => {
-          const st = window.画布笔记.state();
-          const p = window.画布笔记.panel();
-          const cr = st.card.getBoundingClientRect();
-          return { panelL: p.left, 卡右: cr.right, w: p.width, h: p.height };
-        });
-        check(步骤 + " 面板左 = 页卡右缘 + 8", Math.abs(s.panelL - (s.卡右 + 8)) <= 1.5,
-          JSON.stringify(s));
-        check(步骤 + " 面板尺寸不变", Math.abs(s.w - 前尺寸.w) < 0.5 && Math.abs(s.h - 前尺寸.h) < 0.5,
-          JSON.stringify({ 前: 前尺寸, 后: { w: s.w, h: s.h } }));
-      };
-      /* 手动缩放（缩放按钮不派发手势事件，面板照常开着——规则 3 不涉及） */
-      await page.click("#zoomIn");
-      await sleep(250);
-      await page.click("#zoomIn");
-      await sleep(400);
-      await 跟随断言("缩放按钮 ×2 后");
-      /* 平移（updateTransform 这条路；面板跟随就挂在 #world style 的观察器上） */
-      await page.evaluate(() => {
-        const E = window.画布引擎;
-        E.view.panX -= 120;
-        E.view.panY -= 40;
-        E.updateTransform();
-      });
-      await sleep(400);
-      await 跟随断言("平移后");
-    }
-
-    /* ===== 3. 1024 窄视口：面板按公式收窄到 328、不超出视口、页卡仍可见 ===== */
-    {
-      await page.setViewportSize({ width: 1024, height: 768 });
       await sleep(250);
       await 关面板();
       await 摆画布(0.5);
       await 打开面板();
-      await 验组合("1024×768 窄视口 @50%", 期望面板宽(1024));
+      const 名 = vw + "×" + vh;
+      const s = await 量();
+      验几何(名 + " 双击打开", s);
+      if (s) {
+        check(名 + " 双击打开：页面区完整在视口里、面板右缘不出视口、两者不重叠",
+          s.页.left >= -1 && s.页.top >= -1 && s.页.bottom <= s.vh + 1 && s.panel.right <= s.vw + 1 && s.panel.left >= s.页.right - 1,
+          JSON.stringify({ 页: s.页, panel: s.panel, 视口: [s.vw, s.vh] }));
+        比例记录.push(s.panel.width / s.zoom / s.面板画布宽);
+        /* 缩放按钮（不走手势、面板不关）：放大两档、缩小四档，每一步面板都跟着页卡缩放、保持等高 */
+        await page.click("#zoomIn");
+        await sleep(250);
+        await page.click("#zoomIn");
+        await sleep(500);
+        const 大 = await 量();
+        验几何(名 + " 放大两档后", 大);
+        if (大) {
+          check(名 + " 放大后面板跟着变大（宽、高都按缩放比例）",
+            大.zoom > s.zoom && 近(大.panel.width, s.panel.width * 大.zoom / s.zoom, 2) && 近(大.panel.height, s.panel.height * 大.zoom / s.zoom, 2),
+            JSON.stringify({ 前: s.panel, 后: 大.panel, zoom: [s.zoom, 大.zoom] }));
+          比例记录.push(大.panel.width / 大.zoom / 大.面板画布宽);
+        }
+        if (vw === 1440) await page.screenshot({ path: path.join(WORK, "面板-放大后.png") });
+        for (let i = 0; i < 4; i += 1) { await page.click("#zoomOut"); await sleep(200); }
+        await sleep(500);
+        const 小 = await 量();
+        验几何(名 + " 缩小四档后", 小);
+        if (小) {
+          check(名 + " 缩小后面板跟着变小（宽、高都按缩放比例）",
+            小.zoom < s.zoom && 近(小.panel.width, s.panel.width * 小.zoom / s.zoom, 2) && 近(小.panel.height, s.panel.height * 小.zoom / s.zoom, 2),
+            JSON.stringify({ 前: s.panel, 后: 小.panel, zoom: [s.zoom, 小.zoom] }));
+          比例记录.push(小.panel.width / 小.zoom / 小.面板画布宽);
+        }
+        if (vw === 1440) await page.screenshot({ path: path.join(WORK, "面板-缩小后.png") });
+      }
+    }
+    check("九种状态下 面板屏幕宽 ÷ 缩放 = 面板画布宽（面板跟着画布缩放）",
+      比例记录.length === 9 && 比例记录.every((k) => 近(k, 1, 0.01)), 比例记录.map((k) => k.toFixed(4)).join("，"));
+
+    /* ===== 2. 1440×900 双击打开后的一张（人眼核对：面板贴着页卡右侧、和它等高）===== */
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await sleep(250);
+    await 关面板();
+    await 摆画布(0.5);
+    await 打开面板();
+    await page.screenshot({ path: path.join(WORK, "面板-双击打开.png") });
+
+    /* ===== 3. 固定界面不挪位：面板开着和关着，右上角操作行 / 缩放控件 / 目录按钮 / 快捷键提示
+       位置一模一样；没有避让标记；入口浮在画布之上、点得到（四档视口）===== */
+    const 界面 = () => page.evaluate(() => {
+      const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map((n) => Math.round(n * 100) / 100); };
+      const hint = document.querySelector(".top-right-cluster .kbd-hint");
+      const 摸得到 = (sel) => { const e = document.querySelector(sel); if (!e) return false; const b = e.getBoundingClientRect(); const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!hit && (hit === e || e.contains(hit)); };
+      return {
+        行: r(".top-right-cluster"), 导出: r("#exportLauncher"), 缩放: r(".zoom-controls"), 目录: r("#dirLauncher"),
+        提示display: hint ? getComputedStyle(hint).display : null,
+        避让类: document.body.classList.contains("notes-open"),
+        避让变量: document.documentElement.style.getPropertyValue("--notes-left"),
+        导出可点: 摸得到("#exportLauncher"), 缩放可点: 摸得到(".zoom-controls"), 目录可点: 摸得到("#dirLauncher"),
+      };
+    });
+    for (const [vw, vh] of [[1280, 720], [1440, 900], [1920, 1080], [1024, 768]]) {
+      await page.setViewportSize({ width: vw, height: vh });
+      await sleep(250);
+      await 关面板();
+      await 摆画布(0.5);
+      const 前 = await 界面();
+      await 打开面板();
+      const 后 = await 界面();
+      const 同 = JSON.stringify(前.行) === JSON.stringify(后.行) && JSON.stringify(前.导出) === JSON.stringify(后.导出) &&
+        JSON.stringify(前.缩放) === JSON.stringify(后.缩放) && JSON.stringify(前.目录) === JSON.stringify(后.目录) && 前.提示display === 后.提示display;
+      check(vw + "×" + vh + " 面板开着：导出 / 拼清单 / 拼页面、缩放控件、目录按钮、快捷键提示位置不变（不挪位）", 同,
+        JSON.stringify({ 前: 前, 后: 后 }));
+      check(vw + "×" + vh + " 面板开着：没有避让标记，入口浮在面板之上点得到",
+        !后.避让类 && 后.避让变量 === "" && 后.导出可点 && 后.缩放可点 && 后.目录可点, JSON.stringify(后));
+      if (vw === 1024) {
+        const s = await 量();
+        check("1024×768 窄视口：取景后页面区完整在视口里、面板右缘不出视口",
+          !!s && s.页.left >= -1 && s.页.top >= -1 && s.页.bottom <= s.vh + 1 && s.panel.right <= s.vw + 1, JSON.stringify(s));
+        await page.screenshot({ path: path.join(WORK, "面板-1024.png") });
+      }
     }
 
     /* ===== 4. 隔离：点 / 拖面板不动画布；滚轮滚面板内容、不缩放画布 ===== */
@@ -267,7 +256,7 @@ async function main() {
       await page.setViewportSize({ width: 1440, height: 900 });
       await sleep(250);
       await 关面板();
-      await 摆画布(0.67);
+      await 摆画布(0.5);
       await 打开面板();
       const 视图前 = await page.evaluate(() => {
         const v = window.画布引擎.view;
@@ -281,7 +270,7 @@ async function main() {
         const r = p.getBoundingClientRect();
         return { x: r.x + Math.min(30, r.width / 2), y: r.y + r.height / 2 };
       });
-      check("4 前置：面板里有正文段落", !!段, JSON.stringify(段));
+      check("隔离 前置：面板里有正文段落", !!段, JSON.stringify(段));
       if (段) {
         await page.mouse.move(段.x, 段.y);
         await page.mouse.down();
@@ -293,18 +282,18 @@ async function main() {
           const st = window.画布笔记.state();
           return { zoom: v.zoom, panX: v.panX, panY: v.panY, 选中: st && st.key, 开: !document.getElementById("notePanel").hidden };
         });
-        check("4 点 / 拖面板里面不动画布、面板不关、选中不变",
+        check("隔离 点 / 拖面板里面不动画布、面板不关、选中不变",
           视图后.zoom === 视图前.zoom && 视图后.panX === 视图前.panX && 视图后.panY === 视图前.panY &&
           视图后.选中 === "@page" && 视图后.开, JSON.stringify({ 前: 视图前, 后: 视图后 }));
       }
-      /* 滚轮落在面板上：不缩放画布；面板体滚得动就断 scrollTop，滚不动就退回断机制 */
+      /* 滚轮落在面板上：不缩放不平移画布；面板体滚得动就断 scrollTop，滚不动就退回断机制 */
       const 滚点 = await page.evaluate(() => {
         const b = document.querySelector("#notePanel .note-panel-body");
         const r = b.getBoundingClientRect();
-        return { x: r.x + r.width / 2, y: Math.min(r.y + 200, r.y + r.height / 2),
-          可滚: b.scrollHeight > b.clientHeight, 在面板: window.画布笔记.isPanelTarget(document.elementFromPoint(r.x + r.width / 2, Math.min(r.y + 200, r.y + r.height / 2))) };
+        const x = r.x + r.width / 2, y = Math.min(r.y + 120, r.y + r.height / 2);
+        return { x: x, y: y, 可滚: b.scrollHeight > b.clientHeight, 在面板: window.画布笔记.isPanelTarget(document.elementFromPoint(x, y)) };
       });
-      check("4 前置：滚点落在面板里（isPanelTarget）", 滚点.在面板, JSON.stringify(滚点));
+      check("隔离 前置：滚点落在面板里（isPanelTarget）", 滚点.在面板, JSON.stringify(滚点));
       await page.mouse.move(滚点.x, 滚点.y);
       await page.mouse.wheel(0, 400);
       await sleep(300);
@@ -312,115 +301,13 @@ async function main() {
         const v = window.画布引擎.view;
         return { zoom: v.zoom, panX: v.panX, panY: v.panY, scrollTop: document.querySelector("#notePanel .note-panel-body").scrollTop };
       });
-      check("4 滚轮在面板上不缩放 / 不平移画布",
+      check("隔离 滚轮在面板上不缩放 / 不平移画布",
         滚后.zoom === 视图前.zoom && 滚后.panX === 视图前.panX && 滚后.panY === 视图前.panY, JSON.stringify(滚后));
       if (滚点.可滚) {
-        check("4 滚轮滚的是面板内容（scrollTop 变了）", 滚后.scrollTop > 0, "scrollTop " + 滚后.scrollTop);
+        check("隔离 滚轮滚的是面板内容（scrollTop 变了）", 滚后.scrollTop > 0, "scrollTop " + 滚后.scrollTop);
       } else {
         console.log("注：这一层内容没长过面板体（不可滚），滚动本身由 test-notes-edit.js 用例 25 覆盖，这里只断了不缩放画布和 isPanelTarget。");
       }
-    }
-
-    /* ===== 5. 面板开着时固定界面避让：右上角操作行（拼清单 / 拼页面 / 导出）、缩放
-       控件整组挪到面板左边（body.notes-open + 根元素 --notes-left，right = 100vw −
-       面板左缘 + 12px），四个入口完整可见、点得到（elementFromPoint 四角 + 中心都
-       落在自己上）；1024 窄视口下还不能压左上角目录按钮、不能跑出视口左边；面板
-       关掉后全部回原位（right 24）。导出菜单锚在「导出」按钮下方（同一条 right），
-       1440 下真点一次导出按钮验证菜单跟着按钮走、盖不到面板 ===== */
-    {
-      const 避让检查 = () => page.evaluate(() => {
-        /* 角上采样往里收 6px：按钮有 10px 圆角，贴角 2px 落在圆角外点不到那不是被盖，
-           是圆角本身；边中点收 2px + 中心，覆盖四边和中间（被面板盖住的话哪里都落不上） */
-        const 摸得到 = (el) => {
-          const r = el.getBoundingClientRect();
-          const 点s = [
-            [r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6],
-            [r.left + r.width / 2, r.top + 2], [r.left + r.width / 2, r.bottom - 2],
-            [r.left + 2, r.top + r.height / 2], [r.right - 2, r.top + r.height / 2],
-            [r.left + r.width / 2, r.top + r.height / 2],
-          ];
-          return 点s.every(([x, y]) => {
-            const hit = document.elementFromPoint(x, y);
-            return !!hit && (hit === el || el.contains(hit));
-          });
-        };
-        const 行 = document.querySelector(".top-right-cluster");
-        const 启动器 = Array.from(行.querySelectorAll(".tool-launcher"));
-        const 找 = (字) => 启动器.find((a) => (a.textContent || "").indexOf(字) !== -1);
-        return {
-          类在: document.body.classList.contains("notes-open"),
-          变量: document.documentElement.style.getPropertyValue("--notes-left"),
-          拼清单可点: !!找("拼清单") && 摸得到(找("拼清单")),
-          拼页面可点: !!找("拼页面") && 摸得到(找("拼页面")),
-          导出可点: 摸得到(document.getElementById("exportLauncher")),
-          缩放可点: 摸得到(document.querySelector(".zoom-controls")),
-          行右: 行.getBoundingClientRect().right,
-          行左: 行.getBoundingClientRect().left,
-          目录右: (document.getElementById("dirLauncher") || { getBoundingClientRect: () => ({ right: 0 }) }).getBoundingClientRect().right,
-          缩放右: document.querySelector(".zoom-controls").getBoundingClientRect().right,
-          缩放左: document.querySelector(".zoom-controls").getBoundingClientRect().left,
-          面板左: window.画布笔记.panel() ? window.画布笔记.panel().left : null,
-          vw: window.innerWidth,
-        };
-      });
-      for (const [vw, vh] of [[1280, 720], [1440, 900], [1920, 1080], [1024, 768]]) {
-        await page.setViewportSize({ width: vw, height: vh });
-        await sleep(250);
-        await 关面板();
-        await 摆画布(0.5);
-        await 打开面板();
-        await sleep(400);                       /* 避让的 right 过渡走完 */
-        const s = await 避让检查();
-        const 细节 = JSON.stringify(s);
-        check(vw + " 面板开着：避让标记在（body.notes-open + --notes-left）", s.类在 && !!s.变量, 细节);
-        check(vw + " 面板开着：拼清单 / 拼页面 / 导出 / 缩放控件完整可见不被面板盖",
-          s.拼清单可点 && s.拼页面可点 && s.导出可点 && s.缩放可点, 细节);
-        check(vw + " 面板开着：操作行 / 缩放控件右缘让到面板左缘 − 12",
-          Math.abs(s.行右 - (s.面板左 - 12)) <= 1.5 && Math.abs(s.缩放右 - (s.面板左 - 12)) <= 1.5, 细节);
-        check(vw + " 面板开着：操作行不压目录按钮、不出视口左边；缩放控件不出左边",
-          s.行左 >= s.目录右 + 8 && s.行左 >= 0 && s.缩放左 >= 0, 细节);
-        if (vw === 1024) {
-          await page.screenshot({ path: path.join(WORK, "面板-1024-避让.png") });
-        }
-        if (vw === 1440) {
-          await page.screenshot({ path: path.join(WORK, "面板-1440-避让.png") });
-          /* 真点一次「导出」：按钮挪位后照样点得到（菜单点开了）。这次点击本身按
-             自动隐藏规则 1 把面板关了（点面板外 = 点到外面，既有行为），菜单随后
-             回视口右缘原位——所以「菜单跟着按钮避让」的几何在面板开着时用 is-open
-             类程序加上再量（真实点击链先关面板，量不到那一幕） */
-          await page.click("#exportLauncher");
-          await page.waitForSelector("#exportMenu.is-open", { timeout: 5000 });
-          check("1440 面板开着：真点「导出」点得开菜单（避让后按钮点得到）", true);
-          await page.keyboard.press("Escape");
-          await sleep(300);
-          await 关面板();
-          await 摆画布(0.5);
-          await 打开面板();
-          const 菜单 = await page.evaluate(() => {
-            document.getElementById("exportMenu").classList.add("is-open");
-            const m = document.getElementById("exportMenu").getBoundingClientRect();
-            const b = document.getElementById("exportLauncher").getBoundingClientRect();
-            const p = window.画布笔记.panel();
-            return { 菜单右: m.right, 按钮右: b.right, 菜单底: m.bottom, 按钮底: b.bottom, 面板左: p ? p.left : null };
-          });
-          check("1440 面板开着：导出菜单跟到按钮下方（右缘对齐、在按钮下面、不盖面板）",
-            Math.abs(菜单.菜单右 - 菜单.按钮右) <= 1.5 && 菜单.菜单底 >= 菜单.按钮底 - 1 &&
-            菜单.菜单右 <= 菜单.面板左 - 12 + 1.5, JSON.stringify(菜单));
-          await page.evaluate(() => document.getElementById("exportMenu").classList.remove("is-open"));
-          await sleep(200);
-        }
-      }
-      await 关面板();
-      await sleep(600);                           /* 回原位的过渡走完 */
-      const 复位 = await page.evaluate(() => ({
-        行右: document.querySelector(".top-right-cluster").getBoundingClientRect().right,
-        缩放右: document.querySelector(".zoom-controls").getBoundingClientRect().right,
-        vw: window.innerWidth,
-        类在: document.body.classList.contains("notes-open"),
-        变量: document.documentElement.style.getPropertyValue("--notes-left"),
-      }));
-      check("面板关掉：操作行 / 缩放控件回原位（右缘 = 视口宽 − 24、标记清掉）",
-        !复位.类在 && 复位.变量 === "" && Math.abs(复位.行右 - (复位.vw - 24)) <= 2 && Math.abs(复位.缩放右 - (复位.vw - 24)) <= 2, JSON.stringify(复位));
     }
 
     check("全程没有未捕获的错误", errors.length === 0, errors.slice(0, 5).join(" | "));
