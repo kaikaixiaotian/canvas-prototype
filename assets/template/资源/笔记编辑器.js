@@ -31,9 +31,10 @@
      取值()                              —— 当前正文（整篇 Markdown）
      设值(源码)                          —— 整篇替换
      聚焦() / 失焦() / 只读(flag) / 销毁()
-     弹层开着() / 关弹层()               —— Esc 两段式用；本步先返回 false / 空操作，
-                                            选中气泡、插入菜单、链接浮层的界面在
-                                            下一步做的时候填
+     弹层开着() / 关弹层()               —— Esc 两段式用（方案 3.2）：弹层栈非空 =
+                                            开着；关弹层关掉最上面那层。弹层 =
+                                            选中气泡（含它的字色面板、链接输入框，
+                                            栈里各占一层）、插入菜单、链接浮层
      插入图片(地址)                      —— 光标处插一篇 ![](地址)（粘贴上传用）
      插入片段(标识)                      —— 光标处插一段 ```x-html 片段块（粘贴上传用）
      光标在末尾()                        —— 光标是否停在文档末尾（末尾常驻空段落里也算）
@@ -50,36 +51,60 @@
    一个空段落方便接着写（kit 的 trailing 插件）；空段落不进文件——保存链在
    变更回调里去掉末尾空行（见 画布-笔记编辑.js 的 去尾空行）。
 
-   ▍界面组件（Crepe 的，MIT；样式表 milkdown-components.css 随 加载() 注入）
+   ▍界面组件（本文件 + 三个界面件；Crepe 的组件与图标，MIT；样式表
+     milkdown-components.css 随 加载() 注入）
    列表标签（无序圆点 / 有序序号 / 任务勾选框）、表格行列控件（拖动手柄、对齐、
-   增删行列）、链接浮层（预览 + 编辑）。图标是 Crepe 的 SVG，配色从面板的
-   --np-fg / --np-bg 派生（画布.css 的 .note-prose 一节）。选中气泡、插入菜单
-   的界面在下一步做（插件骨架 plugin-tooltip / plugin-slash 已在产物里）。
+   增删行列）是 Crepe 的，图标配置在 装配界面；链接浮层 Crepe 也有一份（悬停预览
+   + 单地址输入框），但方案要的是「点击出浮层：打开 / 编辑 / 移除，编辑态两个
+   输入框」——自己写了小的（资源\笔记链接浮层.js），Crepe 的那份不再装配。
+   三个界面件（经典脚本，全局变量，index.html 里按依赖顺序引入、都在本文件
+   之前——它们加载时不依赖 MilkdownKit，只在实例创建时被装配）：
+     资源\笔记气泡.js       选中文字的气泡：粗体、斜体、删除线、字色（8 色）、
+                            清除颜色、链接（地址输入框）；Ctrl+K 也走它的输入框
+     资源\笔记插入菜单.js   空行的「+」和「/」两个入口；项目清单可追加（下一
+                            任务加「嵌入页面」直接 push）
+     资源\笔记链接浮层.js   点已有的链接：打开 / 编辑 / 移除
+   配色从面板的 --np-fg / --np-bg 派生（画布.css 的 .note-prose 一节）；弹层根
+   在显示前把面板的这对变量抄过来（弹层挂 body，继承不到面板）。
+
+   ▍弹层栈（Esc 两段式的底层）
+   本文件维护每实例一个栈：界面件开一层 栈.开(名, 关闭函数)，关掉 栈.关(名)；
+   实例.弹层开着() = 栈非空；实例.关弹层() = 关掉栈顶（链接框开着先收输入框、
+   字色面板开着先收面板、然后才是气泡 / 菜单 / 链接浮层本体——逐层退）。
+   面板滚动、窗口 resize、面板收起、点编辑器和弹层以外的地方：整栈收掉
+   （挂滚动关闭 里统一挂监听）。
 
    ▍快捷键（Milkdown 已有的不用重绑：粗体斜体、撤销重做、列表引用这些）
    —— Ctrl+Shift+X 删除线：kit 内置的删除线键位不是它，这里另绑（内核自己的
       键位照旧，不摘）。
-   —— Ctrl+K 链接：内核没有默认键位。有选区时给选区加空链接并进入链接浮层的
-      编辑态（界面在下一步完善）。
+   —— Ctrl+K 链接：内核没有默认键位。有选区 → 打开气泡的链接输入框（已有链接
+      时预填原地址）；没选区 → 插一段空链接文字「链接文字」并选中，再开输入框，
+      取消时撤掉这段。地址的校验在输入框提交时做（见下），不再拦内核命令。
    —— Ctrl+S 归调用方（画布-笔记编辑.js 按编辑焦点拦）。
    ▍链接地址在界面层的校验：内核的 SetLink 命令放行 tel / ftp（显示层已收窄成
-   不可点），但界面不该让用户存一个点不了的链接。链接浮层确认时走 commandsCtx
-   的 SetLink 命令，这里包一层：地址不在白名单内（http / https / mailto / #锚点 /
-   _附件/）就不提交并经 选项.提示 说一句。文档模型不受影响——白名单外的地址
-   照旧按适配层的规则画成不可点的文字。
+      不可点），但界面不该让用户存一个点不了的链接。校验在提交入口做——气泡的
+      地址输入框和链接浮层的编辑态都在调命令之前走 链接地址放行()（http /
+      https / mailto / #锚点 / _附件/），不过就不调命令、经 选项.提示 说一句。
+      文档模型不受影响——白名单外的地址照旧按适配层的规则画成不可点的文字。
    ▍粘贴（对等原 Cherry 封装，约定第 4 节）：图片文件 → 选项.粘贴 交调用方上传
    成附件并以 ![](_附件/…) 插回；.html 文件、以 < 开头的纯文本 → 片段块；
    网页 / Word 的富文本只剩纯文字（编辑器自己复制的内容除外——ProseMirror
    在自己的剪贴板 HTML 里带 data-pm-slice 标记，照常解析，笔记内复制粘贴
    保留格式）。拦截经 editorViewOptionsCtx 的 handlePaste 做（ProseMirror 的
    视图属性，比 DOM 监听可靠——DOM 捕获拦不住 ProseMirror 自己的 paste 处理）。
+   「/」的拦截和链接点击接管走同一组视图属性：handleTextInput（只在空块里认
+   「/」，组词输入不触发它——输入法组词期间不响应）、handleClick（点链接出
+   浮层，返回 true 拦下默认跳转）。
    ▍在被缩放的容器里（约定 11.3 已随面板尺寸方案作废）：本层不再做任何缩放
-   补偿——字号是固定的（画布.css 的 .note-prose），气泡定位在下一步的界面里做。
+   补偿——字号是固定的（画布.css 的 .note-prose），气泡 / 菜单 / 浮层按屏幕
+   坐标定位（面板挪出画布层后没有缩放因子，见重构方案 5.8）。
 
-   加载顺序：index.html 里在 画布-笔记.js、画布-笔记编辑.js 之后（画布侧只在
-   能编辑时才调 加载()/创建()；加载失败调用方退回只读渲染）。内核和适配层
-   （资源/笔记适配.js）都由 加载() 按需注入，index.html 不引它们——适配层在
-   加载时要读 window.MilkdownKit，必须等内核就位（顺序在 加载() 里保证）。
+   加载顺序：index.html 里在 画布-笔记.js、画布-笔记编辑.js 之后，且在三个
+   界面件（笔记气泡 / 笔记插入菜单 / 笔记链接浮层）之后（本文件创建实例时
+   才用它们）。画布侧只在能编辑时才调 加载()/创建()；加载失败调用方退回只读
+   渲染。内核和适配层（资源/笔记适配.js）都由 加载() 按需注入，index.html 不引
+   它们——适配层在加载时要读 window.MilkdownKit，必须等内核就位（顺序在
+   加载() 里保证）。
    ═══════════════════════════════════════════════════════════ */
 (() => {
   /* ===== 库地址：相对本脚本自身解析 ===== */
@@ -179,13 +204,32 @@
   };
 
   /* ===== 链接地址在界面层的白名单（http / https / mailto / #锚点 / _附件/） =====
-     显示层的收窄在 笔记适配.js（tel / ftp 画成不可点）；这里是确认入口的校验：
-     界面不该让用户存一个点不了的链接 */
+     显示层的收窄在 笔记适配.js（tel / ftp 画成不可点）；这里是提交入口的校验：
+     界面不该让用户存一个点不了的链接（气泡的地址输入框、链接浮层的编辑态都在
+     调命令之前走这里） */
   const 外链白名单 = /^(https?:\/\/|mailto:)/i;
   const 附件地址 = /^_附件\/[^/]+$/i;
   function 链接地址放行(地址) {
     const s = String(地址 === undefined || 地址 === null ? "" : 地址).trim();
     return s.charAt(0) === "#" || 外链白名单.test(s) || 附件地址.test(s);
+  }
+
+  /* ===== 弹层栈：Esc 两段式的底层（本文件的 实例.弹层开着()/关弹层() 就是它） =====
+     开(名, 关闭函数) 登记一层；同层重复登记先关旧的；关顶 弹出最上面那层并关掉
+     它（界面件的 关 都是可重入的：没开就返回，不会连环触发） */
+  function 弹层栈() {
+    const 列表 = [];
+    return {
+      开(名, 关闭) { this.关(名); 列表.push({ 名: 名, 关闭: 关闭 }); },
+      关(名) {
+        const i = 列表.findIndex((e) => e.名 === 名);
+        if (i >= 0) { const 条 = 列表.splice(i, 1)[0]; 条.关闭(); }
+      },
+      开着() { return 列表.length > 0; },
+      顶名() { return 列表.length ? 列表[列表.length - 1].名 : null; },
+      关顶() { const 条 = 列表.pop(); if (条) { 条.关闭(); return true; } return false; },
+      全关() { while (列表.length) { const 条 = 列表.pop(); 条.关闭(); } },
+    };
   }
 
   /* ===== 创建（容器, 选项）→ Promise<实例> ===== */
@@ -200,7 +244,364 @@
 
     const 实例盒 = { 当前: null };            /* 异步粘贴回调里用（上传完成时实例可能已销毁） */
     const 视图盒 = { v: null };               /* 嵌入块删除回调里用（创建期间视图还没有） */
+    const 界面盒 = { 气泡: null, 菜单: null, 浮层: null };   /* 界面件控件（装配期还没有，桥里判空） */
+    const 弹层根 = document.createElement('div');
+    弹层根.className = 'note-popup-root';
+    弹层根.setAttribute('data-note-editor-popup', '');   /* 画布侧的遮挡 / Esc / 滚轮判定认它 */
+    弹层根.hidden = false;
+    document.body.appendChild(弹层根);
+    const 栈 = 弹层栈();
     const 占位文本 = String(NOTES.editorPlaceholder || '在这里写笔记…');
+
+    /* ---- 弹层的公共事务：配色、定位、滚动 / 外点 / 面板收起时整栈收掉 ----
+       弹层挂在 body 下（面板在画布层里跟着画布缩放，弹层按屏幕坐标摆、不跟着缩放，
+       继承不到面板的 --np-* 配色——显示前从面板抄一遍。收弹层的监听挂在面板体
+       （滚动）、面板元素（hidden 属性）、window（resize）、document
+       （pointerdown 捕获：点在编辑器和弹层以外就收） */
+    function 得视图() { return 视图盒.v; }
+    function 配色() {
+      const v = 视图盒.v;
+      const 面板 = v && v.dom ? v.dom.closest('.note-panel') : null;
+      let bg = '', fg = '', line = '', accent = '', divider = '';
+      if (面板) {
+        const cs = getComputedStyle(面板);
+        bg = cs.getPropertyValue('--np-bg').trim();
+        fg = cs.getPropertyValue('--np-fg').trim();
+        line = cs.getPropertyValue('--np-line').trim();
+        accent = cs.getPropertyValue('--np-accent').trim();
+        divider = cs.getPropertyValue('--np-divider').trim();
+      }
+      弹层根.style.setProperty('--np-bg', bg || '#ffffff');
+      弹层根.style.setProperty('--np-fg', fg || '#1f1f1f');
+      弹层根.style.setProperty('--np-line', line || 'color-mix(in srgb, var(--np-fg) 14%, transparent)');
+      弹层根.style.setProperty('--np-accent', accent || 'color-mix(in srgb, var(--accent, #c89b6c) 45%, var(--np-fg))');
+      弹层根.style.setProperty('--np-divider', divider || '#4b4b4b');
+    }
+    /* 弹层摆位：锚矩形（屏幕坐标）+ 元素；上方优先放不下翻下方，左右夹进视口 */
+    function 摆层(元素, 锚, 上方优先) {
+      const 宽 = 元素.offsetWidth, 高 = 元素.offsetHeight;
+      const vw = window.innerWidth, vh = window.innerHeight;
+      let left = Math.round(锚.left + 锚.width / 2 - 宽 / 2);
+      left = Math.max(8, Math.min(left, Math.max(8, vw - 宽 - 8)));
+      let top;
+      if (上方优先) {
+        top = Math.round(锚.top - 高 - 8);
+        if (top < 8) top = Math.round(锚.bottom + 8);
+      } else {
+        top = Math.round(锚.bottom + 8);
+        if (top + 高 > vh - 8) top = Math.round(锚.top - 高 - 8);
+      }
+      top = Math.max(8, Math.min(top, Math.max(8, vh - 高 - 8)));
+      元素.style.left = left + 'px';
+      元素.style.top = top + 'px';
+    }
+    /* 任意两个文档位置的屏幕矩形（链接浮层的兜底锚） */
+    function 选区矩形(view, from, to) {
+      const a = view.coordsAtPos(from);
+      const b = view.coordsAtPos(to);
+      const left = Math.min(a.left, b.left);
+      return { left: left, width: Math.max(a.right, b.right) - left, top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) };
+    }
+    let 弹层监听已挂 = false;
+    let 面板观察器 = null;
+    let 视图观察器 = null;
+    /* 面板滚动 / 面板收起 / 点外面：弹层栈整栈收掉。「+」不收——它锚的是光标
+       所在的空块，光标没动它就还在，重摆到新位置即可 */
+    function 收弹层() {
+      栈.全关();
+      if (界面盒.菜单) 界面盒.菜单.重摆();
+    }
+    /* 画布视图变了（拖动 / 捏合 / 缩放按钮 / 程序性取景都会走 updateTransform
+       写 #world 的 style）：面板跟画布一起挪，fixed 的弹层和锚点脱节——全部
+       关掉，「+」也收（下一轮编辑器状态更新会按新位置重新决定显隐）。
+       observer 常驻但回调先看有没有弹层开着，没有弹层时每帧的 style 写入只是
+       空转；canvas:gesturestart 是手势的显式信号，一并监听 */
+    function 视图变了() {
+      if (!栈.开着() && !(界面盒.菜单 && 界面盒.菜单.加号开着 && 界面盒.菜单.加号开着())) return;
+      栈.全关();
+      if (界面盒.菜单) 界面盒.菜单.收加号();
+    }
+    function 挂滚动关闭() {
+      if (弹层监听已挂) return;
+      弹层监听已挂 = true;
+      const v = 视图盒.v;
+      const 面板体 = v && v.dom ? v.dom.closest('.note-panel-body') : null;
+      if (面板体) 面板体.addEventListener('scroll', 收弹层, { passive: true });
+      const 面板 = v && v.dom ? v.dom.closest('.note-panel') : null;
+      if (面板 && typeof MutationObserver === 'function') {
+        /* 面板收起（自动隐藏 / 切层 / 手势）但没经过指针事件时（页面里按 Esc
+           退层）也要把弹层收掉——盯着 hidden 属性 */
+        面板观察器 = new MutationObserver(() => { if (面板.hidden) 收弹层(); });
+        面板观察器.observe(面板, { attributes: true, attributeFilter: ['hidden'] });
+      }
+      window.addEventListener('canvas:gesturestart', 视图变了);
+      const 世界 = (window.画布引擎 && window.画布引擎.dom && window.画布引擎.dom.world) || document.getElementById('world');
+      if (世界 && typeof MutationObserver === 'function' && !视图观察器) {
+        视图观察器 = new MutationObserver(视图变了);
+        视图观察器.observe(世界, { attributes: true, attributeFilter: ['style'] });
+      }
+      window.addEventListener('resize', 收弹层);
+      document.addEventListener('pointerdown', 弹层外点, true);
+    }
+    function 弹层外点(e) {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (弹层根.contains(t)) return;
+      const v = 视图盒.v;
+      if (v && (v.dom === t || v.dom.contains(t))) return;
+      收弹层();
+    }
+    function 收监听() {
+      if (!弹层监听已挂) return;
+      弹层监听已挂 = false;
+      const v = 视图盒.v;
+      const 面板体 = v && v.dom ? v.dom.closest('.note-panel-body') : null;
+      if (面板体) 面板体.removeEventListener('scroll', 收弹层);
+      if (面板观察器) { 面板观察器.disconnect(); 面板观察器 = null; }
+      if (视图观察器) { 视图观察器.disconnect(); 视图观察器 = null; }
+      window.removeEventListener('canvas:gesturestart', 视图变了);
+      window.removeEventListener('resize', 收弹层);
+      document.removeEventListener('pointerdown', 弹层外点, true);
+    }
+
+    /* ---- 界面层的格式动作（三个界面件经 环境 用；直接在文档模型上 dispatch，
+       不拦内核命令——地址校验在各自的提交入口做过了才走到这里） ---- */
+    function 夹范围(范围) {
+      const v = 视图盒.v;
+      const size = v.state.doc.content.size;
+      return { from: Math.max(0, Math.min(范围.from, size)), to: Math.max(0, Math.min(范围.to, size)) };
+    }
+    /* 范围里第一个链接标记（气泡地址框的预填 / 设链接时保留标题用） */
+    function 取链接标记(范围) {
+      const v = 视图盒.v;
+      let 找到 = null;
+      const { from, to } = 夹范围(范围);
+      if (to <= from) return null;
+      v.state.doc.nodesBetween(from, to, (n) => {
+        if (找到) return false;
+        const m = (n.marks || []).find((mk) => mk.type.name === 'link');
+        if (m) { 找到 = m; return false; }
+        return true;
+      });
+      return 找到;
+    }
+    function 取链接(范围) {
+      const m = 取链接标记(范围);
+      return m ? String(m.attrs.href || '') : '';
+    }
+    function 链接类型() {
+      const v = 视图盒.v;
+      return v ? v.state.schema.marks['link'] : null;
+    }
+    /* 给范围设链接（换地址）：先摘旧链接再上新（标题沿用旧的），光标回到范围 */
+    function 设链接(范围, 地址) {
+      const v = 视图盒.v;
+      const 类型 = 链接类型();
+      if (!v || !类型) return false;
+      const { from, to } = 夹范围(范围);
+      if (to <= from) return false;
+      const 旧 = 取链接标记(范围);
+      const TS = MK.pm.state.TextSelection;
+      const tr = v.state.tr.removeMark(from, to, 类型)
+        .addMark(from, to, 类型.create({ href: 地址, title: 旧 ? 旧.attrs.title : null }));
+      tr.setSelection(TS.create(tr.doc, from, to));
+      v.dispatch(tr.scrollIntoView());
+      return true;
+    }
+    /* 链接浮层编辑态的提交：文字、地址一起写回（[文字](地址) 的整段替换） */
+    function 设链接文字(范围, 文字, 地址) {
+      const v = 视图盒.v;
+      const 类型 = 链接类型();
+      if (!v || !类型) return false;
+      const { from, to } = 夹范围(范围);
+      if (to <= from) return false;
+      const 旧 = 取链接标记(范围);
+      const 标题 = 旧 && 旧.attrs.title ? 旧.attrs.title : null;
+      const 文本 = v.state.schema.text(String(文字), [类型.create({ href: 地址, title: 标题 })]);
+      const TS = MK.pm.state.TextSelection;
+      const tr = v.state.tr.replaceWith(from, to, 文本);
+      tr.setSelection(TS.create(tr.doc, from + String(文字).length));
+      v.dispatch(tr.scrollIntoView());
+      return true;
+    }
+    function 去链接(范围) {
+      const v = 视图盒.v;
+      const 类型 = 链接类型();
+      if (!v || !类型) return false;
+      const { from, to } = 夹范围(范围);
+      if (to <= from) return false;
+      v.dispatch(v.state.tr.removeMark(from, to, 类型));
+      return true;
+    }
+    /* 字色：存成 <span style="color: #rrggbb">文字</span>（适配层的配对标签标记，
+       写回用原标签文字）；颜色 = null 是清除：剥掉范围里的颜色标签，文字留着 */
+    function 设色(颜色) {
+      const v = 视图盒.v;
+      const 类型 = v ? v.state.schema.marks['note_tag'] : null;
+      if (!v || !类型) return false;
+      const { from, to } = 夹范围(v.state.selection);
+      if (to <= from) return false;
+      const tr = v.state.tr;
+      if (颜色 == null || 颜色 === '') {
+        /* 只剥颜色标签（span + style 带 color），下划线 / 上下标这些标签留着 */
+        const 剥 = new Set();
+        v.state.doc.nodesBetween(from, to, (n) => {
+          for (const m of n.marks || []) {
+            if (m.type === 类型 && m.attrs.tag === 'span' && /color/i.test(String(m.attrs.style || ''))) 剥.add(m);
+          }
+          return true;
+        });
+        剥.forEach((m) => tr.removeMark(from, to, m));
+        if (!剥.size) return false;
+      } else {
+        const 值 = String(颜色).trim();
+        tr.addMark(from, to, 类型.create({
+          open: '<span style="color: ' + 值 + '">',
+          close: '</span>',
+          tag: 'span',
+          style: 'color: ' + 值,
+        }));
+      }
+      v.dispatch(tr);
+      return true;
+    }
+    /* Ctrl+K 没选区：插一段空链接文字「链接文字」并选中（取消时 撤脚手架 撤掉） */
+    function 开空链接文字() {
+      const v = 视图盒.v;
+      const 类型 = 链接类型();
+      if (!v || !类型) return null;
+      规范落点(v);
+      const 起 = v.state.selection.from;
+      const 文本 = v.state.schema.text('链接文字', [类型.create({ href: '', title: null })]);
+      v.dispatch(v.state.tr.replaceSelectionWith(文本, false).scrollIntoView());
+      const TS = MK.pm.state.TextSelection;
+      v.dispatch(v.state.tr.setSelection(TS.create(v.state.doc, 起, 起 + 4)));
+      return { from: 起, to: 起 + 4 };
+    }
+    function 撤脚手架(范围) {
+      const v = 视图盒.v;
+      const 类型 = 链接类型();
+      if (!v || !类型) return;
+      const { from, to } = 夹范围(范围);
+      if (to <= from) return;
+      const n = v.state.doc.nodeAt(from);
+      const 还是脚手架 = n && n.isText && n.textContent === '链接文字' &&
+        (n.marks || []).some((m) => m.type === 类型 && !String(m.attrs.href || ''));
+      if (还是脚手架) v.dispatch(v.state.tr.delete(from, to));
+      else v.dispatch(v.state.tr.removeMark(from, to, 类型));
+    }
+    /* 浮层「打开」：相对地址按渲染器的口径解析（_附件/… 加 笔记/ 前缀），
+       新标签页 + noopener；白名单外的地址根本不给「打开」按钮 */
+    function 打开地址(地址) {
+      const s = String(地址 || '').trim();
+      if (!链接地址放行(s)) return;
+      const 目标 = /^_附件\//i.test(s) ? '笔记/' + s : s;
+      window.open(目标, '_blank', 'noopener');
+    }
+    /* 插入菜单的「清单」：任务列表写回 - [ ]（方案 3.3）。kit 的 toggleTaskList
+       默认给新清单 * 符号、且空项会被序列化成 <br /> 占位（空段落进 remark 的
+       缺陷，和表格空格子同源）——切换之后把符号改成 -、给空项补一个空格并选中
+       它（第一个字符直接替换空格），文件里不进 <br /> */
+    function 插清单() {
+      const v = 视图盒.v;
+      if (!v) return false;
+      const 零宽清单 = '​';
+      const 命令s = 编辑器ctx.get(MK.core.commandsCtx);
+      命令s.call(MK.gfm.toggleTaskListCommand.key);
+      const tr = v.state.tr;
+      let 选中 = null;
+      v.state.doc.descendants(function (n, pos) {
+        if (n.type.name === 'bullet_list' && !n.attrs.marker) {
+          tr.setNodeMarkup(pos, null, Object.assign({}, n.attrs, { marker: '-' }));
+        }
+        if (n.type.name === 'list_item' && n.attrs.checked != null && n.childCount === 1 &&
+            n.firstChild.type.name === 'paragraph' && n.firstChild.content.size === 0) {
+          const 起 = pos + 2;                       /* 项开 1 + 段落开 1 = 段落内容起点 */
+          tr.insertText(零宽清单, 起, 起);
+          if (选中 == null) 选中 = 起;
+        }
+        return true;
+      });
+      v.dispatch(tr);
+      if (选中 != null) {
+        const TS = MK.pm.state.TextSelection;
+        v.dispatch(v.state.tr.setSelection(TS.create(v.state.doc, 选中, 选中 + 1)));
+      }
+      return true;
+    }
+    /* 插入菜单的「标题 N」：空块变标题。空标题和空表格格子同一类缺陷（mdast
+       里 children 缺失，序列化必崩）——补一个零宽空格并选中它，用户打的第一个
+       字直接替换掉；没打就存成含零宽空格的标题，往返稳定也不可见 */
+    function 插标题(级别) {
+      const v = 视图盒.v;
+      if (!v) return false;
+      const 命令s = 编辑器ctx.get(MK.core.commandsCtx);
+      命令s.call(MK.commonmark.wrapInHeadingCommand.key, 级别);
+      const tr = v.state.tr;
+      let 选中 = null;
+      v.state.doc.descendants(function (n, pos) {
+        if (n.type.name === 'heading' && n.childCount === 0) {
+          const 起 = pos + 1;
+          tr.insertText('​', 起, 起);
+          if (选中 == null) 选中 = 起;
+        }
+        return true;
+      });
+      v.dispatch(tr);
+      if (选中 != null) {
+        const TS = MK.pm.state.TextSelection;
+        v.dispatch(v.state.tr.setSelection(TS.create(v.state.doc, 选中, 选中 + 1)));
+      }
+      return true;
+    }
+    /* 插入菜单的「附件图片」：弹文件选择框，选中的文件走 选项.粘贴 的上传路径
+       （和粘贴图片同一条路，见 画布-笔记编辑.js 的 粘贴） */
+    function 选图片() {
+      if (typeof 选项.粘贴 !== 'function') return;
+      const 输入 = document.createElement('input');
+      输入.type = 'file';
+      输入.accept = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml';
+      输入.style.display = 'none';
+      输入.addEventListener('change', () => {
+        const 文件们 = Array.prototype.slice.call(输入.files || []);
+        if (文件们.length) 选项.粘贴({ 片段: null, 图片: 文件们 }, 实例盒.当前);
+        输入.remove();
+      });
+      document.body.appendChild(输入);
+      输入.click();
+      /* 兜底：一直没选也清掉，不在 body 里堆垃圾 */
+      setTimeout(() => { if (输入.parentNode) 输入.remove(); }, 60000);
+    }
+
+    /* ---- 界面环境（三个界面件只认这里的接口，不碰内核对象）---- */
+    const 环境 = {
+      MK: MK,
+      容器: 弹层根,
+      栈: 栈,
+      图标: 图标,
+      文案: NOTES,
+      选项: 选项,
+      得视图: 得视图,
+      配色: 配色,
+      摆层: 摆层,
+      选区矩形: 选区矩形,
+      挂滚动关闭: 挂滚动关闭,
+      命令: (名, 载荷) => { 编辑器ctx.get(MK.core.commandsCtx).call(名, 载荷); },
+      地址放行: 链接地址放行,
+      提示: (文本) => { if (typeof 选项.提示 === 'function') 选项.提示(String(文本 || '')); },
+      取链接: 取链接,
+      设链接: 设链接,
+      设链接文字: 设链接文字,
+      去链接: 去链接,
+      设色: 设色,
+      开空链接文字: 开空链接文字,
+      撤脚手架: 撤脚手架,
+      打开地址: 打开地址,
+      选图片: 选图片,
+      插清单: 插清单,
+      插标题: 插标题,
+    };
+    let 编辑器ctx = null;         /* 装配界面 里赋值（环境.命令 用） */
 
     /* ---- 粘贴判定（对等原 Cherry 封装，见文件头）----
        走 editorViewOptionsCtx 的 handlePaste（ProseMirror 视图属性）。返回 true =
@@ -303,6 +704,15 @@
       const editor = 适配实例.编辑器;
       const view = 适配实例.视图;
       视图盒.v = view;
+      /* 装配三个界面件（气泡 / 插入菜单 / 链接浮层）。哪个没加载出来就跳过哪个
+         （只影响那一个入口，不连坐） */
+      try {
+        if (window.笔记气泡 && typeof window.笔记气泡.创建 === 'function') 界面盒.气泡 = window.笔记气泡.创建(环境);
+        if (window.笔记插入菜单 && typeof window.笔记插入菜单.创建 === 'function') 界面盒.菜单 = window.笔记插入菜单.创建(环境);
+        if (window.笔记链接浮层 && typeof window.笔记链接浮层.创建 === 'function') 界面盒.浮层 = window.笔记链接浮层.创建(环境);
+      } catch (err) {
+        console.error('[笔记编辑器] 界面件装配失败：', err && (err.stack || err.message || err));
+      }
       const 实例 = {
         取值() {
           return MK.utils.getMarkdown()(editor.ctx);
@@ -329,11 +739,17 @@
         },
         销毁() {
           实例盒.当前 = null;
+          栈.全关();
+          收监听();
+          ['气泡', '菜单', '浮层'].forEach((名) => { if (界面盒[名]) { try { 界面盒[名].销毁(); } catch (err) { /* 已坏就跳过 */ } } });
+          界面盒.气泡 = 界面盒.菜单 = 界面盒.浮层 = null;
+          弹层根.remove();
           return editor.destroy();
         },
-        /* Esc 两段式（本步占位，见文件头）：弹层开着 = false、关弹层 = 空操作 */
-        弹层开着() { return false; },
-        关弹层() { /* 下一步：选中气泡 / 插入菜单 / 链接浮层 */ },
+        /* Esc 两段式（画布-笔记编辑.js 在捕获阶段调）：栈非空 = 弹层开着，
+           关弹层关掉最上面那层（链接框 → 字色面板 → 气泡 / 菜单 / 链接浮层） */
+        弹层开着() { return 栈.开着(); },
+        关弹层() { return 栈.关顶(); },
         /* 在光标处插一篇图片（粘贴上传后插回引用）。原子节点走 replaceSelectionWith */
         插入图片(地址) {
           const s = String(地址 === undefined || 地址 === null ? '' : 地址);
@@ -372,13 +788,14 @@
       return 实例;
     });
 
-    /* ---- 界面装配：组件配置、图标、快捷键、占位、链接校验 ----
+    /* ---- 界面装配：组件配置、图标、视图属性、界面件桥、快捷键、占位 ----
        （写在 return 之后是函数声明提升：装配界面 在 适配.创建 的异步流程里被调；
-       用的 选项 是 创建() 的参数） */
+       用的 选项 / 界面盒 / 环境 是 创建() 的参数和闭包） */
     function 装配界面(editor) {
+      编辑器ctx = editor.ctx;
       editor.config(function (ctx) {
-        /* 组件配置（原来在 适配层，第 4 步搬到这里）：列表标签、表格行列控件、
-           链接浮层的文案和图标 */
+        /* 组件配置（原来在 适配层，第 4 步搬到这里）：列表标签、表格行列控件的
+           图标。链接浮层是自己的（资源\笔记链接浮层.js），不配 Crepe 那份 */
         ctx.set(MK.listItemBlock.listItemBlockConfig.key, {
           renderLabel: function (props) {
             if (props.checked == null) return props.listType === 'bullet' ? (图标.bulletIcon || '') : props.label;
@@ -388,44 +805,115 @@
         ctx.set(MK.tableBlock.tableBlockConfig.key, {
           renderButton: function (type) { return 图标[表格按钮[type]] || ''; },
         });
-        ctx.update(MK.linkTooltip.linkTooltipConfig.key, function (prev) {
-          return Object.assign({}, prev, {
-            linkIcon: 图标.copyIcon, editButton: 图标.editIcon, confirmButton: 图标.confirmIcon, removeButton: 图标.removeIcon,
-            inputPlaceholder: '粘贴链接…',
-          });
-        });
-        /* 链接浮层确认时走 SetLink 命令：包一层界面层的白名单校验（tel / ftp
-           内核放行、显示层已收窄，但界面上不存点不了的链接） */
-        ctx.update(MK.core.commandsCtx, function (cmds) {
-          if (!cmds.__noteLinkGuard) {
-            const 原call = cmds.call;
-            cmds.call = function (name, attrs) {
-              if (name === 'SetLink') {
-                const href = String((attrs && attrs.href) || '');
-                if (!链接地址放行(href)) {
-                  if (typeof 选项.提示 === 'function') {
-                    选项.提示(String(NOTES.linkBadHint || '链接地址只能是 http(s)、mailto、#锚点 或 _附件/…，这次没有改。'));
-                  }
-                  return false;
-                }
-              }
-              return 原call.call(this, name, attrs);
-            };
-            cmds.__noteLinkGuard = true;
-          }
-          return cmds;
-        });
-        /* 网页 / Word 富文本只剩纯文字、图片 / 片段的接管：handlePaste（见文件头） */
+        /* 视图属性：粘贴接管、「/」拦截、链接点击接管（都走 ProseMirror 的视图
+           属性，比 DOM 监听可靠）。「/」和点击经 界面盒 转给界面件——装配期它们
+           还没创建，判空 */
         ctx.update(MK.core.editorViewOptionsCtx, function (opts) {
-          return Object.assign({}, opts, { handlePaste: 粘贴接管 });
+          return Object.assign({}, opts, {
+            handlePaste: 粘贴接管,
+            handleTextInput: function (view, from, to, text) {
+              const 菜 = 界面盒.菜单;
+              return 菜 ? Boolean(菜.输入(view, from, to, text)) : false;
+            },
+            handleClick: function (view, pos, event) {
+              const 浮 = 界面盒.浮层;
+              return 浮 ? Boolean(浮.点击(view, pos, event)) : false;
+            },
+          });
         });
       })
         .use(MK.listItemBlock.listItemBlockComponent)
         .use(MK.tableBlock.tableBlock)
-        .config(MK.linkTooltip.configureLinkTooltip)
-        .use(MK.linkTooltip.linkTooltipPlugin)
+        .use(表格占位插件())
+        .use(界面桥插件())
+        .use(菜单键桥插件())
         .use(占位插件())
         .use(快捷键插件());
+    }
+
+    /* ---- 表格空单元格占位：空段落进 mdast 序列化器会崩（containerPhrasing 读
+       undefined.length——kit 的 gfm 表格写出对空格子的这条缺陷，插入表格、行列
+       控件加行加列、用户清空格子都会踩中）。这里在每个事务之后把空格子补一个
+       空格：格子看着是空的、存的是空格，序列化永远过。倒序插入免去位置映射。
+       撤销 / 重做的事务不做（history 插件给它们打了 history$ 开头的 meta，同名
+       PluginKey 会因计数器错位，所以直接扫 meta 表）：撤销把空格撤掉再补回去，
+       等于把撤销整个抵消掉 ---- */
+    function 表格占位插件() {
+      return MK.utils.$prose(function () {
+        const Plugin = MK.pm.state.Plugin;
+        const PluginKey = MK.pm.state.PluginKey;
+        const 是撤销或重做 = (t) => t.meta && Object.keys(t.meta).some((k) => k.indexOf('history$') === 0);
+        return new Plugin({
+          key: new PluginKey('note-table-fill'),
+          appendTransaction: function (trs, 旧状态, 新状态) {
+            if (!trs.some((t) => t.docChanged)) return null;
+            if (trs.some(是撤销或重做)) return null;
+            const 零宽 = '​';   /* 普通空格会被表格 / 标题裁剪，回读又是空节点，零宽空格往返稳定 */
+        const 空们 = [];
+            新状态.doc.descendants(function (n, pos) {
+              if ((n.type.name === 'table_cell' || n.type.name === 'table_header') &&
+                  n.childCount === 1 && n.firstChild.type.name === 'paragraph' && n.firstChild.content.size === 0) {
+                /* 格子 [pos, …] → 段落 [pos+1, …] → 段落内容起点 pos+2（cellContent
+                   固定是一个段落，子数 1 时就是这个结构）。插在格子开边界上文本
+                   没有落点，会弄出坏结构 */
+                空们.push(pos + 2);
+              }
+              return true;
+            });
+            if (!空们.length) return null;
+            空们.sort((a, b) => b - a);
+            const tr = 新状态.tr;
+            for (const 起 of 空们) tr.insertText(零宽, 起, 起);
+            return tr;
+          },
+        });
+      });
+    }
+
+    /* ---- 界面桥：把编辑器状态变化的每一轮转给三个界面件 ----
+       气泡 / 加号跟着选区走（出现、隐藏、重摆），菜单跟着锚块内容走（过滤词），
+       链接浮层盯着文档变化（记录的链接范围失效就关）。装配期界面件还没有，
+       判空；桥对象把插件生命周期和控件生命周期分开 */
+    function 界面桥插件() {
+      return MK.utils.$prose(function () {
+        const Plugin = MK.pm.state.Plugin;
+        const PluginKey = MK.pm.state.PluginKey;
+        return new Plugin({
+          key: new PluginKey('note-ui-bridge'),
+          view: function (view) {
+            return {
+              update: function (v, prev) {
+                if (界面盒.气泡) { try { 界面盒.气泡.更新(v, prev); } catch (err) { /* 界面件不连坐内核 */ } }
+                if (界面盒.菜单) { try { 界面盒.菜单.更新(v, prev); } catch (err) { /* 同上 */ } }
+                if (界面盒.浮层) { try { 界面盒.浮层.更新(v, prev); } catch (err) { /* 同上 */ } }
+              },
+              destroy: function () {
+                ['气泡', '菜单', '浮层'].forEach((名) => { if (界面盒[名] && 界面盒[名].销毁) { try { 界面盒[名].销毁(); } catch (err) { /* 同上 */ } } });
+                界面盒.气泡 = 界面盒.菜单 = 界面盒.浮层 = null;
+              },
+            };
+          },
+        });
+      });
+    }
+
+    /* ---- 菜单键桥：菜单开着时上下键 / 回车 / 空块退格归菜单 ----
+       Esc 不在这里拦——它由 画布-笔记编辑.js 的捕获监听走 弹层开着()/关弹层() */
+    function 菜单键桥插件() {
+      return MK.utils.$prose(function () {
+        const Plugin = MK.pm.state.Plugin;
+        const PluginKey = MK.pm.state.PluginKey;
+        return new Plugin({
+          key: new PluginKey('note-menu-keys'),
+          props: {
+            handleKeyDown: function (view, event) {
+              const 菜 = 界面盒.菜单;
+              if (!菜 || !菜.开着()) return false;
+              return Boolean(菜.按键(event));
+            },
+          },
+        });
+      });
     }
 
     /* ---- 占位：空文档（单个空段落）时第一个段落显示「在这里写笔记…」----
@@ -454,8 +942,8 @@
     }
 
     /* ---- 快捷键（见文件头）：Ctrl+Shift+X 删除线、Ctrl+K 链接 ----
-       $shortcut 的键表 = { 键位串: 命令 }；命令取 ctx 是装配期闭包，运行期
-       只碰 ProseMirror 的 state / dispatch */
+       $shortcut 的键表 = { 键位串: 命令 }；Ctrl+K 的实际动作在气泡的链接输入框
+       （有选区 → 预填原地址；没选区 → 插空链接文字并选中），地址校验在提交时做 */
     function 快捷键插件() {
       return MK.utils.$shortcut(function (ctx) {
         const commandsCtx = ctx.get(MK.core.commandsCtx);
@@ -465,12 +953,11 @@
             return commandsCtx.call(删除线命令);
           },
           'Mod-k': function (state, dispatch, view) {
-            const sel = state.selection;
-            if (sel.empty) return false;
-            const api = ctx.get(MK.linkTooltip.linkTooltipAPI.key);
-            if (!api || typeof api.addLink !== 'function') return false;
-            api.addLink(sel.from, sel.to);
-            return true;
+            if (view.composing || !view.editable) return false;
+            const 气 = 界面盒.气泡;
+            if (!气) return false;
+            if (state.selection.empty) return Boolean(气.开空链接());
+            return Boolean(气.打开链接框());
           },
         };
       });
