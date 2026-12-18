@@ -668,8 +668,9 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
 }
 /* ===== 笔记（第二期）：角标 + 只读笔记区。类名用 enote- 前缀，不和上面的类名混用 =====
    外观对齐实时画布的 .note-panel / .note-badge（画布.css 那份样式表不在导出文件里，
-   这里按默认浅色重写一份）：白底深字、贴卡右缘一条 2px 深灰竖线、透明底浅灰线条的
-   「圆圈 + 数字」角标；面板 z-index 30、角标 40，和实时画布一样「角标在笔记区之上」 */
+   这里按默认浅色重写一份）：白底深字、贴卡右缘一条 2px 深灰竖线、透明底红色线条的
+   「圆圈 + 数字」角标（和实时画布同一个红，改配色两边一起改）；面板 z-index 30、角标 40，
+   和实时画布一样「角标在笔记区之上」 */
 .enote-badge-wrap {
   position: absolute;
   z-index: 40;
@@ -681,10 +682,10 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   margin: -10px 0 0 -10px;
   box-sizing: border-box;
   padding: 0;
-  border: 1px solid #bfbfbf;
+  border: 1px solid #F5222D;
   border-radius: 50%;
   background: transparent;
-  color: #bfbfbf;
+  color: #F5222D;
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 600;
@@ -692,7 +693,7 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   text-align: center;
   cursor: pointer;
 }
-.enote-badge-wrap:hover { border-color: #8c8c8c; color: #8c8c8c; }
+.enote-badge-wrap:hover { border-color: #CF1322; color: #CF1322; }
 .enote-badge-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .enote-panel {
   position: absolute;

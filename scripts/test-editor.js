@@ -2,7 +2,7 @@
    用法：node scripts/test-editor.js [输出目录]
    在 notes-demo 的临时副本（默认 out/test-editor/）里跑，真本地服务 + 无头 Chromium。
    覆盖：写回器单元检查（保注释 / 调顺序）、流程列表（非卡片画板、列宽紧凑）、页面库加页、
-        拖拽排序 / 从页面库拖入、分支、下拉带中文 + 原始名、失焦自动预览、保存落盘与注释保留、
+        拖拽排序 / 从页面库拖入、分支、分支开关（设置面板滚动后点它，页面下方不出空白）、下拉带中文 + 原始名、失焦自动预览、保存落盘与注释保留、
         连续保存不重复追加、画布出现新流程、尖括号拦截、下载兜底。 */
 "use strict";
 const path = require("path");
@@ -200,6 +200,25 @@ async function main() {
     await page.locator(".wb-select__pop:not([hidden]) .wb-select__opt").nth(1).click();
     await sleep(300);
     check("分支去向选定后步骤列表出现分支小标签", (await page.locator("#stepList .step-branch").count()) === 1 && (await page.locator("#stepList .step-branch").first().textContent()).includes("N-状态页"), (await page.locator("#stepList .step-branch").first().textContent()));
+
+    /* ④c 开关（分支的「虚线：系统自动」）：设置面板滚过之后点它，页面下方不能多出空白。
+       开关里藏着的 checkbox 是绝对定位，包含块得是开关自己：往上找不到已定位的祖先时包含块是整个文档——
+       面板滚动它不跟着走、也不被面板裁掉，停在原地把文档撑高；点开关时浏览器聚焦它再滚进视口，窗口就被滚到空白上 */
+    const 开关位置 = await page.evaluate(() => {
+      const insp = document.getElementById("inspector"), sw = document.querySelector("#branchList .wb-switch");
+      sw.scrollIntoView({ block: "center" });
+      const l = sw.getBoundingClientRect(), i = sw.querySelector("input").getBoundingClientRect();   /* 修好时 checkbox 垂直居中在开关里 */
+      return { 滚过: insp.scrollTop, 贴着: i.top >= l.top - 1 && i.bottom <= l.bottom + 1 && i.left >= l.left - 1 && i.right <= l.right + 1, 偏移: Math.round(i.top - l.top) };
+    });
+    check("设置面板滚过之后，开关里的 checkbox 还贴在开关上", 开关位置.滚过 > 0 && 开关位置.贴着, JSON.stringify(开关位置));
+    await page.setViewportSize({ width: 1800, height: 560 });   /* 矮窗口（笔记本开了缩放就是这样）：藏着的 checkbox 更容易落到视口外 */
+    await sleep(250);
+    await page.locator("#branchList .wb-switch__text").first().click();
+    await sleep(300);
+    const 空白 = await page.evaluate(() => ({ 高: document.documentElement.scrollHeight, 视口: innerHeight, 滚动: scrollY, 开: document.querySelector("#branchList .wb-switch input").checked }));
+    check("点分支的「虚线：系统自动」开关：切换生效、窗口没滚、页面下方没有空白", 空白.开 === true && 空白.滚动 === 0 && 空白.高 <= 空白.视口, JSON.stringify(空白));
+    await page.setViewportSize({ width: 1800, height: 1000 });
+    await sleep(250);
 
     /* ⑥ 保存落盘：注释保留 + 连续保存不重复追加 */
     const saveResp = await saveAndWait(page);

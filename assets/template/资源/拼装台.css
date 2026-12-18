@@ -117,7 +117,10 @@ input[type=checkbox]{width:auto;min-height:0}
 .seg__btn.active small{color:#6b93e8}
 
 /* 开关 */
-.wb-switch{display:inline-flex;align-items:center;gap:9px;cursor:pointer;user-select:none;min-height:30px}
+/* label 自己当包含块：里面藏起来的 checkbox 是绝对定位，往上找不到已定位的祖先时包含块是整个文档——
+   右侧面板一滚它不跟着滚、也不被面板裁掉，停在原地把文档撑高；点开关时浏览器聚焦 checkbox 再把它滚进视口，
+   整个窗口就被滚到下面那截空白上 */
+.wb-switch{position:relative;display:inline-flex;align-items:center;gap:9px;cursor:pointer;user-select:none;min-height:30px}
 .wb-switch input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}
 .wb-switch__track{position:relative;width:38px;height:22px;border-radius:999px;background:#c9d0da;transition:background .15s;flex:0 0 auto}
 .wb-switch__track:after{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s}

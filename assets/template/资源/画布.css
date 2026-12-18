@@ -1152,10 +1152,11 @@
   }
   .note-frame[hidden] { display: none; }
   /* 角标：wrap 定位在锚点（圆心）上；视觉圆 20px 画布坐标（缩放很小时跟着变小是
-     预期的），命中区直径 --hz 由画布-笔记.js 随缩放同步（屏幕上 max(28, 20×zoom+8)px）：
+     预期的），命中区直径 --hz 由 画布-笔记.js 随缩放同步（屏幕上 max(28, 20×zoom+8)px）：
      缩放小时保底点得中，放大时跟着视觉圆变大、外圈也在命中区里。角标用不带语义的
      div（不设 tabindex），不用 button：手指 / 鼠标从角标上起手拖动照常进画布的平移
-     手势 */
+     手势。颜色是红色（和虚线框标题附注同一个红）：哪一页挂着笔记要一眼看到，
+     导出画布里 .enote-badge-wrap 是同一套配色，改这里要一起改 */
   .note-badge-wrap {
     position: absolute;
     width: 0;
@@ -1183,10 +1184,10 @@
     width: 20px;
     height: 20px;
     box-sizing: border-box;
-    border: 1px solid #bfbfbf;
+    border: 1px solid #F5222D;
     border-radius: 50%;
     background: transparent;
-    color: #bfbfbf;
+    color: #F5222D;
     font: 600 12px/18px system-ui, sans-serif;
     text-align: center;
     pointer-events: none;
@@ -1194,7 +1195,7 @@
     -webkit-user-select: none;
   }
   .note-badge-hit:hover + .note-badge,
-  .note-badge-hit:active + .note-badge { border-color: #8c8c8c; color: #8c8c8c; }
+  .note-badge-hit:active + .note-badge { border-color: #CF1322; color: #CF1322; }
 
   /* ===== 就地编辑（画布-笔记编辑.js，约定第 11 节）：面板头部右侧的保存状态
      和「清空」===== 没有「编辑 / 保存 / 取消」按钮：点进正文就地编辑（编辑器

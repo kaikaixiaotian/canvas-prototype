@@ -1,6 +1,6 @@
 ---
 name: canvas-prototype
-version: 2.3.2
+version: 2.3.3
 description: 用无限画布搭建与维护原型（HTML 页面 + 套件组件、构建期布局、画布拼装台、agent CLI）。用户明确提到画布原型 / 画布模板 / 页面清单 / 流程框 / 交互标注 / 拼装台时使用；泛泛的「做个原型 / demo」不触发。
 ---
 
