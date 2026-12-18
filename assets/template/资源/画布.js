@@ -11,8 +11,9 @@
   // 本文件创建并暴露 window.画布引擎（E）：view 是缩放平移状态（zoom / panX / panY 可读写），
   // dom 是 viewport / world 引用，其余是各模块共用的函数和常量。挂到 E 上给其它模块用的接口：
   //   applyWheel（应用一次 Ctrl/⌘ 滚轮缩放）  endCanvasPan（结束平移）  focusPage（动画放大并居中到一张卡，
-  //   可选 opts.aside 给右侧笔记区留位）
+  //   可选 opts.aside 给右侧笔记区留位、opts.rightInset 给右侧浮窗让位）  fitView（打开时的取景）
   //   updateTransform  updateLiveDiag  cardByContentWindow（按 iframe 的 contentWindow 找到卡片）
+  //   diagNodes（性能诊断的两个文字节点，清单浮窗挂进自己的状态行）
   // 触屏的双指捏合在核心里统一按 pointer 事件算（空白处的原生手指 + 卡片里转发来的合成手指），
   // 画布-交互.js 只要把每根手指的 pointer 事件派发上来，不需要另调接口。
   // ═══════════════════════════════════════════════════════════
@@ -85,15 +86,47 @@
       missing: '清单引用的页面文件不存在，已跳过：{path}',
       noTarget: '分支「到」解析不到目标，已忽略：{to}',
     },
-    /* 右上角快捷键提示那一行尾部的性能诊断：渲染方式 + 当前存活 iframe 数，悬停看完整渲染器字符串；
-       缩放低于懒加载门槛（8%）时再显示一句「页面不加载」的提醒，高于门槛不占位置 */
+    /* 性能诊断：渲染方式 + 当前存活 iframe 数，显示在「清单」浮窗「操作」一栏底部的状态行
+       （悬停看完整渲染器字符串）。缩放低于懒加载门槛（8%）时缩放按钮旁亮「页面未加载」小标，
+       悬停是完整的一句 */
     diag: {
       gpu: '显卡渲染',
       sw: '软件渲染',
       pages: '实时页面 {n}',
       lowZoom: '已缩到 8% 以下：页面不加载，放大后显示',
+      lowZoomShort: '页面未加载',
     },
-    kbdHints: [['Ctrl / ⌘ + 拖动', '平移'], ['Ctrl / ⌘ + 滚轮', '缩放'], ['双击页卡', '放大']],
+    /* 右上角「清单」浮窗（资源/清单浮窗.js）的文案：按钮、三个分页、搜索、空状态、脚注、操作清单。
+       右上角原来那一行快捷键提示（2.3.3 去掉）挪到这里：要查的时候打开看，平时不占位置 */
+    lists: {
+      button: '清单',
+      title: '清单：笔记区、标注和操作',
+      dialogLabel: '清单',
+      close: '关闭清单',
+      tabs: { notes: '笔记', annots: '标注', ops: '操作' },
+      search: { notes: '搜索笔记…', annots: '搜索标注…', ops: '搜索操作…' },
+      ariaSearch: '搜索清单',
+      clearSearch: '清空搜索',
+      notesEmpty: '这个项目还没有笔记',
+      notesNoCard: '不在画布上',
+      wholePage: '整页',
+      missing: '失联',
+      annotsEmpty: '画布上没有标注',
+      opsEmpty: '没有匹配的操作',
+      noMatch: '没有匹配的条目',
+      footNotes: '点一条笔记：画布转到那张页卡，右侧打开它的笔记区。',
+      footAnnots: '点一条标注：画布转到那张标注卡。',
+      footOps: '在笔记区里打字时，按键先让给编辑器。',
+      statusLabel: '状态',
+      ops: [
+        { title: '画布', items: [['Ctrl / ⌘ + 拖动', '平移'], ['Ctrl / ⌘ + 滚轮', '缩放'], ['触屏单指 / 双指', '平移 / 捏合缩放'], ['右下角 − + 重置', '缩放按钮']] },
+        { title: '页卡', items: [['双击页卡', '放大并居中到这一页'], ['页卡里的滚动区', '鼠标停上去直接滚'], ['悬停页卡里的组件', '显示 hover 效果']] },
+        { title: '笔记区', items: [['双击页卡', '打开这一页的笔记区'], ['点组件旁的红色角标', '切到这个组件的笔记'], ['点笔记正文', '就地编辑，停手自动保存'], ['空行的 + 或 /', '插入标题、表格、清单、图片、HTML 片段'], ['选中文字', '弹出格式气泡'], ['Ctrl / ⌘ + S', '立即保存'], ['Esc', '关弹层 → 退出编辑 → 退一层 → 收起']] },
+        { title: '界面', items: [['Ctrl / ⌘ + K', '项目目录'], ['右上角「导出」', '导出图片或 HTML 画布'], ['右上角「清单」', '笔记区 / 标注 / 操作清单'], ['左上角「原型」', '回到画布']] },
+      ],
+    },
+    /* 左上角「原型」按钮：目录右边，回到画布（目前画布是唯一的页面，按钮给以后的别的页面留位） */
+    proto: { button: '原型', title: '回到画布：收起目录和清单，回到打开时的取景' },
   };
 
   // Chrome strings live in UI_STRINGS too — applied here so the static HTML
@@ -101,20 +134,15 @@
   document.getElementById('zoomIn').setAttribute('aria-label', UI_STRINGS.zoom.zoomIn);
   document.getElementById('zoomOut').setAttribute('aria-label', UI_STRINGS.zoom.zoomOut);
   document.getElementById('zoomReset').setAttribute('aria-label', UI_STRINGS.zoom.reset);
-  document.getElementById('kbdHint').innerHTML = UI_STRINGS.kbdHints
-    .map(([keys, action]) => `<span><kbd>${keys}</kbd> ${action}</span>`)
-    .join('');
 
   /* ===== 性能诊断：渲染方式（显卡 / 软件）+ 当前存活 iframe 数 =====
-     挂在右上角快捷键提示那一行的末尾，不显眼；悬停显示完整渲染器字符串。
-     渲染器取 WEBGL_debug_renderer_info 的字符串，含 SwiftShader、llvmpipe、Software、
-     Basic Render 时算软件渲染。存活 iframe 数随懒加载的创建 / 卸载更新（updateLiveDiag） */
+     两个文字节点由「清单」浮窗（资源/清单浮窗.js）挂到它「操作」一栏底部的状态行里，
+     这里只建、只更新。渲染器取 WEBGL_debug_renderer_info 的字符串，含 SwiftShader、llvmpipe、
+     Software、Basic Render 时算软件渲染。存活 iframe 数随懒加载的创建 / 卸载更新（updateLiveDiag） */
   const diagRenderEl = document.createElement('span');
   const diagLiveEl = document.createElement('span');
-  const diagZoomEl = document.createElement('span');
   diagRenderEl.className = 'diag-info';
   diagLiveEl.className = 'diag-info';
-  diagZoomEl.className = 'diag-info is-zoom-hint';
   try {
     const cv = document.createElement('canvas');
     const gl = cv.getContext('webgl2') || cv.getContext('webgl');
@@ -124,21 +152,21 @@
     diagRenderEl.title = full;
     diagRenderEl.textContent = (isSoft ? UI_STRINGS.diag.sw : UI_STRINGS.diag.gpu) + ' · ';
   } catch (err) { /* WebGL 探测不了：只显示存活数 */ }
-  document.getElementById('kbdHint').appendChild(diagRenderEl);
-  document.getElementById('kbdHint').appendChild(diagLiveEl);
-  document.getElementById('kbdHint').appendChild(diagZoomEl);
   /* 存活 iframe 数变化时更新（ensureFrame / removeFrame / 加载完成处调用）。
      首次刷数在下面 world、viewport 取到之后（updateLiveDiag 引用 world） */
   function updateLiveDiag() {
     const n = world.querySelectorAll('.canvas-el[id^="page-"] iframe').length;
     diagLiveEl.textContent = UI_STRINGS.diag.pages.split('{n}').join(String(n));
   }
-  /* 缩放低于懒加载门槛时显示「页面不加载」提醒并让整行提示可见；高于门槛收起、不占位置 */
+  /* 缩放低于懒加载门槛：缩放按钮旁亮「页面未加载」小标（悬停是完整的一句）；高于门槛收起。
+     小标在 index.html 里（2.3.3 加的）：老项目的 index.html 没有它时只是不显示，不报错 */
+  const diagZoomEl = document.getElementById('zoomLowZoom');
+  if (diagZoomEl) {
+    diagZoomEl.title = UI_STRINGS.diag.lowZoom;
+    diagZoomEl.textContent = UI_STRINGS.diag.lowZoomShort;
+  }
   function updateZoomHint() {
-    const low = zoom < E.LAZY_MIN_ZOOM;
-    diagZoomEl.textContent = low ? UI_STRINGS.diag.lowZoom : '';
-    diagZoomEl.hidden = !low;
-    document.getElementById('kbdHint').classList.toggle('is-forced', low);
+    if (diagZoomEl) diagZoomEl.hidden = !(zoom < E.LAZY_MIN_ZOOM);
   }
 
   const viewport = document.getElementById('viewport');
@@ -168,6 +196,8 @@
     themeStyle: exportStyle,
     FONT_SANS: FONT_SANS,
     FONT_MONO: FONT_MONO,
+    /* 性能诊断的两个文字节点（见上）：「清单」浮窗把它们挂进自己的状态行 */
+    diagNodes: { render: diagRenderEl, live: diagLiveEl },
   };
   Object.defineProperties(E.view, {
     zoom: { get() { return zoom; }, set(v) { zoom = v; } },
@@ -273,9 +303,10 @@
   let panPending = false, panPointerId = null, panStartX = 0, panStartY = 0;
 
   function isCanvasInteractiveTarget(target) {
-    /* .note-panel：笔记区面板（画布-笔记.js）——按在面板上不开始平移画布 */
+    /* .note-panel：笔记区面板（画布-笔记.js）——按在面板上不开始平移画布；
+       .list-panel：右上角「清单」浮窗（清单浮窗.js），浮在画布上、自己滚动 */
     return target instanceof Element &&
-      !!target.closest('button, a, input, textarea, select, [contenteditable], .zoom-controls, .note-panel');
+      !!target.closest('button, a, input, textarea, select, [contenteditable], .zoom-controls, .note-panel, .list-panel');
   }
 
   function endCanvasPan(pointerId) {
@@ -420,15 +451,19 @@
   /* ===== 点击页面：动画放大并居中进入该页面 =====
      opts.aside（可选，画布坐标 px）：右侧笔记区的占位宽（面板 400，紧贴原型、无间距）。
      带上它就按「卡宽 + aside」取景和居中，卡和右侧笔记区一起落进视口；
-     不带（目录抽屉跳转、缩放按钮、原生双击等）行为不变 */
+     不带（目录抽屉跳转、缩放按钮、原生双击等）行为不变。
+     opts.rightInset（可选，屏幕 px）：视口右侧被浮窗挡住的宽度（清单浮窗开着时）——
+     取景和居中都只算左边没被挡住的那一段，卡和笔记区不会被压在浮窗底下 */
   function focusPage(el, opts) {
     const r = viewport.getBoundingClientRect();
     const px = parseFloat(el.style.left), py = parseFloat(el.style.top);
     const w = el.offsetWidth, h = el.offsetHeight;
     const aside = opts && typeof opts.aside === 'number' && opts.aside > 0 ? opts.aside : 0;
-    const fit = Math.min((r.width - 120) / (w + aside), (r.height - 120) / h);
+    const inset = opts && typeof opts.rightInset === 'number' && opts.rightInset > 0 ? Math.min(opts.rightInset, r.width * 0.6) : 0;
+    const availW = r.width - inset;
+    const fit = Math.min((availW - 120) / (w + aside), (r.height - 120) / h);
     const tz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fit));
-    const tx = r.width / 2 - (px + (w + aside) / 2) * tz;
+    const tx = availW / 2 - (px + (w + aside) / 2) * tz;
     const ty = r.height / 2 - (py + h / 2) * tz;
     const sx = panX, sy = panY, sz = zoom, t0 = performance.now(), D = 350;
     function step(t) {
@@ -580,6 +615,7 @@
     }
     updateTransform();
   }
+  E.fitView = fitView;               /* 左上角「原型」按钮（清单浮窗.js）：回到打开时的取景 */
   /* 复位视图：框住全图 */
   function fitAllView() {
     fitToEls(Array.from(world.querySelectorAll('.canvas-el')));

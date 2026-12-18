@@ -779,7 +779,9 @@
   async function 取导出笔记(sceneCards) {
     const svc = window.画布本地服务;
     if (!svc || !svc.令牌) return null;
-    const resp = await fetch(NOTE_EXPORT.apiPath, { cache: 'no-store', headers: { 'x-canvas-token': String(svc.令牌) } });
+    /* 经 服务客户端.js 的 画布服务.请求 发（服务重启过、令牌作废时它自己取新令牌重试）；没有它就普通 fetch */
+    const 发 = window.画布服务 && typeof window.画布服务.请求 === 'function' ? window.画布服务.请求 : fetch;
+    const resp = await 发(NOTE_EXPORT.apiPath, { cache: 'no-store', headers: { 'x-canvas-token': String(svc.令牌) } });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const pack = await resp.json();
     if (!pack || pack.ok !== true || !Array.isArray(pack.笔记)) throw new Error('响应格式不对');

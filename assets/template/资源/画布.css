@@ -91,9 +91,8 @@
   /* ===== 触屏没有 hover：卡片和画布的悬停效果只在能悬停的设备（鼠标 / 触控板）上生效 =====
      触屏上轻点一下，浏览器会把点到的元素链标成 :hover、保持到下一次点别处（卡片滚动区上的
      轻点拦不掉：那一次要交给浏览器原生滚动，随后的兼容鼠标事件照常派发）。不按设备区分，
-     点过的卡片会一直浮着、快捷键提示会一直挂在手机上。卡片浮起（下面两条）和画布快捷键
-     提示（.canvas-viewport:hover ~ .top-right-cluster .kbd-hint）、缩放按钮的悬停反馈都包在 (hover: hover) 里；
-     工具栏 / 目录抽屉 / 导出按钮的悬停反馈保持原样 */
+     点过的卡片会一直浮着。卡片浮起（下面两条）包在 (hover: hover) 里；
+     工具栏 / 目录抽屉 / 导出按钮 / 清单浮窗的悬停反馈保持原样 */
   @media (hover: hover) {
     .canvas-el:hover { z-index: 10; }
   }
@@ -331,12 +330,11 @@
     -webkit-backdrop-filter: blur(12px);
   }
 
-  /* ===== 右上角操作行：快捷键提示行 + 导出按钮排成一行 =====
-     fixed 在原导出按钮的位置（top 20 / right 24），flex 布局让提示行右缘始终贴着按钮左缘
-     （间距 12px、垂直居中），按钮文字换语言宽度变了也对齐——都不用脚本量宽。
-     max-width 防止窄窗口时整行伸出屏幕左缘、压住左上角目录按钮：目录按钮实测宽 99.5px
-     （left 20，窄屏 12；条目数再多一位数也不超 115px），左缘留到 144px 处有余量。
-     容器自己不接收鼠标（隐藏时和空隙处不挡画布悬停），按钮和诊断文字收回事件 */
+  /* ===== 右上角操作行：拼装入口、导出按钮、清单按钮排成一行 =====
+     fixed（top 20 / right 24），flex 布局，gap 12px、垂直居中；按钮文字换语言宽度变了也只往左长。
+     2.3.3：最左边那一行快捷键提示去掉了（挪进「清单」浮窗），行里只剩按钮，都 flex-shrink: 0。
+     左上角那一行（目录 + 原型）最宽约 200px（left 20，窄屏 12）；窄到两项挤不下时拼装入口
+     收起（≤700px，见下面 .tool-launcher）。容器自己不接收鼠标（空隙处不挡画布悬停），按钮收回事件 */
   .top-right-cluster {
     position: fixed;
     top: 20px; right: 24px;
@@ -344,11 +342,10 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    max-width: calc(100vw - 168px);
     pointer-events: none;
   }
 
-  /* 2.0 拼装台入口：与导出按钮同高，排在快捷键提示右侧、导出按钮左侧；窄屏只留导出按钮 */
+  /* 2.0 拼装台入口：与导出按钮同高，排在导出按钮左边；窄屏收起 */
   .tool-launcher {
     pointer-events: auto;
     flex-shrink: 0;
@@ -512,79 +509,261 @@
   .export-toast.is-error { border-color: rgba(200,155,108,0.55); color: var(--text); }
   .export-toast a { color: var(--accent); white-space: nowrap; }
 
-  /* ===== keyboard hint ===== */
-  /* 快捷键提示行在右上角操作行（.top-right-cluster）里排最左侧，后面依次是拼装入口和「导出」按钮；
-     同一行、垂直居中；性能诊断和「页面不加载」提醒跟在行尾 */
-  .kbd-hint {
+  /* ===== 缩放按钮旁的「页面未加载」小标（2.3.3；缩到懒加载门槛 8% 以下时由画布.js 亮起）=====
+     右上角原来那一行快捷键提示（含这里的诊断文字）同版本去掉了：快捷键挪进「清单」浮窗的
+     「操作」一栏，诊断挪到它的状态行，只剩这一条要不用打开浮窗也看得见的提醒 */
+  .zoom-lowzoom {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 9px;
+    border-left: 1px solid var(--border);
+    color: var(--accent);
+    font-family: var(--font-sans);
     font-size: 10px;
-    color: var(--text-tertiary);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    cursor: help;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .zoom-lowzoom[hidden] { display: none; }
+
+  /* ===== 「清单」按钮上的条数（右上角操作行最右边那个按钮；浮窗见下面的清单浮窗一段）===== */
+  .list-launcher svg { color: var(--accent); }
+  .list-launcher-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: var(--accent-dim);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .list-launcher-count[hidden] { display: none; }
+  /* 窄窗口收起拼装入口：右上角只剩「导出」「清单」，左上角那一行才不会被挤到 */
+  @media (max-width: 700px) {
+    .tool-launcher { display: none; }
+  }
+
+  /* ===== 清单浮窗（清单浮窗.js）：右上角「清单」按钮打开的右侧悬浮窗 =====
+     fixed 在右上角操作行下方（top 70 = 20 + 38 + 12），下缘留在缩放按钮上方（bottom 84）；
+     宽 340，≤520px 的窄屏左右各留 12px 铺满。不带遮罩：开着的时候画布照常拖动缩放，
+     笔记区取景会给它让位（画布-笔记.js）。层级 1150：高于画布和笔记区，低于右上角按钮
+     和导出菜单（1200）、目录抽屉的遮罩（1300）。收起时右移一点、淡出 */
+  .list-panel {
+    position: fixed;
+    top: 70px; right: 24px; bottom: 84px;
+    z-index: 1150;
+    width: 340px;
+    max-width: calc(100vw - 48px);
     display: flex;
-    gap: 12px;
-    min-width: 0;
-    overflow: hidden;
+    flex-direction: column;
+    background: linear-gradient(180deg, #1a1a19 0%, #151514 100%);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    transform: translateX(14px);
     opacity: 0;
-    transition: opacity 0.4s ease;
+    visibility: hidden;
     pointer-events: none;
+    transition: transform 220ms cubic-bezier(0.2,0.7,0.2,1), opacity 180ms ease, visibility 0s linear 220ms;
+    font-family: var(--font-sans);
+    color: var(--text);
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .list-panel.is-open {
+    transform: none;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 220ms cubic-bezier(0.2,0.7,0.2,1), opacity 180ms ease, visibility 0s linear 0s;
+  }
+  @media (max-width: 520px) {
+    .list-panel { top: 64px; right: 12px; left: 12px; bottom: 76px; width: auto; max-width: none; }
+  }
+  .list-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 12px 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  /* 分页：分段控件（笔记 / 标注 / 操作），数字是不随搜索变的条数 */
+  .list-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+  }
+  .list-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
   }
   @media (hover: hover) {
-    .canvas-viewport:hover ~ .top-right-cluster .kbd-hint { opacity: 1; }
+    .list-tab:hover { color: var(--text); }
   }
-  /* 缩放低于懒加载门槛（引擎加 is-forced）：「页面不加载」提醒出现，整行提示不用悬停也可见 */
-  .kbd-hint.is-forced { opacity: 1; }
-  .kbd-hint kbd {
+  .list-tab.is-active {
+    background: var(--surface-raised);
+    border-color: var(--border);
+    color: var(--text);
+  }
+  .list-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .list-tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    color: var(--text-tertiary);
     font-family: var(--font-mono);
-    padding: 2px 6px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    font-size: 10px;
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 16px;
   }
-  /* 行内项放不下时省略号收缩（诊断项本来就有同样的一套）；flex-shrink: 10 让
-     快捷键提示和诊断先收缩，行尾的「页面不加载」提醒最后才动 */
-  .kbd-hint > span:not(.is-zoom-hint) {
+  .list-tab-count[hidden] { display: none; }
+  .list-tab.is-active .list-tab-count { background: var(--accent-dim); color: var(--accent); }
+  /* 搜索框复用目录抽屉的 .dir-search，边距收一点 */
+  .list-search { margin: 12px 14px 6px; }
+  .list-scroll { padding: 2px 8px 10px; }
+  /* 条目复用 .dir-item / .dir-group / .dir-badge；这里是两行文字的部分 */
+  .list-text {
+    flex: 1 1 auto;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .list-name {
+    font-size: 12.5px;
+    line-height: 18px;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-    flex-shrink: 10;
   }
-  /* 性能诊断（渲染方式 / 存活页面数）：跟在快捷键提示后面，悬停可看完整渲染器字符串 */
-  .kbd-hint .diag-info {
-    pointer-events: auto;
-    cursor: help;
-    min-width: 0;
+  .list-sub {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--text-tertiary);
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .kbd-hint .diag-info[hidden] { display: none; }
-  /* 「页面不加载」提醒：小徽章样式，和普通提示区分；允许折行——窄窗口整行放不下时
-     它折成两行而不是被省略号截断，is-forced 时完整可见（overflow-wrap 让它的
-     最小宽度不卡在整句上，flex 才能把它压到提示行的盒子里） */
-  .kbd-hint .diag-info.is-zoom-hint {
-    padding: 2px 6px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 4px;
+  .list-sub code {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: color-mix(in srgb, var(--text-secondary) 85%, transparent);
+  }
+  .list-item { align-items: center; padding: 7px 9px; }
+  .list-item:disabled { cursor: default; opacity: 0.55; }
+  .list-item:disabled:hover { background: transparent; color: var(--text-secondary); }
+  .list-item.is-current .dir-ic { color: var(--accent); }
+  /* 「失联」「不在画布上」两种徽章是警示色（和笔记角标同一个红） */
+  .dir-badge.is-missing {
+    border-color: rgba(245,34,45,0.35);
+    background: rgba(245,34,45,0.12);
+    color: #ff7875;
+  }
+  /* 操作清单的行：按键 + 说明，按键一栏定宽对齐（放不下的折行）。只读列表，行本身不进 Tab 序 */
+  .list-op {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
     color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    line-height: 18px;
+    text-align: left;
     cursor: default;
+  }
+  .list-op + .list-op { margin-top: 1px; }
+  .list-op kbd {
+    flex: 0 0 124px;
+    min-width: 0;
+    padding: 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 14px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  /* 窄窗口依次收起次要的项：≤600px 先收性能诊断（快捷键提示还在），
-     ≤520px 再收快捷键提示，只剩「页面不加载」提醒（is-forced 时可见） */
-  @media (max-width: 600px) {
-    .kbd-hint .diag-info:not(.is-zoom-hint) { display: none; }
+  .list-op-name { flex: 1 1 auto; min-width: 0; padding-top: 1px; }
+  /* 脚注：一句用法 + 状态行（性能诊断的两个文字节点挂在后面） */
+  .list-foot { flex-direction: column; gap: 6px; align-items: stretch; }
+  .list-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    font-size: 10.5px;
+    line-height: 15px;
+    color: var(--text-tertiary);
   }
-  @media (max-width: 520px) {
-    .kbd-hint > span:not(.diag-info) { display: none; }
-    .tool-launcher { display: none; }
+  .list-status .diag-info {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: auto;
+    cursor: help;
   }
   /* ===== project directory drawer ===== */
-  .dir-launcher {
+  /* 2.3.3：「目录」按钮不再是单独的 fixed 元素，排在左上角一行（.top-left-cluster）里，
+     右边是「原型」按钮（清单浮窗.js）。容器自己不接收鼠标，按钮收回事件 */
+  .top-left-cluster {
     position: fixed;
     left: 20px; top: 20px;
     z-index: 1200;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .top-left-cluster > * { pointer-events: auto; }
+  .dir-launcher {
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -608,6 +787,13 @@
   .dir-launcher:active { transform: translateY(1px); }
   .dir-launcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .dir-launcher svg { flex: 0 0 auto; color: var(--accent); }
+  /* 「原型」= 现在所在的页面（画布是唯一的页面）：常亮强调色，和目录抽屉里「当前」那一条同一种样子 */
+  .proto-launcher {
+    background: var(--accent-dim);
+    border-color: rgba(200,155,108,0.25);
+    color: var(--accent);
+  }
+  .dir-launcher.proto-launcher:hover { background: color-mix(in srgb, var(--accent-dim) 70%, var(--surface-raised)); border-color: rgba(200,155,108,0.45); }
   .dir-launcher-count {
     display: inline-flex;
     align-items: center;
@@ -928,7 +1114,7 @@
 
   @media (max-width: 520px) {
     .dir-panel { width: calc(100vw - 16px); }
-    .dir-launcher { left: 12px; top: 12px; }
+    .top-left-cluster { left: 12px; top: 12px; }
   }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1389,9 +1575,9 @@
   /* 段内空行：独占一行 */
   .note-prose .note-blank { display: inline-block; width: 100%; height: 1.7em; overflow: hidden; vertical-align: top; }
   .note-prose .note-blank::before { content: "\00a0"; }
-  /* 片段块和页面嵌入：沙箱 iframe；悬停右上角「删除」（画布-笔记编辑.js 挂载
-     的编辑器里才有按钮，只读场景没有） */
-  .note-prose .note-embed {
+  /* 页面嵌入：外框 + 标题条（页面地址）+ 悬停右上角「删除」（按钮是画布-笔记编辑.js
+     挂载的编辑器里才有，只读场景没有）。两种嵌入块共用 .note-embed 和 .note-embed-frame */
+  .note-prose .note-embed-page {
     margin: 9px 0;
     border: 1px solid var(--np-line);
     border-radius: var(--radius-sm, 4px);
@@ -1400,7 +1586,8 @@
     position: relative;
   }
   .note-prose .note-embed-bar { padding: 4px 10px; font-size: 12px; line-height: 18px; color: color-mix(in srgb, var(--np-fg) 62%, transparent); border-bottom: 1px solid var(--np-line); }
-  .note-prose .note-embed-frame { display: block; width: 100%; height: 120px; border: 0; }
+  /* 缩放（页面嵌入按定值、片段块按内容宽）都从左上角起：外层占位的左上角就是内容的左上角 */
+  .note-prose .note-embed-frame { display: block; width: 100%; height: 120px; border: 0; transform-origin: 0 0; }
   /* 页面嵌入的地址不是项目里的页面：不加载（iframe 没有 src、不占高），条下一句说明 */
   .note-prose .note-embed-frame[data-off] { height: 0; }
   /* 页面嵌入：外框按缩小后的高度占位（行内高度 = 页面高 × 比例），里面的 iframe 按页面
@@ -1423,6 +1610,18 @@
   }
   .note-prose .note-embed:hover .note-embed-del { opacity: 1; }
   .note-prose .note-embed .note-embed-del:hover { color: #e5504f; border-color: #e5504f; }
+  /* 片段块：没有外框、没有标题条。内容多高块就多高，比笔记宽的等比缩到笔记宽度
+     （尺寸由 笔记适配.js 在 load 后量片段的布局算出，写在行内 style 上）。iframe
+     不接鼠标：点一下落到块上就是选中它（ProseMirror 的节点选中），退格 / Delete
+     删除；光标停在块后面一段的开头时，退格先选中、再退格删除——和别的块同一套交互。
+     选中时的一圈只是选中态，平时什么框都没有 */
+  .note-prose .note-embed-html { margin: 9px 0; position: relative; }
+  .note-prose .note-embed-html .note-embed-frame { pointer-events: none; }
+  .note-prose .note-embed-html.ProseMirror-selectednode {
+    outline: 2px solid color-mix(in srgb, #1677ff 75%, transparent);
+    outline-offset: 3px;
+    border-radius: var(--radius-sm, 4px);
+  }
   /* 占位：空文档时第一个空段落显示「在这里写笔记…」（装饰由 笔记编辑器.js 的
      占位插件挂 is-editor-empty / data-placeholder） */
   .note-prose p.is-editor-empty:first-child::before {

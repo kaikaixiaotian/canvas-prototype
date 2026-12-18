@@ -68,6 +68,11 @@
      都更新），要么整次报失败：清单更新失败时这次响应就是 500（笔记文件可能已经写入，
      下一次成功的保存会把清单补齐），不会假装成功。解析、文件名、清单生成都在
      资源/笔记库.js（笔记格式的唯一实现），本文件只做 HTTP 壳。
+     GET  /api/canvas-token      （2.3.3）→ { ok, 令牌 }：页面发现写接口 403（服务重启过、页面里
+                                   注入的令牌作废了）时取当前令牌重试（资源/服务客户端.js）。
+                                   令牌本来就注入在每个 HTML 文档里，能打开站点就看得到，这个
+                                   接口只是让页面不刷新也能拿到新令牌；响应是 JSON 对象、不带
+                                   CORS 头，别的源读不到，带 Origin 的请求照 Origin 规则核对。
    - 不主动访问任何外部地址（打开浏览器只是调用系统命令，不发网络请求）。
    - 拼装台的写接口（/api/canvas/*，约定同笔记接口：令牌 / Origin / JSON）：
        POST /api/canvas/save         { 清单: 文本 }                 → 写 页面清单.js
@@ -90,6 +95,10 @@
      清单扫描和导出都跳过它）才初始化：把项目自带的笔记（不含 _同步/）复制过去，
      成功后写哨兵；哨兵在（数据目录被平台保留下来）就不再复制，避免覆盖线上笔记。
    - 注入的配置多一个字段：window.画布本地服务 = { 令牌, 心跳毫秒, 线上: true }。
+   - 令牌是持久的：数据目录里的 .服务令牌（点开头，清单扫描和导出都会跳过）没有就生成一份
+     写进去，有就沿用；多个实例、重启、重新部署之后都不变。云端实例闲置会被回收、重新部署
+     会换进程，令牌跟着变的话，重启前打开的页面里注入的令牌就作废了，保存一律 403、页面
+     显示「保存失败」（2.3.3 修）。写不进数据目录就用临时令牌（日志里说明）。
    - 不自动退出、不开浏览器；Origin 只认令牌：只有 Origin 和 X-Forwarded-Proto /
      X-Forwarded-Host 都在（Host 是逗号多值时取第一个）才比对「proto://第一个Host」
      要等于 Origin，缺任何一个头就不检查 Origin（真实代理可能只传其中一个）。
@@ -423,7 +432,55 @@ function fileErrorText(err) {
   return (err && err.message ? err.message : String(err));
 }
 
-module.exports = { createStaticServer, isBlockedPort, listenSafePort, sweepDecisions };
+module.exports = { createStaticServer, isBlockedPort, listenSafePort, sweepDecisions, 取或建令牌, 读令牌文件, 写令牌文件 };
+
+/* ---------- 令牌（写接口的凭证，2.3.3 起持久）----------
+   来源按优先级：
+     环境变量 CANVAS_TOKEN（平台 / 测试指定，32–128 位十六进制）→
+     线上模式（数据目录非空）：数据目录里的 .服务令牌（点开头，清单扫描和导出都会跳过）——有就沿用，
+       没有就生成一份原子写进去 →
+     数据目录为空（本地模式）：每次启动随机生成（服务是用户自己双击起来的，换一次换一个令牌没有
+       影响，页面端遇到 403 同样会取新令牌重试）。
+   线上必须持久：云端实例闲置会被回收、重新部署会换进程，令牌跟着变的话，重启前打开的页面里注入的
+   令牌就作废了，保存一律 403、页面显示「保存失败」。
+   写不进去（只读挂载、文件被占用：EPERM / EBUSY 退避重试几次）返回 已持久: false，调用方先用临时令牌。
+   多个实例同时起、同时写令牌文件时以磁盘上的为准（命令行入口的 同步令牌：请求带的令牌和内存里的对不上
+   就重读一遍文件）。三个都是纯函数（参数传目录和环境），测试在进程内直接调 */
+function 读令牌文件(数据目录) {
+  try {
+    const t = fs.readFileSync(path.join(数据目录, ".服务令牌"), "utf8").trim();
+    return /^[0-9a-f]{32}$/i.test(t) ? t.toLowerCase() : "";
+  } catch (err) {
+    return "";
+  }
+}
+function 写令牌文件(数据目录, 令牌) {
+  const 文件 = path.join(数据目录, ".服务令牌");
+  const 临时 = 文件 + ".tmp-" + process.pid;
+  for (let 次 = 0; 次 < 3; 次 += 1) {
+    try {
+      fs.mkdirSync(数据目录, { recursive: true });
+      fs.writeFileSync(临时, 令牌 + "\n", "utf8");
+      fs.renameSync(临时, 文件);
+      return true;
+    } catch (err) {
+      const 占用 = err && (err.code === "EPERM" || err.code === "EBUSY");
+      try { fs.rmSync(临时, { force: true }); } catch (e2) { /* 清不掉就算了 */ }
+      if (!占用) return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);   /* 同步等 40ms 再试 */
+    }
+  }
+  return false;
+}
+function 取或建令牌(数据目录, 环境 = process.env) {
+  const 指定 = String((环境 && 环境.CANVAS_TOKEN) || "").trim();
+  if (/^[0-9a-f]{32,128}$/i.test(指定)) return { 令牌: 指定.toLowerCase(), 已持久: true };
+  if (!数据目录) return { 令牌: crypto.randomBytes(16).toString("hex"), 已持久: false };
+  const 已有 = 读令牌文件(数据目录);
+  if (已有) return { 令牌: 已有, 已持久: true };
+  const t = crypto.randomBytes(16).toString("hex");
+  return { 令牌: t, 已持久: 写令牌文件(数据目录, t) };
+}
 
 /* ---------- 直接用命令行运行：读参数、起服务 ---------- */
 if (require.main === module) {
@@ -523,6 +580,29 @@ if (require.main === module) {
     }
   }
 
+  /* 令牌：写接口的凭证（取用规则是模块级的 取或建令牌 / 同步令牌用的 读令牌文件，见「令牌」一节，
+     测试在进程内直接调）。线上模式启动时没写进数据目录（写失败）就先用临时令牌，之后每次
+     同步令牌 都会再试一次写，写进去就转成持久的 */
+  const 初 = 取或建令牌(ONLINE ? DATA_DIR : "", process.env);
+  let token = 初.令牌;
+  let 令牌已持久 = 初.已持久;
+  if (ONLINE && !令牌已持久) {
+    console.error("线上模式：令牌没能写进数据目录（" + path.join(DATA_DIR, ".服务令牌") + "），先用临时令牌，页面端遇到 403 会自动续期；之后写进去了会转成持久的。");
+  }
+  function 同步令牌() {
+    if (!ONLINE) return;
+    const t = 读令牌文件(DATA_DIR);
+    if (t) {
+      令牌已持久 = true;
+      if (!safeEqualBuffers(t, token)) token = t;    /* 别的实例重写过：以磁盘上的为准 */
+      return;
+    }
+    if (!令牌已持久 && 写令牌文件(DATA_DIR, token)) {
+      令牌已持久 = true;
+      console.log("线上模式：令牌已写进数据目录，之后重启不变。");
+    }
+  }
+
   const server = createStaticServer(ROOT, {
     notesRoot: ONLINE ? NOTES_ROOT : undefined,   /* 线上模式：/笔记/… 从数据目录读 */
     覆盖根: ONLINE ? DATA_DIR : undefined,        /* 线上模式：清单 / 索引 / 声明页先查数据目录覆盖层 */
@@ -559,12 +639,34 @@ if (require.main === module) {
   server.keepAliveTimeout = Math.max(65000, pingMs * 2 + 5000);
   server.headersTimeout = server.keepAliveTimeout + 5000;
 
-  /* 浏览器报活：令牌在启动时生成；/api/ping、/api/bye 校验令牌，不对回 403 */
-  const token = crypto.randomBytes(16).toString("hex");
+  /* 浏览器报活：/api/ping、/api/bye 校验令牌（取或建令牌，见上），不对回 403 */
   const clients = new Map();          /* 客户端 id → { last: 最近报活时间, bye: 告别时间或 null } */
   let everHadClient = false;
   const startedAt = Date.now();
+  /* GET /api/canvas-token → { ok, 令牌 }：页面里的令牌作废（服务重启过）时取当前令牌重试，
+     见文件头「接口与安全约定」 */
+  function handleToken(req, res) {
+    if (req.method !== "GET") {
+      res.statusCode = 405;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.end("GET Only");
+      return;
+    }
+    if (!originAllowed(req, port, ONLINE)) {
+      res.statusCode = 403;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.end("Forbidden");
+      return;
+    }
+    同步令牌();
+    sendJson(res, 200, { ok: true, 令牌: token });
+  }
   function handleApi(req, res, pathname) {
+    if (pathname === "/api/canvas-token") { handleToken(req, res); return true; }
+    /* 请求带了令牌却和内存里的对不上：线上先对一遍磁盘上的令牌（别的实例重写过、或自己
+       启动时拿到的是临时令牌），再往下校验 */
+    const 呈上的令牌 = req.headers["x-canvas-token"];
+    if (ONLINE && typeof 呈上的令牌 === "string" && 呈上的令牌 && !safeEqualBuffers(呈上的令牌, token)) 同步令牌();
     if (pathname !== "/api/ping" && pathname !== "/api/bye") {
       if (pathname === "/api/canvas/save") {
         handleCanvasSave(req, res);           /* 2.0 P3：清单写接口（拼装台），同源安全约定 */

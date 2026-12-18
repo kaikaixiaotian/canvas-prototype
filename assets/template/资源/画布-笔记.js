@@ -95,6 +95,7 @@
     saveStateSaving: '保存中…',
     saveStateSaved: '已保存 {时间}',
     saveStateFail: '保存失败：本地服务已停止，内容留在草稿里',
+    saveStateFailOnline: '保存失败：和服务失去联系，内容留在草稿里，恢复后自动重试',
     saveStateDirty: '有未保存的修改',
     editorLoading: '正在加载编辑器…',
     editorLoadFail: '编辑器没有加载起来，先以只读排版显示；切到别的层再切回来会重试。',
@@ -123,6 +124,8 @@
   let ensureTimer = 0;               /* 「带进视野」的延迟检查 */
   let panAnim = 0;                   /* 面板带进视野的平移动画 */
   let pickTrack = null;              /* 角标上按着的指针：{ key, card, pointerId, sx, sy, moved } */
+  let pickFallbackTimer = 0;         /* 清单浮窗打开笔记后等页面自己选中的兜底计时器 */
+  let pickFallbackGuard = null;      /* 那段时间里的「按到了别处就作废」监听 */
 
   let panel = null, panelCrumb = null, panelName = null, panelKeyEl = null, panelBody = null, panelFoot = null;
   let panelSave = null, panelClear = null;   /* 头部右侧：保存状态文字 + 「清空」（画布-笔记编辑.js 用） */
@@ -235,6 +238,8 @@
       refreshFrame(card, px, py, card.offsetWidth, card.offsetHeight - CARD_LABEL_H);
     }
     scheduleEnsure();                 /* 稍后确认面板在视野里（等双击的取景动画先跑完） */
+    /* 通知清单浮窗（清单浮窗.js）：正开着的那一条要高亮 */
+    window.dispatchEvent(new CustomEvent('canvas:noteschange', { detail: { card: card, key: key } }));
   }
 
   function renderPanel() {
@@ -363,9 +368,9 @@
      卡。阈值 = max(14px 屏幕, 视觉半径 10×zoom + 4)：缩放小的时候命中范围不缩水
      （25% 以下角标小得看不清，也能稳定点到）；缩放大的时候跟随角标变大。
      落点被别的界面元素盖着（笔记区 / 编辑器弹层 [data-note-editor-popup] / 目录抽屉 /
-     导出菜单 / 顶部提示条 / 缩放按钮 / 坐标指示）时不拾取——那里是它自己的一块，
+     导出菜单 / 顶部提示条 / 缩放按钮 / 坐标指示 / 清单浮窗）时不拾取——那里是它自己的一块，
      角标不该越界抢事件 */
-  const UI_COVER = '.note-panel, [data-note-editor-popup], .dir-panel, .dir-launcher, .dir-backdrop, .export-launcher, .export-menu, .export-toast, .kbd-hint, .zoom-controls, .coord-indicator';
+  const UI_COVER = '.note-panel, [data-note-editor-popup], .dir-panel, .dir-launcher, .dir-backdrop, .export-launcher, .export-menu, .export-toast, .zoom-controls, .coord-indicator, .list-panel, .list-launcher, .proto-launcher';
   function nearestBadge(x, y) {
     const top = document.elementFromPoint(x, y);
     if (top && top.closest(UI_COVER)) return null;
@@ -551,6 +556,14 @@
     panel.hidden = true;
     hideFrame();                      /* 取消选中：蓝框清掉（角标保留，还能点选） */
     if (toPage !== false) sendToCard(card, { type: 'canvas-notes-clear' });
+    window.dispatchEvent(new CustomEvent('canvas:noteschange', { detail: { card: card, key: null } }));
+  }
+
+  /* ===== 清单浮窗（清单浮窗.js）开着时：视口右侧被它遮住的宽度（屏幕 px），没开着是 0 =====
+     面板带进视野、打开笔记时的取景都扣掉它——面板和页卡落在浮窗左边的可见区里 */
+  function 清单占宽() {
+    const w = window.画布清单窗;
+    return w && typeof w.占宽 === 'function' ? (Number(w.占宽()) || 0) : 0;
   }
 
   /* ===== 带进视野：放得下只平移（留 24px 边距、尽量少动），放不下按「卡 + 面板」取景 =====
@@ -568,14 +581,16 @@
     const py = parseFloat(card.style.top) || 0;
     const pw = PANEL_W * z;
     const ph = Math.max(80, (card.offsetHeight - CARD_LABEL_H)) * z;
-    if (pw > r.width - ENSURE_MARGIN * 2 || ph > r.height - ENSURE_MARGIN * 2) {
-      E.focusPage(card, { aside: NOTES_ASIDE });
+    const inset = 清单占宽();
+    const vw = r.width - inset;                 /* 清单浮窗开着：右缘收到浮窗左边 */
+    if (pw > vw - ENSURE_MARGIN * 2 || ph > r.height - ENSURE_MARGIN * 2) {
+      E.focusPage(card, { aside: NOTES_ASIDE, rightInset: inset });
       return;
     }
     /* 屏幕位置 = 视口原点 + 画布坐标 × zoom + pan；由「面板各边要留出边距」解出 pan 的可行区间，
        现值夹进去就是最小平移 */
     const loX = ENSURE_MARGIN - px * z - (PANEL_GAP + card.offsetWidth) * z;
-    const hiX = (r.right - r.left - ENSURE_MARGIN) - (px + PANEL_GAP + card.offsetWidth + PANEL_W) * z;
+    const hiX = (vw - ENSURE_MARGIN) - (px + PANEL_GAP + card.offsetWidth + PANEL_W) * z;
     const loY = ENSURE_MARGIN - py * z;
     const hiY = (r.bottom - r.top - ENSURE_MARGIN) - (py + card.offsetHeight - CARD_LABEL_H) * z;
     const nx = Math.min(Math.max(E.view.panX, Math.min(loX, hiX)), Math.max(loX, hiX));
@@ -596,6 +611,47 @@
     panAnim = requestAnimationFrame(step);
   }
 
+  /* ===== 从清单浮窗打开某一层笔记（清单浮窗.js 调）=====
+     等同「干净地点了那枚角标」：让页面自己选中那一层并照常上报（蓝框、失联、几何、面板
+     配色都走同一条路）。带着画布桥、已经就绪的卡直接发；还没加载（懒加载的占位卡）或桥
+     还没就绪的卡先立即加载，记下要选的层，等 canvas-bridge 到了补发（见下面的消息处理）。
+     页面迟迟不回 canvas-notes-select（没有画布桥的页面）就 1.2 秒后直接选中——面板照样
+     打开，只是页面上没有蓝框；这段时间里按到了浮窗、面板、这张卡以外的地方就作废。
+     取景按「卡 + 右侧笔记区」来，清单浮窗开着时再给它让位 */
+  const PICK_FALLBACK_MS = 1200;
+  function clearPickFallback() {
+    if (pickFallbackTimer) { clearTimeout(pickFallbackTimer); pickFallbackTimer = 0; }
+    if (pickFallbackGuard) { window.removeEventListener('pointerdown', pickFallbackGuard, true); pickFallbackGuard = null; }
+  }
+  function openNote(card, key) {
+    if (!card || !card.isConnected || card.dataset.annot) return false;
+    const k = typeof key === 'string' && key ? key : '@page';
+    clearPickFallback();
+    const frame = card.querySelector('iframe');
+    if (frame && card._notesBridged) {
+      sendToCard(card, k === '@page' ? { type: 'canvas-notes-root' } : { type: 'canvas-notes-pick', key: k });
+    } else {
+      card._notesPickPending = { key: k, at: performance.now() };
+      E.ensureFrame(card);
+    }
+    E.focusPage(card, { aside: NOTES_ASIDE, rightInset: 清单占宽() });
+    const guard = (e) => {
+      const t = e.target;
+      if (t instanceof Element && (t.closest('.list-panel') || panel.contains(t) || card.contains(t))) return;
+      clearPickFallback();
+    };
+    pickFallbackGuard = guard;
+    window.addEventListener('pointerdown', guard, true);
+    pickFallbackTimer = setTimeout(() => {
+      pickFallbackTimer = 0;
+      window.removeEventListener('pointerdown', guard, true);
+      pickFallbackGuard = null;
+      delete card._notesPickPending;
+      if (!(sel && sel.card === card && sel.key === k)) select(card, { key: k });
+    }, PICK_FALLBACK_MS);
+    return true;
+  }
+
   /* ===== 消息：页面 → 画布（只处理来源是某张原型卡 iframe 的 canvas-* 消息）===== */
   window.addEventListener('message', (e) => {
     const d = e.data;
@@ -607,6 +663,7 @@
       /* 页面就绪：把清单里这一页的条目发给它（老项目没有清单 → 空列表）；
          这张卡「刚被原生双击过」（双击时还没加载）的话补发 canvas-notes-root，
          页面会选中整页、上报 canvas-notes-select，面板随之打开 */
+      card._notesBridged = true;            /* 这张卡的页面带着画布桥、已经就绪（openNote 据此决定直接发还是等） */
       sendCardData(card);
       if (card._notesRootPending && performance.now() - card._notesRootPending < ROOT_PENDING_MS) {
         sendToCard(card, { type: 'canvas-notes-root' });
@@ -616,6 +673,13 @@
         E.focusPage(card, { aside: NOTES_ASIDE });
       }
       delete card._notesRootPending;
+      /* 清单浮窗点的那一层（openNote 时页面还没就绪）：现在补发，取景同理 */
+      const pick = card._notesPickPending;
+      if (pick) {
+        delete card._notesPickPending;
+        sendToCard(card, pick.key === '@page' ? { type: 'canvas-notes-root' } : { type: 'canvas-notes-pick', key: pick.key });
+        E.focusPage(card, { aside: NOTES_ASIDE, rightInset: 清单占宽() });
+      }
       return;
     }
 
@@ -721,10 +785,13 @@
     }
     if (sel.card.contains(t)) return;                 /* 选中卡的卡元素上不取消 */
     if (t.closest('.zoom-controls')) return;          /* 缩放按钮不算（任务规则 3 的豁免） */
+    /* 清单浮窗、它的按钮、左上角「原型」：浮在画布上的伴随界面——在浮窗里点着找笔记、
+       开开关关，都不算点到外面（面板会自己挪到浮窗左边的可见区） */
+    if (t.closest('.list-panel, .list-launcher, .proto-launcher')) return;
     cancel(true);
   }, true);
 
-  /* ===== Esc：给选中卡的页面发 canvas-notes-up（目录抽屉 / 导出菜单开着时不抢）。
+  /* ===== Esc：给选中卡的页面发 canvas-notes-up（目录抽屉 / 导出菜单 / 清单浮窗开着时不抢）。
      就地编辑时按 Esc 由 画布-笔记编辑.js 在捕获阶段接管（离开编辑态并停传播，
      到不了这里；编辑器弹层开着时 Esc 让给编辑器，body 拦截器挡住这里） */
   document.addEventListener('keydown', (e) => {
@@ -733,6 +800,8 @@
     const exportMenu = document.getElementById('exportMenu');
     if (dirPanel && dirPanel.classList.contains('is-open')) return;
     if (exportMenu && exportMenu.classList.contains('is-open')) return;
+    const lists = document.getElementById('listPanel');
+    if (lists && lists.classList.contains('is-open')) return;   /* 这一下 Esc 归清单浮窗：关它 */
     sendToCard(sel.card, { type: 'canvas-notes-up' });
   });
 
@@ -750,6 +819,7 @@
         const hadFrame = n.tagName === 'IFRAME' || (n.querySelector && n.querySelector('iframe'));
         if (!hadFrame) continue;
         const owner = host.closest('.canvas-el[id^="page-"]');
+        if (owner) delete owner._notesBridged;        /* 页面没了：下次加载完要重新等 canvas-bridge */
         if (owner && geoByCard.has(owner)) { geoByCard.delete(owner); removeCardDecor(owner); }
         if (!sel) continue;
         if (n === sel.card || n.contains(sel.card) || host === sel.card || sel.card.contains(host) || host.contains(sel.card)) {
@@ -870,6 +940,28 @@
       return out;
     },
     NOTES_ASIDE: NOTES_ASIDE,
+    /* —— 清单浮窗.js 消费的接口 —— */
+    /* 打开一张卡上的某一层笔记（card 是画布上的页卡元素，key 是组件标识 / '@page'），
+       见 openNote 的说明；返回 false = 这张卡不能打开（不是页卡 / 标注卡 / 已不在画布上） */
+    openNote(card, key) { return openNote(card, key); },
+    /* 按页面名 + 卡片地址找页卡（卡片地址是清单条目的「卡片」原样；空 = 不带参数的底页卡），
+       找不到返回 null。清单条目的归属判定和角标用的是同一条规则（卡片匹配） */
+    cardFor(pageName, cardSrc) {
+      if (typeof pageName !== 'string' || !pageName) return null;
+      const src = String(cardSrc || '');
+      const cards = world.querySelectorAll('.canvas-el[id^="page-"]');
+      for (let i = 0; i < cards.length; i += 1) {
+        const c = cards[i];
+        if (c.dataset.annot || pageNameOf(c) !== pageName) continue;
+        if (src ? 归一卡地址(c.dataset.src || c.dataset.file || '') === src : cardSrcOf(c).indexOf('?') < 0) return c;
+      }
+      return null;
+    },
+    /* 这张卡（按卡片地址）上失联的笔记 key 列表——页面里找不到组件的那些 */
+    missingOf(cardSrc) {
+      const m = missingByCard.get(String(cardSrc || ''));
+      return m ? m.slice() : [];
+    },
   };
 
   /* ===== 重排跟着挪：页面报来尺寸触发整体重排时，卡挪了面板和装饰（蓝框 / 角标）

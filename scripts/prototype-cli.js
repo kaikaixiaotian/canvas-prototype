@@ -1065,7 +1065,9 @@ const HELP = `canvas-prototype CLI
         按 页面清单.js 换成地址，不再有路由表；清单里的每条箭头 / 分支在页面上要有对应的跳转，体检会核对。
 
 帮助：node scripts/prototype-cli.js help
-文档：技能按需读——改清单字段看 资源/拼装台.html 或 资源/清单写回.js 顶部注释；写页面前先读 references/套件目录.md 和项目里的 组件清单.md。`;
+文档：技能按需读——改清单字段看 资源/拼装台.html 或 资源/清单写回.js 顶部注释；写页面前先读 references/套件目录.md 和项目里的 组件清单.md。
+      骨架先行的方案写法 references/骨架方案.md；verify 的产物和体检规则 references/verify-export.md；
+      笔记文件与笔记区 references/笔记与笔记区.md；打开方式与本地服务 references/打开与本地服务.md；部署与同步 references/部署与同步.md。`;
 
 function commandUpgrade(argv) {
   const { pos, flags } = parseArgs(argv);

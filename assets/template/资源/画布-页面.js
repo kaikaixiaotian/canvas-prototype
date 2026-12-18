@@ -104,6 +104,8 @@
   }
   E.addPageFrame = addPageFrame;
   E.placePageFrame = placePageFrame;
+  /* 立即给一张卡建 iframe（不排懒加载的队）：画布-笔记.js 从清单浮窗打开还没加载的卡上的笔记时用 */
+  E.ensureFrame = ensureFrame;
 
   /* ===== 懒加载：卡片进入「视口向外扩 50%」的区域、缩放不低于 0.08 时才创建 iframe =====
      没加载的卡片显示白底占位（页面名称写在占位里）；进入区域的卡片按离视口中心由近到远排队，

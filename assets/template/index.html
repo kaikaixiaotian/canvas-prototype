@@ -17,13 +17,15 @@
   <div class="zoom-label" id="zoomLabel">100%</div>
   <button class="zoom-btn" id="zoomIn" aria-label="">+</button>
   <button class="zoom-btn" id="zoomReset" title="" aria-label="">&#8962;</button>
+  <!-- 缩到懒加载门槛（8%）以下时亮的小标：文字和悬停提示由 UI_STRINGS.diag 填入（画布.js） -->
+  <span class="zoom-lowzoom" id="zoomLowZoom" hidden></span>
 </div>
 
 <div class="coord-indicator" id="coordIndicator">0, 0</div>
 
-<!-- ===== 右上角操作行：从左到右为快捷键提示、拼装入口（拼清单 / 拼页面）、导出按钮；导出菜单和提示条仍在按钮正下方，不在这个容器里 ===== -->
+<!-- ===== 右上角操作行：从左到右为拼装入口（拼清单 / 拼页面）、导出按钮、清单按钮；导出菜单和提示条仍在按钮正下方，不在这个容器里。
+     2.3.3：最左边那一行快捷键提示去掉了，挪进「清单」浮窗的「操作」一栏 ===== -->
 <div class="top-right-cluster">
-  <div class="kbd-hint" id="kbdHint"></div>
   <a class="tool-launcher" href="资源/拼装台.html" target="_blank" rel="noopener" title="在新标签页打开拼清单（通过本地服务打开可保存）">拼清单 ↗</a>
   <a class="tool-launcher" href="资源/页面拼装台.html" target="_blank" rel="noopener" title="在新标签页打开拼页面（通过本地服务打开可保存）">拼页面 ↗</a>
 
@@ -35,6 +37,17 @@
       <path d="M3.6 14 L8 9.8 L10.9 12.5 L13 10.6 L16.6 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
     <span id="exportLauncherText"></span>
+  </button>
+
+  <!-- ===== 清单：右侧浮窗里的笔记区清单 / 标注清单 / 操作清单（资源/清单浮窗.js）；文字由 UI_STRINGS.lists 填入 ===== -->
+  <button class="export-launcher list-launcher" id="listLauncher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="listPanel">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="3" y="3.8" width="3.4" height="3.4" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+      <rect x="3" y="12.8" width="3.4" height="3.4" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
+      <path d="M9 5.5 H17 M9 14.5 H17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    <span id="listLauncherText"></span>
+    <span class="list-launcher-count" id="listLauncherCount" hidden></span>
   </button>
 </div>
 <div class="export-menu" id="exportMenu" role="menu">
@@ -83,16 +96,21 @@
   </defs>
 </svg>
 
-<button class="dir-launcher" id="dirLauncher" type="button" aria-label="打开项目目录" aria-expanded="false" aria-controls="dirPanel" title="打开项目目录（Ctrl K）">
-  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <circle cx="4" cy="5" r="1" fill="currentColor"/>
-    <circle cx="4" cy="10" r="1" fill="currentColor"/>
-    <circle cx="4" cy="15" r="1" fill="currentColor"/>
-    <path d="M7.5 5 H17 M7.5 10 H17 M7.5 15 H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-  </svg>
-  <span>目录</span>
-  <span class="dir-launcher-count" id="dirLauncherCount"></span>
-</button>
+<!-- ===== 左上角一行（2.3.3）：「目录」打开项目目录抽屉；「原型」在它右边——画布目前是唯一的页面，
+     按钮给以后的别的页面留位，点它 = 收起目录和清单、回到打开时的取景（资源/清单浮窗.js） ===== -->
+<div class="top-left-cluster">
+  <button class="dir-launcher" id="dirLauncher" type="button" aria-label="打开项目目录" aria-expanded="false" aria-controls="dirPanel" title="打开项目目录（Ctrl K）">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="4" cy="5" r="1" fill="currentColor"/>
+      <circle cx="4" cy="10" r="1" fill="currentColor"/>
+      <circle cx="4" cy="15" r="1" fill="currentColor"/>
+      <path d="M7.5 5 H17 M7.5 10 H17 M7.5 15 H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>
+    <span>目录</span>
+    <span class="dir-launcher-count" id="dirLauncherCount"></span>
+  </button>
+  <button class="dir-launcher proto-launcher" id="protoLauncher" type="button" aria-current="page"></button>
+</div>
 
 <div class="dir-backdrop" id="dirBackdrop" aria-hidden="true"></div>
 
@@ -139,6 +157,41 @@
   </footer>
 </aside>
 
+<!-- ===== 清单浮窗（2.3.3，资源/清单浮窗.js）：右上角「清单」按钮打开，浮在画布右侧、不带遮罩。
+     三个分页：笔记（笔记区清单）/ 标注（标注卡）/ 操作（操作清单）。这里只有结构，
+     文字全由 UI_STRINGS.lists 填入；条目由脚本生成，不用改本文件 ===== -->
+<aside class="list-panel" id="listPanel" role="dialog" aria-hidden="true">
+  <header class="list-head">
+    <div class="list-tabs" role="tablist">
+      <button type="button" class="list-tab" role="tab" aria-selected="true" data-list-tab="notes"></button>
+      <button type="button" class="list-tab" role="tab" aria-selected="false" data-list-tab="annots"></button>
+      <button type="button" class="list-tab" role="tab" aria-selected="false" data-list-tab="ops"></button>
+    </div>
+    <button class="dir-close" id="listClose" type="button" aria-label="关闭清单">
+      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+
+  <div class="dir-search list-search">
+    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.4" stroke="currentColor" stroke-width="1.5"/><path d="M13.2 13.2 L17 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <input id="listSearch" type="search" autocomplete="off" aria-label="搜索清单">
+    <button class="dir-search-clear" id="listSearchClear" type="button" aria-label="清空搜索" hidden>
+      <svg width="11" height="11" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 5 L15 15 M15 5 L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+    <kbd>Esc</kbd>
+  </div>
+
+  <div class="dir-scroll list-scroll" id="listScroll">
+    <div class="list-body" id="listBody" role="tabpanel"></div>
+    <div class="dir-empty" id="listEmpty" hidden></div>
+  </div>
+
+  <footer class="dir-foot list-foot">
+    <p id="listFoot"></p>
+    <div class="list-status" id="listStatus"></div>
+  </footer>
+</aside>
+
 <!-- 页面索引.js：扫描 原型\、标注\ 自动生成的页面尺寸与名称（可重新生成）；
      没有这个文件画布也能工作，尺寸退回页面清单与默认值 -->
 <!-- 笔记清单.js：由同步脚本扫描 笔记\ 自动生成，放在 笔记\ 目录里（旧项目可能没有这个文件，404 不影响画布）；
@@ -169,6 +222,7 @@
 <script src="资源/导出画布.js"></script>
 
 <script src="资源/目录抽屉.js"></script>
+<script src="资源/清单浮窗.js"></script>
 <script src="资源/服务客户端.js"></script>
 </body>
 </html>

@@ -230,7 +230,7 @@
       fitCanvas(); highlight(); 装预览拖放();
     };
     /* 没保存的文本交给本地服务暂存，预览按页面自己的地址取（见 资源/本地服务.js 的 预览暂存） */
-    fetch("/api/canvas/preview", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": 取页面令牌() }, body: JSON.stringify({ 文件: currentFile, 内容: 文本 }) })
+    服务请求("/api/canvas/preview", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": 取页面令牌() }, body: JSON.stringify({ 文件: currentFile, 内容: 文本 }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (token !== previewToken) return;
@@ -2159,7 +2159,7 @@
     if (!token) { say("没有本地服务：请双击项目启动器后再打开本页；在启动器打开的窗口里才能保存菜单", true); T.提示("没有本地服务，不能直接保存菜单", "err"); return; }
     var btn = $("shellMenuBody") ? $("shellMenuBody").querySelector('[data-menu-op="save"]') : null;
     if (btn) btn.disabled = true;
-    window.fetch("/api/canvas/save-shell-menu", {
+    服务请求("/api/canvas/save-shell-menu", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-canvas-token": token },
       body: JSON.stringify({ 原文: 外壳菜单.原文, title: trim(d.title), 菜单: d.菜单.map(整菜单项), 新建: 外壳菜单.状态 === "没有" }),
@@ -2659,6 +2659,12 @@
 
   /* ---------- 保存 / 保存并上画布 ---------- */
   function 取页面令牌() { return (window.画布本地服务 && window.画布本地服务.令牌) || ""; }
+  /* 带令牌的请求（资源/服务客户端.js 的 画布服务.请求，2.3.3）：服务重启过、页面里注入的令牌作废时
+     它自己取新令牌重发一遍，保存不会莫名其妙失败；老版本的服务客户端没有这个对象时退回普通 fetch */
+  function 服务请求(url, opts) {
+    var s = window.画布服务;
+    return s && s.请求 ? s.请求(url, opts) : window.fetch(url, opts);
+  }
   async function 保存当前页(quiet) {
     if (!def) return false;
     var res = 页面检查();
@@ -2673,7 +2679,7 @@
     }
     try {
       /* 原文 = 打开这一页时的文件文本：服务端拿它和磁盘上的比，别处改过就 409，不会盖掉别人的改动 */
-      var resp = await fetch("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: currentFile, 原文: rawText, 改动: ops }) });
+      var resp = await 服务请求("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: currentFile, 原文: rawText, 改动: ops }) });
       var j = await resp.json();
       if (!j.ok) {
         if (resp.status === 409) {
@@ -2735,7 +2741,7 @@
     }
     var wr = window.清单写回.写回(got.原文, orig, neu);
     if (!wr.ok) throw new Error(wr.错误);
-    var resp = await fetch("/api/canvas/save", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 清单: wr.文本 }) });
+    var resp = await 服务请求("/api/canvas/save", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 清单: wr.文本 }) });
     return resp.json();
   }
   async function 保存并上画布() {
@@ -2795,7 +2801,7 @@
     var content = window.页面骨架.占位页({ 名称: name, 尺寸: size });
     var btn = $("btnCreate"); btn.disabled = true; btn.textContent = "正在创建…"; newError("");
     try {
-      var r = await fetch("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: file, 内容: content, 新建: true }) });
+      var r = await 服务请求("/api/canvas/save-page", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": token }, body: JSON.stringify({ 文件: file, 内容: content, 新建: true }) });
       var j = await r.json();
       if (!j.ok) throw new Error(j.错误 || "创建失败");
       var choice = $("newFrame").value, fname = $("newFrameName").value, regErr = "";

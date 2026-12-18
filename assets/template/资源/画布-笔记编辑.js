@@ -108,6 +108,14 @@
     const cfg = window.画布本地服务;
     return cfg && typeof cfg.令牌 === 'string' ? cfg.令牌 : '';
   }
+  function 线上() { return !!(window.画布本地服务 && window.画布本地服务.线上); }
+  /* 带令牌的请求（资源/服务客户端.js 的 画布服务.请求）：服务重启过、页面里注入的令牌作废时，
+     它自己取新令牌（GET /api/canvas-token）重发一遍，用户看不到「保存失败」；没有这个对象
+     （老版本的服务客户端）退回普通 fetch */
+  function 服务请求(地址, 选项) {
+    const svc = window.画布服务;
+    return svc && typeof svc.请求 === 'function' ? svc.请求(地址, 选项) : fetch(地址, 选项);
+  }
   function canEdit() {
     if (location.protocol === 'file:') return false;
     if (!token()) return false;
@@ -291,7 +299,7 @@
     saving = true;
     if (是当前层(st)) 状态(NOTES.saveStateSaving || '保存中…');
     try {
-      const res = await fetch('/api/notes/save', {
+      const res = await 服务请求('/api/notes/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'x-canvas-token': token() },
         body: JSON.stringify(body),
@@ -308,6 +316,8 @@
       if (!d || d.正文 === 正文值) drafts.delete(k);   /* 只删停在刚保存内容上的草稿 */
       if (typeof NB.refreshPanel === 'function') NB.refreshPanel();
       if (typeof NB.刷新卡片数据 === 'function') NB.刷新卡片数据(st.card);
+      /* 清单浮窗（清单浮窗.js）听着：清单换了，它开着重画一遍（摘要、条数跟着变） */
+      window.dispatchEvent(new CustomEvent('canvas:notesaved', { detail: { card: st.card, key: st.key } }));
       if (是当前层(st)) {
         const t = new Date();
         const hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0');
@@ -315,7 +325,10 @@
       }
     } catch (err) {
       saveRetryDelay = saveRetryDelay ? Math.min(saveRetryDelay * 2, 30000) : 1000;
-      if (是当前层(st)) 状态(NOTES.saveStateFail || '保存失败：本地服务已停止…');
+      /* 线上没有「本地服务」这一说：文案分开（2.3.3）。令牌作废的那种失败（服务重启过）
+         服务请求 里已经取新令牌重试过了，走到这里的是服务真的联系不上 */
+      if (是当前层(st)) 状态(线上() ? (NOTES.saveStateFailOnline || '保存失败：和服务失去联系，内容留在草稿里，恢复后自动重试')
+        : (NOTES.saveStateFail || '保存失败：本地服务已停止，内容留在草稿里'));
     } finally {
       saving = false;
       同步头部();
@@ -412,7 +425,7 @@
     return btoa(bin);
   }
   async function 上传附件(类型, 数据) {
-    const res = await fetch('/api/notes/attachment', {
+    const res = await 服务请求('/api/notes/attachment', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'x-canvas-token': token() },
       body: JSON.stringify({ 类型: 类型, 数据: 数据 }),

@@ -22,6 +22,24 @@
        （页面清单.js、页面改动.js、原型/*.page.js、原型/*.html → 笔记/_同步/基线-站点/）。
        退出码 2 = ZCode Sites 未登录（凭据由 ZCode 会话注入环境变量，普通终端里没有）。
 
+   2.3.3 的几处（都是实际部署里踩到的）：
+     - DNS 解析按 Node 的版本调 lookup：Node 22 及以前（options 传 all 要报错）取第一个
+       地址，Node 24 起（不传 all 只给一个随机地址）传 all: true 取全部再校验——以前在
+       Node 24 上启动即报错。
+     - pull 拉线上文件（index.html、页面清单、页面）时先 剥离注入：服务端往 index.html
+       里注入的画布配置行（含令牌）、服务客户端脚本标签、平台的 og / twitter meta 都剥掉
+       再和本地比——以前把注入结果烘进了本地文件（令牌写进仓库的 index.html，之后每次
+       部署都当成「本地改过」）。
+     - 线上不是画布站点（首页没有注入的配置，比如最初用插件默认的静态服务部署的）或
+       没开导出接口（老版本服务）：没有可拉回的东西，deploy 自动跳过拉取并提示，不用人
+       加 --skip-pull；别的拉取失败照旧中止。
+     - zcode-site 插件 0.5.1 起部署 CLI 挪了目录：两处布局都找（见 找部署CLI）。
+     - deploy 成功后做一次线上自检（首页有注入的配置、导出接口通、篇数对得上），新实例
+       没起来时最多等 30 秒；没过不判部署失败，但醒目地说出来。
+     - 令牌：线上 / 本地服务的令牌 2.3.3 起持久化在数据目录（.服务令牌），实例重启不换，
+       页面里的请求遇到 403 会自己取新令牌重发（资源/服务客户端.js）。pull / 自检每次都
+       从线上首页重新取令牌，不依赖本地存的那个。
+
    安全：
      - 线上地址只接受 http/https；主机名先解析 DNS，解析出的所有地址都不允许是
        localhost、环回、私有、链路本地、保留地址（含 IPv4 映射的 IPv6），不符就拒绝——
@@ -188,7 +206,12 @@ function 取文本(base, 相对路径, 请求头 = {}) {
       port: base.端口,
       path: base.路径前缀 + 相对路径,
       headers: Object.assign({ host: base.主机头 }, 请求头),
-      lookup: (主机名, 选项, 回调) => 回调(null, base.地址, base.地址族),
+      lookup: (主机名, 选项, 回调) => {
+        /* Node ≥20 的 3 参 lookup 走多地址路径（options.all 为真，回调要收数组）；旧 Node 没有 all、
+           仍按 (err, ip, family) 回调。按有没有 all 分流，两种契约都接住（v24 实测，无 all 会报 ERR_INVALID_IP_ADDRESS）。 */
+        if (选项 && 选项.all) return 回调(null, [{ address: base.地址, family: base.地址族 }]);
+        return 回调(null, base.地址, base.地址族);
+      },
     }, (响应) => {
       res = 响应;
       const 状态 = res.statusCode;
@@ -209,20 +232,38 @@ function 取文本(base, 相对路径, 请求头 = {}) {
 }
 
 /* 默认的取线上包：校验地址 → GET index.html 取令牌 → GET /api/notes/export。
-   返回 { 令牌, 笔记: [{文件, 文本}], 附件: [{标识, 类型, 数据}] }。 */
+   返回 { 令牌, 笔记: [{文件, 文本}], 附件: [{标识, 类型, 数据}] }。
+   两类失败带标记，deploy 据此决定能不能自动跳过拉取：
+     err.非画布站点   首页拿得到（200）但没有注入的配置——这个站点现在不是画布本地服务
+                      （比如最初用插件默认的静态服务部署过），没有笔记接口，线上也就没有可拉回的东西；
+     err.接口没开     有配置但 /api/notes/export 回 404 / 405——线上是老版本的服务、没有导出接口。
+   403（令牌不对）不带标记：deploy 照旧中止，由人确认。 */
 async function 取线上包(站点地址, 依赖 = {}) {
   const base = await 校验线上地址(站点地址, 依赖);
-  const 首页 = await 取文本(base, "index.html");
+  const 取 = 依赖.取文本 || 取文本;            /* 测试注入假传输 */
+  const 首页 = await 取(base, "index.html");
   if (首页.状态 !== 200) {
     throw new Error("拉取失败：GET index.html 返回 " + 首页.状态 + "（" + base.基址 + "）。确认这是部署好的画布站点地址。");
   }
-  const 令牌 = 取令牌从文本(首页.文本);
+  let 令牌 = 取令牌从文本(首页.文本);
   if (!令牌) {
-    throw new Error("取不到访问令牌：线上首页（" + 首页.地址 + "）里没有注入的 window.画布本地服务 配置。确认这是部署好的画布站点（而不是别的页面）。");
+    const err = new Error("线上首页（" + 首页.地址 + "）里没有注入的 window.画布本地服务 配置。");
+    err.非画布站点 = true;
+    throw err;
   }
-  const 导出 = await 取文本(base, "api/notes/export", { "x-canvas-token": 令牌 });
+  let 导出 = await 取(base, "api/notes/export", { "x-canvas-token": 令牌 });
+  if (导出.状态 === 403) {
+    /* 令牌对不上：重取一次首页再试（线上一时间有多个实例、各自令牌不同的时候会这样；2.3.3 起令牌持久，不会再有） */
+    const 再取 = 取令牌从文本((await 取(base, "index.html")).文本);
+    if (再取 && 再取 !== 令牌) {
+      令牌 = 再取;
+      导出 = await 取(base, "api/notes/export", { "x-canvas-token": 令牌 });
+    }
+  }
   if (导出.状态 !== 200) {
-    throw new Error("拉取失败：GET /api/notes/export 返回 " + 导出.状态 + "。线上服务的笔记接口没开或令牌不对。");
+    const err = new Error("GET /api/notes/export 返回 " + 导出.状态 + "。");
+    if (导出.状态 === 404 || 导出.状态 === 405) err.接口没开 = true;
+    throw err;
   }
   let data;
   try {
@@ -478,14 +519,31 @@ function 合并改动日志(本地文本, 线上文本, 基线文本) {
   return { 文本: 补丁.日志文本({ 改动: 条 }), 统计: { 取线上, 本地为准, 合计: 条.length } };
 }
 
+/* 线上 GET 回来的页面 HTML 是「服务端注入后的样子」，不是文件原文：画布本地服务会在 </head> 前注入
+   window.画布本地服务 配置行（index.html 只注入这一行；其它 HTML 还会补一个 服务客户端.js 脚本行）；
+   ZCode Sites 平台还会随时给 html 响应补 og/twitter 预览 meta（带不带 sec-fetch-dest 都可能注入，
+   逐 URL、逐时刻而变）。pull 拿它和基线比、写回本地，会把注入烙进本地文件、一轮滚一轮（2026-12-18 实测）。
+   这里剥回原文。画布项目的页面不会自己写 window.画布本地服务 或 og/twitter meta，剥掉无害。 */
+function 剥离注入(html) {
+  return String(html || "")
+    .replace(/<script>window\.画布本地服务\s*=\s*\{[^}]*\};<\/script>(<script src="\/资源\/服务客户端\.js"><\/script>)?/g, "")
+    .replace(/<meta\s+(?:property\s*=\s*"og:[^"]*"|name\s*=\s*"twitter:[^"]*")[^>]*>/g, "");
+}
+
 /* 默认的取线上站点文件：校验地址 → GET 页面清单.js / 页面改动.js / 页面索引.js（枚举页面）→ 逐个 GET。
    404 当作线上没有这个文件。返回 Map<相对路径, 文本>。可被 依赖.取线上站点文件 替换（测试）。 */
 async function 取线上站点文件(站点地址, 依赖 = {}) {
   const base = await 校验线上地址(站点地址, 依赖);
+  const 取 = 依赖.取文本 || 取文本;            /* 测试注入假传输 */
   const 取一个 = async (rel) => {
+    /* 带 sec-fetch-dest: empty（浏览器 fetch 的样子），并把服务端注入剥回原文：本地服务对
+       document 请求注入画布配置行（empty 可避开），平台另给 html 响应补 og/twitter meta
+       （empty 避不开）。不剥的话拉回来的就是注入后的字节，和基线比对就成「线上改了」，
+       会把注入烙进本地文件（2026-12-18 实测过两轮污染）。 */
     try {
-      const r = await 取文本(base, encodeURI(rel));
-      return r.状态 === 200 ? r.文本 : null;
+      const r = await 取(base, encodeURI(rel), { "sec-fetch-dest": "empty" });
+      if (r.状态 !== 200) return null;
+      return rel.endsWith(".html") ? 剥离注入(r.文本) : r.文本;
     } catch (err) {
       return null;
     }
@@ -700,15 +758,19 @@ async function 执行拉取(项目根, 线上地址, 依赖 = {}) {
 /* ---------- 部署 ---------- */
 
 /* 找 zcode-site.mjs：环境变量 ZCODE_SITE_CLI 优先（设了但文件不存在就报错），
-   否则在 %USERPROFILE%\.zcode\cli\plugins\cache\zcode-plugins-official\zcode-site\<版本>\scripts\
-   里取版本最高的。找不到返回 null。 */
-function 找部署CLI(环境 = process.env) {
+   否则在 %USERPROFILE%\.zcode\cli\plugins\cache\zcode-plugins-official\zcode-site\<版本>\
+   里取版本最高的。每个版本目录里 CLI 的位置有两种：0.5.0 及以前在 <版本>/scripts/，
+   0.5.1 起挪到 <版本>/skills/site-deploy/scripts/（插件把部署做成了子技能）——两处都认，
+   否则装了 0.5.1 的机器上会悄悄用回 0.5.0 的旧 CLI，只装了 0.5.1 的机器上直接找不到。
+   找不到返回 null。 */
+const CLI_REL_PATHS = ["scripts/zcode-site.mjs", "skills/site-deploy/scripts/zcode-site.mjs"];
+function 找部署CLI(环境 = process.env, 插件缓存根) {
   const custom = 环境.ZCODE_SITE_CLI;
   if (custom) {
     if (fs.existsSync(custom)) return custom;
     throw new Error("环境变量 ZCODE_SITE_CLI 指向的文件不存在：" + custom);
   }
-  const 根 = path.join(os.homedir(), ".zcode", "cli", "plugins", "cache", "zcode-plugins-official", "zcode-site");
+  const 根 = 插件缓存根 || path.join(os.homedir(), ".zcode", "cli", "plugins", "cache", "zcode-plugins-official", "zcode-site");
   let versions;
   try {
     versions = fs.readdirSync(根, { withFileTypes: true })
@@ -726,8 +788,10 @@ function 找部署CLI(环境 = process.env) {
     return 0;
   });
   for (const v of versions) {
-    const candidate = path.join(根, v, "scripts", "zcode-site.mjs");
-    if (fs.existsSync(candidate)) return candidate;
+    for (const rel of CLI_REL_PATHS) {
+      const candidate = path.join(根, v, ...rel.split("/"));
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }
@@ -920,10 +984,20 @@ async function 执行部署(项目根, 选项 = {}, 依赖 = {}) {
       try {
         拉取结果 = await 执行拉取(项目根, 站点地址, 依赖);
       } catch (err) {
-        throw new Error("拉取线上笔记失败，已中止部署：" + (err && err.message ? err.message : err)
-          + "\n如果确认线上没有要保留的笔记，加 --skip-pull 可以跳过拉取直接部署（线上还没拉回来的笔记会丢）。");
+        if (err && err.非画布站点) {
+          /* 线上现在不是画布本地服务（比如最初用插件默认的静态服务部署的）：没有笔记接口，
+             线上写不了东西，也就没有可拉回的笔记和改动——直接部署，不用人加 --skip-pull */
+          log("提示：" + err.message);
+          log("  → 线上站点现在不是画布本地服务，没有可拉回的笔记和改动：这次跳过拉取，直接部署。");
+        } else if (err && err.接口没开) {
+          log("提示：" + err.message);
+          log("  → 线上是老版本的服务、没有笔记导出接口，拉不回来：这次跳过拉取，直接部署（部署完就是新服务了）。");
+        } else {
+          throw new Error("拉取线上笔记失败，已中止部署：" + (err && err.message ? err.message : err)
+            + "\n如果确认线上没有要保留的笔记，加 --skip-pull 可以跳过拉取直接部署（线上还没拉回来的笔记会丢）。");
+        }
       }
-      拉取汇总(拉取结果, log);
+      if (拉取结果) 拉取汇总(拉取结果, log);
     }
   }
 
@@ -949,8 +1023,8 @@ async function 执行部署(项目根, 选项 = {}, 依赖 = {}) {
   /* 4. 调 zcode-site.mjs deploy */
   const cli = 找部署CLI(依赖.环境 || process.env);
   if (!cli) {
-    throw new Error("找不到 zcode-site.mjs：设环境变量 ZCODE_SITE_CLI 指到它，"
-      + "或确认 %USERPROFILE%\\.zcode\\cli\\plugins\\cache\\zcode-plugins-official\\zcode-site\\<版本>\\scripts\\zcode-site.mjs 存在。");
+    throw new Error("找不到 zcode-site.mjs：设环境变量 ZCODE_SITE_CLI 指到它，或确认 %USERPROFILE%\\.zcode\\cli\\plugins\\cache\\zcode-plugins-official\\zcode-site\\<版本>\\"
+      + "scripts\\zcode-site.mjs（0.5.0 及以前）或 …\\<版本>\\skills\\site-deploy\\scripts\\zcode-site.mjs（0.5.1 起）存在。");
   }
   const args = 准备部署参数({ 已关联, 名称: 选项.名称, 前缀: 选项.前缀, 项目根, stage: st.stage });
   log("部署命令：node \"" + cli + "\" " + args.map((a) => (/[\s"]/.test(a) ? "\"" + a + "\"" : a)).join(" "));
@@ -976,7 +1050,7 @@ async function 执行部署(项目根, 选项 = {}, 依赖 = {}) {
     log("没能从部署输出里取到线上地址；下次自动拉取会去问 zcode-site status。");
   }
 
-  /* 5. 成功：基线 := 这次部署出去的笔记 + 站点文件（清单 / 声明页），线上改动以后 pull 按它比对 */
+  /* 5. 成功：基线 := 这次部署出去的笔记 + 站点文件（清单 / 页面），线上改动以后 pull 按它比对 */
   const 笔记目录 = path.join(项目根, "笔记");
   const 本地 = 读笔记集合(笔记目录, null);
   更新基线(笔记目录, 本地);
@@ -987,7 +1061,47 @@ async function 执行部署(项目根, 选项 = {}, 依赖 = {}) {
   } catch (err) {
     log("站点基线记录失败（不影响本次部署，下次 pull 会按冲突处理）：" + (err && err.message ? err.message : err));
   }
+
+  /* 6. 线上自检：新实例可能要几秒才起来，最多等半分钟。过 = 首页注入了配置（服务在跑）、
+     笔记导出接口通、线上篇数和这次部署出去的对得上。没过不判部署失败（文件已经传上去了），
+     但要醒目地说出来——以前要人手工打开站点、看源码里有没有注入那一行才算验过。
+     测试注入了 依赖.运行（不真上传）就不做自检；要看自检逻辑的测试用 依赖.线上验证 替掉 */
+  if (部署地址) {
+    const 自检 = 依赖.线上验证 !== undefined ? 依赖.线上验证 : (依赖.运行 ? null : 验证线上);
+    if (自检) {
+      try {
+        const v = await 自检(部署地址, 依赖);
+        if (v.ok) {
+          log("线上自检通过（约 " + v.秒 + " 秒）：服务在跑，线上笔记 " + v.篇数 + " 篇、附件 " + v.附件数 + " 个"
+            + (v.篇数 === 本地.size ? "，和这次部署出去的一致" : "（这次部署出去 " + 本地.size + " 篇，对不上：线上的数据目录可能是别的版本留下的）") + "。");
+        } else {
+          log("!! 线上自检没通过（文件已经传上去了，服务可能还在启动）：" + v.问题);
+          log("   过一会儿打开 " + 部署地址 + " 确认笔记能编辑；还是不行就重新部署一次。");
+        }
+      } catch (err) {
+        log("!! 线上自检没跑成（不影响本次部署）：" + (err && err.message ? err.message : err));
+      }
+    }
+  }
+  log("线上是可编辑的：知道链接的人都能打开，能在网页上改笔记、拼清单、拼页面。线上的改动下次 deploy 前会自动拉回合并。");
   return { 退出码: 0, stage: st.stage };
+}
+
+/* 线上自检（2.3.3）：按 取线上包 的口径探一遍——首页有注入的配置、/api/notes/export 通。
+   新实例刚起时可能 502 / 超时，每 2 秒再试，最多 30 秒。返回 { ok, 篇数, 附件数, 秒 } 或 { ok: false, 问题 } */
+async function 验证线上(站点地址, 依赖 = {}) {
+  const 起 = Date.now();
+  let 问题 = "";
+  for (;;) {
+    try {
+      const 包 = await 取线上包(站点地址, 依赖);
+      return { ok: true, 篇数: 包.笔记.length, 附件数: 包.附件.length, 秒: Math.round((Date.now() - 起) / 1000) };
+    } catch (err) {
+      问题 = err && err.message ? err.message : String(err);
+    }
+    if (Date.now() - 起 > 30000) return { ok: false, 问题 };
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
 
 /* ---------- 命令行入口 ---------- */
@@ -1067,6 +1181,8 @@ module.exports = {
   更新站点基线,
   合法站点路径,
   合并改动日志,
+  剥离注入,
+  验证线上,
   找部署CLI,
   版本较新,
   派生前缀,

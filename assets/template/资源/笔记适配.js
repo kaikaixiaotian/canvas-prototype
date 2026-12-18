@@ -41,7 +41,10 @@
      标签文字；不认识的标签和落单的标签按字面显示。
    · 只有空格的行：并进前一段落末尾（行内节点 note_blank），写回
      「换行 + 原空白」——这也是现有渲染器的语义（没有真空行就是同一段）。
-   · x-html / x-page 代码块：原子节点（节点视图），写回还是代码块。
+   · x-html / x-page 代码块：原子节点（节点视图），写回还是代码块。片段块（x-html）
+     没有外框、没有标题条，内容多高块就多高，比笔记宽的等比缩到笔记宽度——尺寸在
+     节点视图里量片段的布局算出（见「片段块的尺寸」）；删除和别的块一样：点一下
+     选中、退格删除。页面嵌入（x-page）照旧带标题条和悬停「删除」。
    · 链接 / 图片地址白名单和 笔记渲染.js 一致（方案 5.11）：链接放行 http、
      https、mailto、页内锚点、_附件/；图片放行 http、https、data:image、
      _附件/。Milkdown 内核自己还放行 tel / ftp 的链接和不设限的图片，这里
@@ -525,22 +528,119 @@
     };
   });
 
+  /* ===== 片段块的尺寸：内容多高块就多高，比笔记宽的等比缩到笔记宽度 =====
+     片段是 sandbox="allow-same-origin" 的同源文档，父页面读得到里面每个元素的布局
+     矩形——尺寸在这里量，片段里不用跑脚本（它本来也不跑）。
+     占地 = body 和所有元素的外接矩形的并集（iframe 文档坐标）。不算的：没有面积的
+     （display:none、空的行内元素）、整段在视口左上角之外的（left:-9999px 这类藏起来
+     的）、铺满视口的固定层（弹窗遮罩——还有别的内容时才不算，整篇只有一层就按铺满算） */
+  function 占地(doc) {
+    const de = doc.documentElement, body = doc.body;
+    if (!de || !body) return null;
+    const vw = de.clientWidth || 0, vh = de.clientHeight || 0;
+    const 列 = [body].concat(Array.prototype.slice.call(body.querySelectorAll("*")));
+    let 左 = Infinity, 上 = Infinity, 右 = 0, 下 = 0, 有内容 = false, 有遮罩 = false;
+    for (let i = 0; i < 列.length; i += 1) {
+      const el = 列[i], q = el.getBoundingClientRect();
+      if (q.width <= 0 && q.height <= 0) continue;
+      if (q.right <= 0 || q.bottom <= 0) continue;
+      if (i > 0 && q.left <= 0 && q.top <= 0 && q.right >= vw && q.bottom >= vh && getComputedStyle(el).position === "fixed") { 有遮罩 = true; continue; }
+      左 = Math.min(左, q.left); 上 = Math.min(上, q.top); 右 = Math.max(右, q.right); 下 = Math.max(下, q.bottom); 有内容 = true;
+    }
+    if (!有内容 && !有遮罩) return { 有内容: false, 左: 0, 上: 0, 右: 0, 下: 0 };
+    if (!有内容) { 左 = 0; 上 = 0; 右 = vw; 下 = vh; }
+    return { 有内容: true, 左: 左, 上: 上, 右: 右, 下: 下 };
+  }
+  /* 把 iframe 的视口改成内容的大小，再按笔记宽度等比缩放。每一步都是量了再改、改了
+     再量（视口一变布局可能跟着变），各迭代几轮到不动为止：
+     宽：先按笔记宽度排；内容伸出笔记宽度就把视口放宽到内容宽（居中的内容这时才
+         完整露出）。放不进笔记宽度的部分靠整体缩放，不在框里横向滚动。只缩不放——
+         比笔记窄的内容照原样靠左。
+     高：从 1px 起量——跟着视口高的布局（min-height: 100vh 的页面壳）量的是它包着的
+         内容，不会把块撑高。每轮视口高改成内容的高；量出来几乎没有高度（整篇都是
+         height: 100% 的壳）按默认高度再量一遍；内容高跟着视口涨、一轮正好涨一个
+         「上沿」的（100vh + body 边距）停在上一轮。
+     返回 1 = 量好了；0 = 读不到文档（跨域的地址），调用方退回固定高度；-1 = 还不能量
+     （地址没提交、没有宽度），等下一次机会 */
+  const 片段默认高 = 600, 片段最小高 = 10, 片段上限 = 4000;
+  function 片段自适应(台, 框) {
+    let doc = null;
+    try { doc = 框.contentDocument; } catch (err) { doc = null; }
+    /* 地址还没提交时文档是初始的 about:blank：不算数，等 load */
+    if (!doc || !doc.documentElement || !doc.body || doc.URL === "about:blank") return -1;
+    const 可用 = 台.clientWidth || 0;
+    if (!(可用 > 0)) return -1;
+    let 宽 = 可用, 地 = null;
+    框.style.width = 宽 + "px";
+    for (let i = 0; i < 6; i += 1) {
+      地 = 占地(doc);
+      const 需 = Math.min(片段上限, Math.max(可用, 地.右 - Math.min(0, 地.左)));
+      if (需 <= 宽 + 0.5) break;
+      宽 = 需; 框.style.width = 宽 + "px";
+    }
+    let 高 = 片段最小高, 上次需 = NaN;
+    框.style.height = "1px";
+    for (let i = 0; i < 12; i += 1) {
+      地 = 占地(doc);
+      if (!地.有内容) break;
+      const 需 = Math.min(片段上限, Math.max(1, 地.下 - 地.上));
+      const 新高 = 地.上 < 0 ? 需 : Math.min(片段上限, Math.max(需, 地.下));
+      if (i === 0 && 需 < 4) { 框.style.height = 片段默认高 + "px"; continue; }
+      if (Math.abs(需 - 上次需) < 0.5) { 高 = 新高; break; }
+      if (Math.abs(需 - 上次需 - 地.上) < 1) break;
+      高 = 新高; 框.style.height = 高 + "px"; 上次需 = 需;
+    }
+    框.style.height = 高 + "px";
+    const 比例 = Math.min(1, 可用 / 宽);
+    框.style.transform = 比例 < 1 ? "scale(" + 比例 + ")" : "";
+    台.style.height = Math.ceil(高 * 比例) + "px";
+    return 1;
+  }
+  /* 什么时候重量：load（地址加载完）、之后片段里再有资源到位（迟到的图片、字体——
+     监听挂在片段文档上，父页面的函数照样被调）、笔记宽度变了（ResizeObserver 盯着台；
+     自己改台的高度也会触发一次，按宽度没变认出来跳过）。返回收尾函数（节点视图销毁时调） */
+  function 跟着内容走(台, 框) {
+    let 已量 = false, 上次可用 = 0;
+    const 适配 = () => {
+      const 结果 = 片段自适应(台, 框);
+      if (结果 === 1) { 已量 = true; 上次可用 = 台.clientWidth; } else if (结果 === 0) {
+        框.removeAttribute("scrolling");
+        台.style.height = "120px";
+      }
+    };
+    框.addEventListener("load", () => {
+      适配();
+      try {
+        const doc = 框.contentDocument;
+        if (doc && doc.addEventListener) doc.addEventListener("load", 适配, true);
+        if (doc && doc.fonts && doc.fonts.ready && doc.fonts.ready.then) doc.fonts.ready.then(适配, () => {});
+      } catch (err) { /* 读不到就算了 */ }
+    });
+    let 观察器 = null;
+    if (typeof ResizeObserver === "function") {
+      观察器 = new ResizeObserver(() => {
+        if (已量 && 台.clientWidth === 上次可用) return;
+        适配();
+      });
+      观察器.observe(台);
+    }
+    return () => { if (观察器) 观察器.disconnect(); };
+  }
+
   function 嵌入视图(选项) {
     return function (node, view, getPos) {
+      const 是页面 = node.attrs.kind === "page";
       const dom = document.createElement("div");
       dom.className = "note-embed note-embed-" + node.attrs.kind;
       dom.setAttribute("data-note-embed", "");
       dom.setAttribute("data-kind", node.attrs.kind);
       dom.setAttribute("data-value", node.attrs.value);
       dom.contentEditable = "false";
-      const 条 = document.createElement("div");
-      条.className = "note-embed-bar";
-      条.textContent = node.attrs.kind === "page" ? node.attrs.value : "片段";
       const 框 = document.createElement("iframe");
       // 片段块保持沙箱、不执行脚本（方案 5.11）；页面嵌入加载的是项目自己的页面，
       // 脚本照常运行、不加 sandbox（方案 5.9，和页卡同一回事）——所以地址必须由
       // 界面层把关：返回空串 = 不加载（页面嵌入的地址不是项目里的页面）
-      if (node.attrs.kind !== "page") 框.setAttribute("sandbox", "allow-same-origin");
+      if (!是页面) 框.setAttribute("sandbox", "allow-same-origin");
       const 地址 = typeof 选项.嵌入地址 === "function" ? 选项.嵌入地址(node) : "";
       if (地址) 框.src = 地址;
       else 框.setAttribute("data-off", "");
@@ -548,8 +648,8 @@
       // 页面嵌入：iframe 按页面自己的尺寸铺开（页面照桌面宽度排版），整体缩小到笔记
       // 宽度里——整页连居中的弹窗都在块里看得见。比例是定值：面板宽 400 画布坐标、
       // 正文宽约 365，1440 宽的页缩到 0.24 正好放下；窄页放大一档
-      let 台 = null;
-      if (node.attrs.kind === "page" && 地址) {
+      let 台 = null, 收尾 = null;
+      if (是页面 && 地址) {
         const 尺寸 = typeof 选项.嵌入尺寸 === "function" ? 选项.嵌入尺寸(node) : null;
         const 宽 = 尺寸 && 尺寸.宽 > 0 ? 尺寸.宽 : 1440;
         const 高 = 尺寸 && 尺寸.高 > 0 ? 尺寸.高 : 900;
@@ -562,8 +662,21 @@
         台.className = "note-embed-scale";
         台.style.height = Math.round(高 * 缩放) + "px";
         台.appendChild(框);
+      } else if (!是页面) {
+        // 片段块：量出来之前不占高（load 后 片段自适应 撑开）；永远不在框里滚
+        台 = document.createElement("div");
+        台.className = "note-embed-scale";
+        台.style.height = "0px";
+        框.setAttribute("scrolling", "no");
+        台.appendChild(框);
+        收尾 = 跟着内容走(台, 框);
       }
-      dom.appendChild(条);
+      if (是页面) {
+        const 条 = document.createElement("div");
+        条.className = "note-embed-bar";
+        条.textContent = node.attrs.value;
+        dom.appendChild(条);
+      }
       if (!地址 && typeof 选项.嵌入不可用文本 === "function") {
         const 说明 = document.createElement("div");
         说明.className = "note-embed-off";
@@ -571,9 +684,10 @@
         dom.appendChild(说明);
       }
       dom.appendChild(台 || 框);
-      // 悬停右上角「删除」：节点视图的删除动作经 选项.嵌入删除 交界面层
+      // 悬停右上角「删除」：页面嵌入才有——片段块不接鼠标，点一下就是选中它、退格删除
+      // （画布.css），和别的块一个交互。节点视图的删除动作经 选项.嵌入删除 交界面层
       // （笔记编辑器.js，dispatch 由它做）；没给回调就不出现（只读 / 测试页）
-      if (typeof 选项.嵌入删除 === "function") {
+      if (是页面 && typeof 选项.嵌入删除 === "function") {
         const 删 = document.createElement("button");
         删.type = "button";
         删.className = "note-embed-del";
@@ -587,6 +701,7 @@
         update: function () { return false; },
         ignoreMutation: function () { return true; },
         stopEvent: function () { return false; },
+        destroy: function () { if (收尾) 收尾(); },
       };
     };
   }

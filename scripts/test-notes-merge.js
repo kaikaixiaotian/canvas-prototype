@@ -54,6 +54,13 @@ function 新临时目录(名称) {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
+/* 结束一个子进程和它的子孙（bash start.sh 起的服务：Git Bash 里 exec node 实际是 bash 等着 node 子进程，
+   只杀 bash 杀不到服务，端口和数据目录都被占着）。pid 校验成正整数才传给 taskkill——参数里只会有数字 */
+function 结束进程树(proc) {
+  const pid = Number(proc && proc.pid);
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+}
 function 写文件(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content, "utf8");
@@ -413,6 +420,7 @@ function 读集合(dir) {
   const 域名表 = {
     "example.com": "93.184.216.34",
     "path.example.com": "93.184.216.34",
+    "canvas-demo.example.com": "93.184.216.34",
     "to-private.example.com": "192.168.1.5",
     "to-loopback.example.com": "127.0.0.1",
   };
@@ -502,6 +510,73 @@ function 读集合(dir) {
     }
   });
 
+  await 跑("剥离注入：把服务端烙进页面响应的画布配置行、服务客户端脚本行和 og/twitter 预览 meta 剥回原文", () => {
+    const 原文 = "<!DOCTYPE html>\n<html><head><title>页</title></head><body><p>正文</p></body></html>";
+    const 注入后 = "<!DOCTYPE html>\n<html><head><script>window.画布本地服务 = { 令牌: \"ab12cd34\", 心跳毫秒: 5000, 线上: true };</script>"
+      + "<script src=\"/资源/服务客户端.js\"></script>"
+      + "<meta property=\"og:type\" content=\"website\"><meta property=\"og:url\" content=\"https://x.zai.site/原型/页.html\">"
+      + "<meta name=\"twitter:card\" content=\"summary_large_image\">"
+      + "<title>页</title></head><body><p>正文</p></body></html>";
+    assert.strictEqual(syncCli.剥离注入(注入后), 原文);
+    /* 平台的 og meta 单独出现也剥（带 sec-fetch-dest: empty 也拦不住的那类） */
+    assert.strictEqual(syncCli.剥离注入(原文 + "<meta property=\"og:title\" content=\"页\">"), 原文);
+    /* 自写内容不动：普通 meta、普通脚本 */
+    assert.strictEqual(
+      syncCli.剥离注入("<meta name=\"description\" content=\"自写描述\"><script>var a = 1;</script>" + 原文),
+      "<meta name=\"description\" content=\"自写描述\"><script>var a = 1;</script>" + 原文,
+    );
+  });
+
+  await 跑("取线上站点文件：每个请求带 sec-fetch-dest: empty；HTML 剥掉服务端注入再进合并", async () => {
+    const 看到 = [];
+    const 注入后 = "<html><head><script>window.画布本地服务 = { 令牌: \"ab12cd34\", 心跳毫秒: 5000, 线上: true };</script>"
+      + "<script src=\"/资源/服务客户端.js\"></script><meta property=\"og:title\" content=\"页\"><title>页</title></head><body></body></html>";
+    const 取文本注入 = async (base, rel, 头) => {
+      const 名 = decodeURI(rel);                 /* 取文本 收到的是 encodeURI 过的相对路径 */
+      看到.push([名, 头 && 头["sec-fetch-dest"]]);
+      if (名 === "页面清单.js") return { 状态: 200, 文本: "清单原文" };
+      if (名 === "页面改动.js") return { 状态: 404, 文本: "" };
+      if (名 === "页面索引.js") return { 状态: 200, 文本: "window.页面索引 = {\n  页面: {\n    \"原型/页.html\": {\n      名称: \"页\",\n    },\n  },\n};\n" };
+      if (名 === "原型/页.html") return { 状态: 200, 文本: 注入后 };
+      return { 状态: 404, 文本: "" };
+    };
+    const m = await syncCli.取线上站点文件("https://canvas-demo.example.com/", { 解析域名: 注入解析, 取文本: 取文本注入 });
+    assert.strictEqual(m.get("原型/页.html"), "<html><head><title>页</title></head><body></body></html>", "HTML 剥回原文");
+    assert.strictEqual(m.get("页面清单.js"), "清单原文");
+    assert.strictEqual(m.has("页面改动.js"), false, "404 当线上没有");
+    assert.ok(看到.length === 4 && 看到.every(([, d]) => d === "empty"), "四个请求都带 sec-fetch-dest: empty：" + JSON.stringify(看到));
+  });
+
+  await 跑("取线上包：首页没有注入 = 非画布站点、导出接口 404 = 接口没开（都带标记，deploy 据此跳过拉取）；令牌对不上时重取一次首页", async () => {
+    const 站 = "https://canvas-demo.example.com/";
+    const 首页带 = (t) => "<html><head><script>window.画布本地服务 = { 令牌: \"" + t + "\", 心跳毫秒: 5000, 线上: true };</script></head></html>";
+    const 包 = { ok: true, 笔记: [{ 文件: "a/b.md", 文本: "x" }], 附件: [] };
+    const 抓错 = (p) => p.then(() => null, (e) => e);
+    const 无注入 = await 抓错(syncCli.取线上包(站, { 解析域名: 注入解析, 取文本: async () => ({ 状态: 200, 文本: "<html><head></head></html>" }) }));
+    assert.ok(无注入 && 无注入.非画布站点 === true && !无注入.接口没开, "首页拿得到但没有注入 → 非画布站点");
+    const 没开 = await 抓错(syncCli.取线上包(站, {
+      解析域名: 注入解析,
+      取文本: async (b, rel) => (rel === "index.html" ? { 状态: 200, 文本: 首页带("a".repeat(32)) } : { 状态: 404, 文本: "" }),
+    }));
+    assert.ok(没开 && 没开.接口没开 === true && !没开.非画布站点, "有注入、导出 404 → 接口没开");
+    const 对不上 = await 抓错(syncCli.取线上包(站, {
+      解析域名: 注入解析,
+      取文本: async (b, rel) => (rel === "index.html" ? { 状态: 200, 文本: 首页带("a".repeat(32)) } : { 状态: 403, 文本: "" }),
+    }));
+    assert.ok(对不上 && !对不上.非画布站点 && !对不上.接口没开 && /403/.test(对不上.message), "令牌一直对不上：不带标记（deploy 要中止，由人确认）");
+    /* 首页每次给不同令牌（线上一时间多个实例）：第一次导出 403，重取首页换令牌后成功 */
+    let 首页次数 = 0;
+    const 甲 = "a".repeat(32), 乙 = "b".repeat(32);
+    const 多实例 = await syncCli.取线上包(站, {
+      解析域名: 注入解析,
+      取文本: async (b, rel, 头) => {
+        if (rel === "index.html") { 首页次数 += 1; return { 状态: 200, 文本: 首页带(首页次数 === 1 ? 甲 : 乙) }; }
+        return 头["x-canvas-token"] === 乙 ? { 状态: 200, 文本: JSON.stringify(包) } : { 状态: 403, 文本: "" };
+      },
+    });
+    assert.deepStrictEqual([多实例.令牌, 多实例.笔记.length, 首页次数], [乙, 1, 2], "重取一次、用新令牌拿到包");
+  });
+
   /* ---------- 3. 部署参数与确认（不跑真的部署子进程） ---------- */
 
   await 跑("准备部署参数：首次加 --new --name --prefix，重部署不加", () => {
@@ -530,6 +605,86 @@ function 读集合(dir) {
     assert.strictEqual(syncCli.版本较新("0.5.10", "0.5.9"), 1);
     assert.strictEqual(syncCli.版本较新("0.4.2", "0.5.0"), -1);
     assert.strictEqual(syncCli.版本较新("1.0", "1.0.0"), 0);
+    /* 0.5.1 起插件把 CLI 挪到 skills/site-deploy/scripts/：两处都认、版本高的优先，不能悄悄用回旧版 */
+    const 根 = 新临时目录("zcode-site-cache");
+    const 旧 = 写文件(path.join(根, "0.5.0", "scripts", "zcode-site.mjs"), "// 0.5.0");
+    const 新 = 写文件(path.join(根, "0.5.1", "skills", "site-deploy", "scripts", "zcode-site.mjs"), "// 0.5.1");
+    assert.strictEqual(syncCli.找部署CLI({}, 根), 新, "两个版本都装了：用 0.5.1 的（新位置）");
+    fs.rmSync(path.join(根, "0.5.1"), { recursive: true, force: true });
+    assert.strictEqual(syncCli.找部署CLI({}, 根), 旧, "只装了旧版：旧位置");
+    assert.strictEqual(syncCli.找部署CLI({}, path.join(根, "没有这个目录")), null, "插件没装：null");
+  });
+
+  await 跑("部署：线上不是画布服务（首页没有注入）或导出接口没开 → 说明原因、自动跳过拉取继续部署；别的拉取失败照旧中止", async () => {
+    const 项目 = 新临时目录("deploy-nopull");
+    复制模板(项目);
+    const 假CLI = 写文件(path.join(新临时目录("deploy-cli2"), "zcode-site.mjs"), "// 假 CLI");
+    写文件(path.join(项目, ".zcode-site.json"), JSON.stringify({ siteId: "123" }, null, 2) + "\n");
+    写文件(syncCli.地址文件路径(项目), JSON.stringify({ 站点: "https://canvas-demo.example.com/" }) + "\n");
+    let 上传次数 = 0;
+    const 基本依赖 = {
+      取线上站点文件: async () => new Map(),
+      环境: { ZCODE_SITE_CLI: 假CLI },
+      现在: new Date(2026, 11, 13, 12, 0, 0),
+      解析域名: 注入解析,
+      确认: async () => true,
+      运行: async () => { 上传次数 += 1; return { 退出码: 0, 地址: "https://canvas-demo.example.com/" }; },
+    };
+    const 日志 = [];
+    const 带 = (原因) => Object.assign({}, 基本依赖, { 取线上包: async () => { const e = new Error("线上首页里没有注入的配置。"); e[原因] = true; throw e; }, 输出: (m) => 日志.push(m) });
+    const r1 = await syncCli.执行部署(项目, { yes: true }, 带("非画布站点"));
+    assert.strictEqual(r1.退出码, 0, "非画布站点：跳过拉取、照常部署");
+    assert.strictEqual(上传次数, 1);
+    assert.ok(日志.some((l) => l.indexOf("跳过拉取") !== -1), "日志说明了为什么跳过：" + 日志.join(" / "));
+    日志.length = 0;
+    const r2 = await syncCli.执行部署(项目, { yes: true }, 带("接口没开"));
+    assert.strictEqual(r2.退出码, 0, "导出接口没开：跳过拉取、照常部署");
+    assert.strictEqual(上传次数, 2);
+    const 中止 = await syncCli.执行部署(项目, { yes: true }, Object.assign({}, 基本依赖, { 取线上包: async () => { throw new Error("GET index.html 返回 502"); } }))
+      .then(() => null, (e) => e);
+    assert.ok(中止 && /已中止部署/.test(中止.message), "别的拉取失败：中止，提示怎么办");
+    assert.strictEqual(上传次数, 2, "中止的那次没有走到上传");
+    /* 注入了 依赖.运行（不真上传）时不做线上自检——不然测试会去解析假域名、白等 30 秒 */
+    assert.ok(!日志.some((l) => l.indexOf("线上自检") !== -1), "测试注入运行时不做自检");
+  });
+
+  await 跑("线上自检：新实例没起来（502）时每 2 秒再试，通了报篇数和附件数", async () => {
+    let 次 = 0;
+    const 包 = { ok: true, 笔记: [{ 文件: "a/b.md", 文本: "x" }, { 文件: "a/c.md", 文本: "y" }], 附件: [{ 标识: "ab", 类型: "png" }] };
+    const 取文本注入 = async (b, rel) => {
+      if (rel === "index.html") {
+        次 += 1;
+        if (次 <= 2) return { 状态: 502, 文本: "" };
+        return { 状态: 200, 文本: "<script>window.画布本地服务 = { 令牌: \"abc\", 心跳毫秒: 5000, 线上: true };</script>" };
+      }
+      return { 状态: 200, 文本: JSON.stringify(包) };
+    };
+    const v = await syncCli.验证线上("https://canvas-demo.example.com/", { 解析域名: 注入解析, 取文本: 取文本注入 });
+    assert.deepStrictEqual([v.ok, v.篇数, v.附件数, 次], [true, 2, 1, 3], "两次 502 之后第三次通");
+    assert.ok(v.秒 >= 3, "等了两轮（约 4 秒）：" + v.秒);
+  });
+
+  await 跑("令牌：线上模式落在数据目录的 .服务令牌 里、再取不变；指定 CANVAS_TOKEN 用指定的；本地模式每次随机、不落盘；写不进去退回临时令牌", () => {
+    const svc = require("../assets/template/资源/本地服务.js");
+    const 目录 = 新临时目录("token");
+    const a = svc.取或建令牌(目录, {});
+    const b = svc.取或建令牌(目录, {});            /* 相当于服务重启后再取一次 */
+    assert.deepStrictEqual(
+      [a.已持久, /^[0-9a-f]{32}$/.test(a.令牌), a.令牌 === b.令牌, b.已持久, fs.readFileSync(path.join(目录, ".服务令牌"), "utf8").trim() === a.令牌],
+      [true, true, true, true, true],
+      "线上：第一次生成并写进数据目录，之后每次取到同一个",
+    );
+    assert.strictEqual(svc.取或建令牌(目录, { CANVAS_TOKEN: "AB12CD34EF567890AB12CD34EF567890" }).令牌, "ab12cd34ef567890ab12cd34ef567890", "环境变量指定了就用指定的");
+    assert.strictEqual(svc.取或建令牌(目录, { CANVAS_TOKEN: "太短" }).令牌, a.令牌, "指定的不合格（不是 32–128 位十六进制）当没指定");
+    const 坏 = 写文件(path.join(目录, ".坏令牌"), "不是令牌");
+    assert.strictEqual(svc.读令牌文件(目录), a.令牌, "读令牌文件只认 .服务令牌");
+    const c = svc.取或建令牌("", {});
+    const d = svc.取或建令牌("", {});
+    assert.deepStrictEqual([c.已持久, c.令牌 !== d.令牌], [false, true], "本地模式：每次随机、不落盘");
+    const 堵 = 写文件(path.join(新临时目录("token-block"), "是个文件"), "x");   /* 数据目录位置被一个文件占着：建不出目录 */
+    const e = svc.取或建令牌(堵, {});
+    assert.deepStrictEqual([e.已持久, /^[0-9a-f]{32}$/.test(e.令牌)], [false, true], "写不进去：临时令牌，不抛错");
+    void 坏;
   });
 
   await 跑("确认上传：注入的回答 y/yes/是 才算确认", async () => {
@@ -1047,12 +1202,54 @@ function 读集合(dir) {
           失败.push(名称6b);
           console.log("失败：" + 名称6b + "\n    " + (err && err.stack ? err.stack : err));
         }
+        /* 2.3.3：令牌续期的接口（取用规则——落在数据目录、重启不变——在上面「令牌」那条里进程内测过，
+           这里在真服务上验）。令牌是服务进程启动时定的，以前每次启动随机生成：云端实例被回收后重新拉起、
+           重新部署都会换令牌，重启前打开的页面里注入的令牌就作废了，保存一律 403、页面显示「保存失败」。
+           现在：注入的令牌就是数据目录里那一份；GET /api/canvas-token 给当前令牌；别的实例重写过令牌
+           文件时跟上（带新文件令牌的请求放行） */
+        const 名称6c = "线上模式：注入的令牌 = 数据目录里的 .服务令牌；GET /api/canvas-token 给当前令牌；令牌文件被重写后跟上";
+        try {
+          const 线上 = "http://127.0.0.1:" + port;
+          const 覆盖 = path.join(dataDir, "canvas");
+          const 文件 = path.join(覆盖, ".服务令牌");
+          const 首页 = await (await fetch(线上 + "/index.html")).text();
+          const 第一 = (首页.match(/令牌: "([0-9a-f]+)"/) || [])[1];
+          const 接口 = await (await fetch(线上 + "/api/canvas-token")).json();
+          const 文件第一 = fs.existsSync(文件) ? fs.readFileSync(文件, "utf8").trim() : "";
+          const 带令牌 = await fetch(线上 + "/api/notes/export", { headers: { "x-canvas-token": String(第一) } });
+          const 错令牌 = await fetch(线上 + "/api/notes/export", { headers: { "x-canvas-token": "0".repeat(32) } });
+          const 方法不对 = await fetch(线上 + "/api/canvas-token", { method: "POST", body: "" });
+          /* 模拟另一个实例重写了令牌文件：带新文件令牌的请求要放行、接口给新的 */
+          const 手改 = "ab12cd34ef567890ab12cd34ef567890";
+          fs.writeFileSync(文件, 手改 + "\n");
+          const 跟上 = await fetch(线上 + "/api/notes/export", { headers: { "x-canvas-token": 手改 } });
+          const 接口2 = await (await fetch(线上 + "/api/canvas-token")).json();
+          const 分项 = {
+            第一: /^[0-9a-f]{32}$/.test(String(第一)), 文件: 文件第一 === 第一,
+            接口: !!(接口 && 接口.ok === true && 接口.令牌 === 第一), 带令牌: 带令牌.status,
+            错令牌: 错令牌.status, 方法: 方法不对.status, 跟上: 跟上.status, 接口2: !!(接口2 && 接口2.令牌 === 手改),
+          };
+          const 好 = Object.keys(分项).every((k) => 分项[k] === true || ((k === "带令牌" || k === "跟上") && 分项[k] === 200)
+            || (k === "错令牌" && 分项[k] === 403) || (k === "方法" && 分项[k] === 405));
+          if (好) {
+            通过 += 1;
+            console.log("通过：" + 名称6c);
+          } else {
+            失败.push(名称6c);
+            let 目录 = "读不到";
+            try { 目录 = fs.readdirSync(覆盖).join(", "); } catch (err) { /* 没建出来 */ }
+            console.log("失败：" + 名称6c + "\n    " + JSON.stringify(分项) + "\n    数据目录里的文件：" + 目录 + "\n    服务输出末尾：" + JSON.stringify(输出.slice(-400)));
+          }
+        } catch (err) {
+          失败.push(名称6c);
+          console.log("失败：" + 名称6c + "\n    " + (err && err.stack ? err.stack : err));
+        }
       } else {
         失败.push(名称6);
         console.log("失败：" + 名称6 + "\n    GET / 状态码 " + 状态 + "；服务输出：\n" + 输出.split("\n").map((l) => "    " + l).join("\n"));
       }
     } finally {
-      if (child.pid) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      结束进程树(child);
     }
   }
 

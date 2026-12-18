@@ -229,7 +229,169 @@ async function main() {
       JSON.stringify({ bg: annDom.bg, font: annDom.font, height: annDom.height }));
     await annPage.close();
 
-    /* ⑦ 导出 HTML 画布（单文件）：套件页原样内嵌；断网用 file:// 打开，页卡是真的
+    /* ⑦ 清单浮窗 + 「原型」按钮（2.3.3）：右上角「清单」在导出右边、快捷键提示行没有了；
+       浮窗开在右侧（笔记 / 标注 / 操作三个分页），点一条笔记 = 画布转过去、笔记区开在浮窗
+       左边的可见区、条目高亮；Esc 关浮窗不关笔记区；左上角「原型」在目录右边，点它收起
+       浮窗和目录、回到打开时的取景 */
+    {
+      const 取景前 = await page.evaluate(() => window.画布引擎.view.zoom);
+      const 布局 = await page.evaluate(() => {
+        const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map((n) => Math.round(n * 100) / 100); };
+        return {
+          提示行: !!document.getElementById("kbdHint"),
+          导出: r("#exportLauncher"), 清单: r("#listLauncher"), 目录: r("#dirLauncher"), 原型: r("#protoLauncher"),
+          浮窗隐: !document.getElementById("listPanel").classList.contains("is-open"),
+          小标隐: document.getElementById("zoomLowZoom") ? document.getElementById("zoomLowZoom").hidden : null,
+          原型文字: (document.getElementById("protoLauncher") || {}).textContent || "",
+        };
+      });
+      check("右上角没有快捷键提示行，「清单」排在「导出」右边同一行；左上角「原型」排在「目录」右边同一行",
+        !布局.提示行 && !!布局.导出 && !!布局.清单 && 布局.清单[0] > 布局.导出[2] && Math.abs(布局.清单[1] - 布局.导出[1]) < 2 &&
+          !!布局.目录 && !!布局.原型 && 布局.原型[0] > 布局.目录[2] && Math.abs(布局.原型[1] - 布局.目录[1]) < 2 &&
+          布局.原型文字 === "原型" && 布局.浮窗隐 && 布局.小标隐 === true,
+        JSON.stringify(布局));
+
+      await page.click("#listLauncher");
+      await sleep(600);
+      const 笔记页 = await page.evaluate(() => ({
+        开: document.getElementById("listPanel").classList.contains("is-open"),
+        按钮: document.getElementById("listLauncher").getAttribute("aria-expanded"),
+        按钮数: document.getElementById("listLauncherCount").textContent,
+        分页: Array.from(document.querySelectorAll("#listPanel .list-tab")).map((b) => b.textContent),
+        组: Array.from(document.querySelectorAll("#listBody .dir-group")).map((g) => g.querySelector(".dir-group-head span").textContent + "×" + g.querySelector(".dir-group-count").textContent),
+        条目: Array.from(document.querySelectorAll("#listBody .list-item")).map((b) => (b.querySelector(".list-name").textContent || "") + "|" + (b.querySelector(".list-sub code") ? b.querySelector(".list-sub code").textContent : "") + "|" + Array.from(b.querySelectorAll(".dir-badge")).map((x) => x.textContent).join(",")),
+        摘要: Array.from(document.querySelectorAll("#listBody .list-item .list-sub")).map((s) => s.textContent),
+        浮窗: (() => { const b = document.getElementById("listPanel").getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map((n) => Math.round(n)).concat([innerWidth, innerHeight]); })(),
+        占宽: window.画布清单窗.占宽(),
+        在最上层: !!document.elementFromPoint(innerWidth - 60, 120) && !!document.elementFromPoint(innerWidth - 60, 120).closest("#listPanel"),
+      }));
+      check("清单浮窗开在右侧：三个分页带条数，笔记按页面分组、每条有名称和标识（整页的带「整页」徽章）",
+        笔记页.开 && 笔记页.按钮 === "true" && 笔记页.按钮数 === "5" && 笔记页.分页.join("|") === "笔记5|标注1|操作" &&
+          笔记页.组.join("|") === "示例-详情×1|示例-首页×4" &&
+          笔记页.条目.join(";") === "示例-详情||整页;查看详情|btn-detail|;成员列表|member-list|;2.0 示例系统|shell|;示例-首页||整页" &&
+          笔记页.浮窗[0] > 笔记页.浮窗[4] / 2 && 笔记页.浮窗[1] >= 60 && 笔记页.浮窗[3] < 笔记页.浮窗[5] - 60 &&
+          Math.abs(笔记页.占宽 - (笔记页.浮窗[4] - 笔记页.浮窗[0])) <= 1 && 笔记页.在最上层,
+        JSON.stringify(笔记页));
+      check("笔记条目的摘要去了 Markdown 标记（没有列表符号、粗体、图片和片段引用）",
+        笔记页.摘要.length === 5 && 笔记页.摘要.every((s) => s.length > 0 && !/^[\s\-*>`|]/.test(s.slice(s.indexOf("· ") + 2)) && !/!\[|x-html|_附件|\*\*/.test(s)),
+        JSON.stringify(笔记页.摘要));
+
+      /* 点「成员列表」：画布转到底页卡、笔记区打开这一层、落在浮窗左边的可见区、条目高亮 */
+      await page.locator("#listBody .list-item", { hasText: "member-list" }).first().click();
+      await page.waitForFunction(() => {
+        const p = document.getElementById("notePanel");
+        return !p.hidden && /member-list/.test((document.querySelector("#notePanel .note-panel-key") || {}).textContent || "");
+      }, null, { timeout: 8000 });
+      await sleep(900);
+      const 开了 = await page.evaluate(() => {
+        const p = document.getElementById("notePanel").getBoundingClientRect();
+        const l = document.getElementById("listPanel").getBoundingClientRect();
+        const st = window.画布笔记.state();
+        return {
+          面板右: Math.round(p.right), 浮窗左: Math.round(l.left), 面板左: Math.round(p.left), 面板上: Math.round(p.top), 面板下: Math.round(p.bottom),
+          浮窗还开: document.getElementById("listPanel").classList.contains("is-open"),
+          高亮: Array.from(document.querySelectorAll("#listBody .list-item.is-current .list-sub code")).map((x) => x.textContent),
+          选中: st ? st.key : null, 卡: st ? st.card.dataset.src : null,
+        };
+      });
+      check("点一条笔记：画布转过去、笔记区打开这一层，并且落在浮窗左边的可见区；浮窗不关、条目高亮",
+        开了.面板右 <= 开了.浮窗左 && 开了.面板左 > 0 && 开了.面板上 >= 0 && 开了.浮窗还开 && 开了.高亮.join("") === "member-list" &&
+          开了.选中 === "member-list" && /^原型\/示例-首页\.html(\?|$)/.test(开了.卡 || ""),
+        JSON.stringify(开了));
+
+      /* 搜索：名称 / 标识 / 摘要的子串过滤；清空恢复 */
+      await page.fill("#listSearch", "btn-detail");
+      await sleep(300);
+      const 滤 = await page.evaluate(() => ({
+        条: Array.from(document.querySelectorAll("#listBody .list-item .list-name")).map((x) => x.textContent),
+        组: Array.from(document.querySelectorAll("#listBody .dir-group-head span:first-child")).map((x) => x.textContent),
+        清空钮: !document.getElementById("listSearchClear").hidden,
+      }));
+      await page.click("#listSearchClear");
+      await sleep(300);
+      const 滤后 = await page.evaluate(() => ({ 数: document.querySelectorAll("#listBody .list-item").length, 清空钮隐: document.getElementById("listSearchClear").hidden }));
+      check("搜索按子串过滤（「btn-detail」只剩「查看详情」），清空后恢复 5 条",
+        滤.条.join("|") === "查看详情" && 滤.组.join("|") === "示例-首页" && 滤.清空钮 && 滤后.数 === 5 && 滤后.清空钮隐, JSON.stringify(滤) + " 恢复后 " + JSON.stringify(滤后));
+
+      /* 标注分页：一张标注卡，点它画布转到那张卡 */
+      await page.click("#listPanel [data-list-tab='annots']");
+      await sleep(300);
+      const 标注页 = await page.evaluate(() => ({
+        条: Array.from(document.querySelectorAll("#listBody .list-item .list-name")).map((x) => x.textContent),
+        组: Array.from(document.querySelectorAll("#listBody .dir-group-head span:first-child")).map((x) => x.textContent),
+        占位: document.getElementById("listSearch").placeholder,
+        脚注: document.getElementById("listFoot").textContent,
+        选中态: document.querySelector("#listPanel [data-list-tab='annots']").getAttribute("aria-selected"),
+      }));
+      await page.locator("#listBody .list-item").first().click();
+      await sleep(900);
+      const 标注后 = await page.evaluate(() => {
+        const c = document.querySelector('.canvas-el[data-annot]');
+        const r = c.getBoundingClientRect();
+        return { 在视野: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, 浮窗还开: document.getElementById("listPanel").classList.contains("is-open") };
+      });
+      check("标注分页列出标注卡（按流程框分组）；点它画布转到那张卡、浮窗不关",
+        标注页.选中态 === "true" && 标注页.条.join("|") === "示例 · 交互标注" && 标注页.组.join("|") === "示例流程" &&
+          /标注/.test(标注页.占位) && /标注/.test(标注页.脚注) && 标注后.在视野 && 标注后.浮窗还开,
+        JSON.stringify({ 标注页, 标注后 }));
+
+      /* 操作分页：四组操作清单，原来的快捷键提示都在这里 */
+      await page.click("#listPanel [data-list-tab='ops']");
+      await sleep(300);
+      const 操作页 = await page.evaluate(() => ({
+        组: Array.from(document.querySelectorAll("#listBody .dir-group-head span:first-child")).map((x) => x.textContent),
+        行: Array.from(document.querySelectorAll("#listBody .list-op")).map((r) => r.querySelector("kbd").textContent + "=" + r.querySelector(".list-op-name").textContent),
+        状态: document.getElementById("listStatus").textContent,
+      }));
+      check("操作分页是四组操作清单（画布 / 页卡 / 笔记区 / 界面），含 Ctrl / ⌘ + K、Esc、Ctrl / ⌘ + S；底部有性能诊断状态行",
+        操作页.组.join("|") === "画布|页卡|笔记区|界面" && 操作页.行.length >= 17 && 操作页.行.some((r) => r.startsWith("Ctrl / ⌘ + K=")) &&
+          操作页.行.some((r) => r.startsWith("Esc=")) && 操作页.行.some((r) => r.startsWith("Ctrl / ⌘ + S=")) && /状态：.*渲染.*实时页面 \d+/.test(操作页.状态),
+        JSON.stringify(操作页));
+
+      /* Esc 关浮窗：笔记区还开着（它归画布管） */
+      await page.keyboard.press("Escape");
+      await sleep(400);
+      const 关后 = await page.evaluate(() => ({
+        浮窗开: document.getElementById("listPanel").classList.contains("is-open"),
+        按钮: document.getElementById("listLauncher").getAttribute("aria-expanded"),
+        面板开: !document.getElementById("notePanel").hidden,
+        占宽: window.画布清单窗.占宽(),
+      }));
+      check("Esc 关掉浮窗：笔记区不受影响、按钮状态同步、让位宽度归零",
+        !关后.浮窗开 && 关后.按钮 === "false" && 关后.面板开 && 关后.占宽 === 0, JSON.stringify(关后));
+
+      /* 缩到懒加载门槛以下：缩放按钮旁亮「页面未加载」 */
+      await page.evaluate(() => { window.画布引擎.view.zoom = 0.05; window.画布引擎.updateTransform(); });
+      await sleep(300);
+      const 低 = await page.evaluate(() => { const e = document.getElementById("zoomLowZoom"); return { 隐: e.hidden, 字: e.textContent, 提示: e.title }; });
+      check("缩到 8% 以下：缩放按钮旁亮「页面未加载」（悬停是完整的一句）",
+        !低.隐 && 低.字 === "页面未加载" && /8%/.test(低.提示), JSON.stringify(低));
+
+      /* 目录抽屉和浮窗各关各的：浮窗开着时按 Ctrl+K 开目录（模态，盖住浮窗），Esc 只关目录；
+         然后「原型」收起浮窗、回到打开时的取景 */
+      await page.click("#listLauncher");
+      await sleep(500);
+      await page.keyboard.press("Control+k");
+      await sleep(400);
+      const 目录开 = await page.evaluate(() => ({ 目录: document.getElementById("dirPanel").classList.contains("is-open"), 浮窗: document.getElementById("listPanel").classList.contains("is-open") }));
+      await page.keyboard.press("Escape");
+      await sleep(400);
+      const 目录关 = await page.evaluate(() => ({ 目录: document.getElementById("dirPanel").classList.contains("is-open"), 浮窗: document.getElementById("listPanel").classList.contains("is-open") }));
+      await page.click("#protoLauncher");
+      await sleep(600);
+      const 原 = await page.evaluate(() => ({
+        目录开: document.getElementById("dirPanel").classList.contains("is-open"),
+        浮窗开: document.getElementById("listPanel").classList.contains("is-open"),
+        缩放: window.画布引擎.view.zoom,
+        小标隐: document.getElementById("zoomLowZoom").hidden,
+      }));
+      check("浮窗开着时开目录抽屉再按 Esc：只关目录，浮窗留着",
+        目录开.目录 && 目录开.浮窗 && !目录关.目录 && 目录关.浮窗, JSON.stringify({ 目录开, 目录关 }));
+      check("左上角「原型」：收起清单浮窗，回到打开时的取景",
+        !原.目录开 && !原.浮窗开 && Math.abs(原.缩放 - 取景前) < 1e-6 && 原.小标隐, JSON.stringify({ 原, 取景前 }));
+    }
+
+    /* ⑧ 导出 HTML 画布（单文件）：套件页原样内嵌；断网用 file:// 打开，页卡是真的
        （外壳、表格、图标、状态浮层），卡里点 data-go 能换卡；标注卡是快照图 */
     const outDir = path.join(__dirname, "../out", "test-export-" + process.pid);
     fs.mkdirSync(outDir, { recursive: true });

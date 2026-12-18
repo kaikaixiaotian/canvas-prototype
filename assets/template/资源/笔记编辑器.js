@@ -189,6 +189,8 @@
     dividerIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M19 13H5C4.45 13 4 12.55 4 12C4 11.45 4.45 11 5 11H19C19.55 11 20 11.45 20 12C20 12.55 19.55 13 19 13Z\" /> </svg>",
     orderedListIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path d=\"M8 7H20C20.55 7 21 6.55 21 6C21 5.45 20.55 5 20 5H8C7.45 5 7 5.45 7 6C7 6.55 7.45 7 8 7ZM20 17H8C7.45 17 7 17.45 7 18C7 18.55 7.45 19 8 19H20C20.55 19 21 18.55 21 18C21 17.45 20.55 17 20 17ZM20 11H8C7.45 11 7 11.45 7 12C7 12.55 7.45 13 8 13H20C20.55 13 21 12.55 21 12C21 11.45 20.55 11 20 11ZM4.5 16H2.5C2.22 16 2 16.22 2 16.5C2 16.78 2.22 17 2.5 17H4V17.5H3.5C3.22 17.5 3 17.72 3 18C3 18.28 3.22 18.5 3.5 18.5H4V19H2.5C2.22 19 2 19.22 2 19.5C2 19.78 2.22 20 2.5 20H4.5C4.78 20 5 19.78 5 19.5V16.5C5 16.22 4.78 16 4.5 16ZM2.5 5H3V7.5C3 7.78 3.22 8 3.5 8C3.78 8 4 7.78 4 7.5V4.5C4 4.22 3.78 4 3.5 4H2.5C2.22 4 2 4.22 2 4.5C2 4.78 2.22 5 2.5 5ZM4.5 10H2.5C2.22 10 2 10.22 2 10.5C2 10.78 2.22 11 2.5 11H3.8L2.12 12.96C2.04 13.05 2 13.17 2 13.28V13.5C2 13.78 2.22 14 2.5 14H4.5C4.78 14 5 13.78 5 13.5C5 13.22 4.78 13 4.5 13H3.2L4.88 11.04C4.96 10.95 5 10.83 5 10.72V10.5C5 10.22 4.78 10 4.5 10Z\" /> </svg>",
     codeBlockIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path d=\"M3 3h18a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h16V5H4zm8 10h6v2h-6v-2zm-3.333-3L5.838 9.172l1.415-1.415L11.495 12l-4.242 4.243-1.415-1.415L8.667 12z\" /> </svg>",
+    /* HTML 片段（自己画的，Material 风格：方框里一对尖括号）：插入菜单的「HTML 片段」 */
+    fragmentIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path d=\"M19 3H5C3.9 3 3 3.9 3 5v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM9.4 8.4 5.8 12l3.6 3.6 1.1-1.1L8 12l2.5-2.5-1.1-1.1zm5.2 0-1.1 1.1L16 12l-2.5 2.5 1.1 1.1 3.6-3.6-3.6-3.6z\" /> </svg>",
     quoteIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path d=\"M7.17 17C7.68 17 8.15 16.71 8.37 16.26L9.79 13.42C9.93 13.14 10 12.84 10 12.53V8C10 7.45 9.55 7 9 7H5C4.45 7 4 7.45 4 8V12C4 12.55 4.45 13 5 13H7L5.97 15.06C5.52 15.95 6.17 17 7.17 17ZM17.17 17C17.68 17 18.15 16.71 18.37 16.26L19.79 13.42C19.93 13.14 20 12.84 20 12.53V8C20 7.45 19.55 7 19 7H15C14.45 7 14 7.45 14 8V12C14 12.55 14.45 13 15 13H17L15.97 15.06C15.52 15.95 16.17 17 17.17 17Z\" /> </svg>",
     imageIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path d=\"M19 5V19H5V5H19ZM19 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3ZM14.14 11.86L11.14 15.73L9 13.14L6 17H18L14.14 11.86Z\" /> </svg>",
     tableIcon: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" > <path d=\"M20 3H5C3.9 3 3 3.9 3 5V19C3 20.1 3.9 21 5 21H20C21.1 21 22 20.1 22 19V5C22 3.9 21.1 3 20 3ZM20 5V8H5V5H20ZM15 19H10V10H15V19ZM5 10H8V19H5V10ZM17 19V10H20V19H17Z\" /> </svg>",
@@ -311,6 +313,12 @@
       栈.全关();
       if (界面盒.菜单) 界面盒.菜单.重摆();
     }
+    /* 整收：弹层栈清空，「+」也收。面板收起、画布视图一变时用——面板收起后块元素
+       量出来的位置全是 0，「重摆」会把「+」摆到视口左上角（2.3.3 修） */
+    function 整收() {
+      栈.全关();
+      if (界面盒.菜单) 界面盒.菜单.收加号();
+    }
     /* 画布视图变了（拖动 / 捏合 / 缩放按钮 / 程序性取景都会走 updateTransform
        写 #world 的 style）：面板跟画布一起挪，fixed 的弹层和锚点脱节——全部
        关掉，「+」也收（下一轮编辑器状态更新会按新位置重新决定显隐）。
@@ -318,8 +326,7 @@
        空转；canvas:gesturestart 是手势的显式信号，一并监听 */
     function 视图变了() {
       if (!栈.开着() && !(界面盒.菜单 && 界面盒.菜单.加号开着 && 界面盒.菜单.加号开着())) return;
-      栈.全关();
-      if (界面盒.菜单) 界面盒.菜单.收加号();
+      整收();
     }
     function 挂滚动关闭() {
       if (弹层监听已挂) return;
@@ -330,8 +337,8 @@
       const 面板 = v && v.dom ? v.dom.closest('.note-panel') : null;
       if (面板 && typeof MutationObserver === 'function') {
         /* 面板收起（自动隐藏 / 切层 / 手势）但没经过指针事件时（页面里按 Esc
-           退层）也要把弹层收掉——盯着 hidden 属性 */
-        面板观察器 = new MutationObserver(() => { if (面板.hidden) 收弹层(); });
+           退层）也要把弹层和「+」收掉——盯着 hidden 属性 */
+        面板观察器 = new MutationObserver(() => { if (面板.hidden) 整收(); });
         面板观察器.observe(面板, { attributes: true, attributeFilter: ['hidden'] });
       }
       window.addEventListener('canvas:gesturestart', 视图变了);
@@ -572,6 +579,32 @@
       /* 兜底：一直没选也清掉，不在 body 里堆垃圾 */
       setTimeout(() => { if (输入.parentNode) 输入.remove(); }, 60000);
     }
+    /* 插入菜单的「HTML 片段」：弹文件选择框选 .html 文件，读出文本交 选项.粘贴
+       （和粘贴 HTML 同一条路，见 画布-笔记编辑.js 的 粘贴）：存成 笔记/_附件/ 下的附件、
+       以 ```x-html 片段块插回光标处。选了几个文件就合成一个片段（换行隔开） */
+    function 选片段() {
+      if (typeof 选项.粘贴 !== "function") return;
+      const 输入 = document.createElement("input");
+      输入.type = "file";
+      输入.accept = ".html,.htm,text/html";
+      输入.multiple = true;
+      输入.style.display = "none";
+      输入.addEventListener("change", () => {
+        const 文件们 = Array.prototype.slice.call(输入.files || []);
+        if (文件们.length) {
+          Promise.all(文件们.map((f) => (typeof f.text === "function" ? f.text() : Promise.resolve("")).catch(() => "")))
+            .then((内容们) => {
+              const 文本 = 内容们.map((s) => String(s || "").trim()).filter(Boolean).join("\n");
+              if (文本) 选项.粘贴({ 片段: 文本, 图片: [] }, 实例盒.当前);
+            });
+        }
+        输入.remove();
+      });
+      document.body.appendChild(输入);
+      输入.click();
+      /* 兜底：一直没选也清掉，不在 body 里堆垃圾 */
+      setTimeout(() => { if (输入.parentNode) 输入.remove(); }, 60000);
+    }
 
     /* ---- 界面环境（三个界面件只认这里的接口，不碰内核对象）---- */
     const 环境 = {
@@ -598,6 +631,7 @@
       撤脚手架: 撤脚手架,
       打开地址: 打开地址,
       选图片: 选图片,
+      选片段: 选片段,
       插清单: 插清单,
       插标题: 插标题,
     };
@@ -702,8 +736,8 @@
       嵌入地址: 选项.嵌入地址,
       嵌入不可用文本: function () { return String(NOTES.embedOff || ''); },
       图片地址: 选项.图片地址,
-      /* x-html 片段块悬停右上角的「删除」：适配层的节点视图出按钮，dispatch 在这
-         （视图未就位前先记在盒子里，就位后填） */
+      /* 页面嵌入块悬停右上角的「删除」：适配层的节点视图出按钮，dispatch 在这
+         （视图未就位前先记在盒子里，就位后填）。片段块不出按钮——点一下选中、退格删除 */
       嵌入删除: function (getPos) {
         const v = 视图盒.v;
         if (!v) return;

@@ -28,6 +28,13 @@
   var 常用连线文字 = ["确定", "提交", "查看详情", "返回", "下一步", "编辑", "删除", "取消"];
   var 有服务 = !!(window.画布本地服务 && window.画布本地服务.令牌);
 
+  /* 带令牌的请求（资源/服务客户端.js 的 画布服务.请求，2.3.3）：服务重启过、页面里注入的令牌作废时
+     它自己取新令牌重发一遍，保存不会莫名其妙失败；老版本的服务客户端没有这个对象时退回普通 fetch */
+  function 服务请求(url, opts) {
+    var s = window.画布服务;
+    return s && s.请求 ? s.请求(url, opts) : window.fetch(url, opts);
+  }
+
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
   function 帧() { return 清单.流程框[activeFrame]; }
   function 当前页() { return sel && 清单.流程框[sel.frame] ? (清单.流程框[sel.frame].页面 || [])[sel.page] : null; }
@@ -153,7 +160,7 @@
   function 刷新页面库() {
     if (!有服务) return;
     var 表 = (window.页面索引 && window.页面索引.页面) || {};
-    fetch("/api/canvas/pages", { cache: "no-store", headers: { "x-canvas-token": window.画布本地服务.令牌 } })
+    服务请求("/api/canvas/pages", { cache: "no-store", headers: { "x-canvas-token": window.画布本地服务.令牌 } })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (!j || !j.ok || !Array.isArray(j.页面)) return;
@@ -873,7 +880,7 @@
     原文就绪.then(function (raw) { if (raw && !原文) 原文 = raw; }).then(function () {
       var text;
       try { text = 当前文本(); } catch (err) { say("保存失败：" + err.message, true); T.提示("保存失败：" + err.message, "err"); return; }
-      return fetch("/api/canvas/save", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": svc.令牌 }, body: JSON.stringify({ 清单: text }) }).then(function (r) { return r.json(); });
+      return 服务请求("/api/canvas/save", { method: "POST", headers: { "Content-Type": "application/json", "x-canvas-token": svc.令牌 }, body: JSON.stringify({ 清单: text }) }).then(function (r) { return r.json(); });
     }).then(function (res) {
       if (!res) return;
       if (!res.ok) { say("保存失败：" + res.错误, true); T.提示("保存失败：" + res.错误, "err"); return; }

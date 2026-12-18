@@ -195,7 +195,7 @@ async function 空白点(page) {
     for (const [x, y] of 候选) {
       const el = document.elementFromPoint(x, y);
       if (!el) continue;
-      if (el.closest(".canvas-el, .note-panel, .zoom-controls, .coord-indicator, .top-right-cluster, .dir-launcher, .dir-backdrop, .dir-panel, .export-launcher, .export-menu, .kbd-hint, .note-decor")) continue;
+      if (el.closest(".canvas-el, .note-panel, .zoom-controls, .coord-indicator, .top-right-cluster, .top-left-cluster, .dir-launcher, .dir-backdrop, .dir-panel, .export-launcher, .export-menu, .list-panel, .note-decor")) continue;
       return { x, y };
     }
     return null;
@@ -416,6 +416,7 @@ async function main() {
   copyTree(src, WORK);
   overlayDir(path.join(__dirname, "../assets/template/资源"), path.join(WORK, "资源"));
   const { proc, url } = await startService(WORK, SERVICE_PORT);
+  let 服务 = proc;   /* 用例 21b 会把服务停掉重起：收尾要结束的是当时在跑的那一个 */
 const browser = await chromium.launch({ headless: true });
 const errors = [];
 let saveCalls = 0;
@@ -429,6 +430,7 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
     page.on("console", (m) => {
       if (m.type() !== "error") return;
       if (注入断网中 && /Failed to load resource.*ERR_CONNECTION_REFUSED/.test(m.text())) return;   /* 用例 21 注入的断网 */
+      if (注入断网中 && /Failed to load resource.*403 \(Forbidden\)/.test(m.text())) return;         /* 用例 21b 故意带的作废令牌（续期前的第一发） */
       errors.push("[console] " + m.text().slice(0, 200));
     });
     await page.goto(url + "/index.html", { waitUntil: "domcontentloaded" });
@@ -638,7 +640,8 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
       await filePage.close();
     }
 
-    /* ===== 用例 17（片段块部分）：角标切到 btn-new，片段块 iframe + 悬停删除 ===== */
+    /* ===== 用例 17（片段块部分）：角标切到 btn-new，片段块 = 贴着内容的沙箱 iframe；
+       点一下选中、退格删除 ===== */
     await page.locator('.note-badge-wrap[data-key="btn-new"] .note-badge-hit').first().click();
     await sleep(900);
     check("17 前置：点角标切到 btn-new", (await page.locator("#notePanel .note-panel-key").textContent() || "").includes("btn-new"),
@@ -655,22 +658,101 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
     await page.keyboard.type("（已复核）");
     const savedBtn = await waitFile(btnFile, (t) => t.includes("已复核"));
     check("17 列表就地可改并保存（旧⑪的机制替换）", !!savedBtn, savedBtn === null ? "btn-new.md 没更新" : "");
-    /* 悬停删除 */
-    const 删除前 = fs.readFileSync(btnFile, "utf8");
-    const 嵌入盒 = await page.locator("#notePanel .note-embed").first().boundingBox();
-    await page.mouse.move(嵌入盒.x + 嵌入盒.width / 2, 嵌入盒.y + 嵌入盒.height / 2);
-    await sleep(200);
-    const 删除钮 = await page.evaluate(() => {
-      const b = document.querySelector("#notePanel .note-embed .note-embed-del");
-      if (!b) return null;
-      const cs = getComputedStyle(b);
-      return { 文本: b.textContent, 可见: cs.opacity !== "0" && cs.display !== "none" };
+    /* 形态：没有外框、没有标题条、没有「删除」按钮；高度跟着内容走（外层占位的高度 =
+       片段内容的下沿，不是固定高度，也不在框里滚）；内容不比笔记宽时宽度就是笔记宽度、
+       不缩放；iframe 不接鼠标（点一下落到块上） */
+    await page.waitForFunction(() => {
+      const f = document.querySelector("#notePanel .note-embed-html iframe.note-embed-frame");
+      return f && f.contentDocument && f.contentDocument.readyState === "complete";
+    }, null, { timeout: 10000 });
+    await sleep(400);
+    const 形态 = await page.evaluate(() => {
+      const el = document.querySelector("#notePanel .note-embed-html");
+      const 台 = el.querySelector(".note-embed-scale"), f = el.querySelector("iframe.note-embed-frame");
+      const cs = getComputedStyle(el), fs = getComputedStyle(f);
+      const b = f.contentDocument && f.contentDocument.body;
+      let 下 = 0;
+      if (b) {
+        下 = b.getBoundingClientRect().bottom;
+        Array.prototype.forEach.call(b.querySelectorAll("*"), (n) => {
+          const q = n.getBoundingClientRect();
+          if (q.width > 0 || q.height > 0) 下 = Math.max(下, q.bottom);
+        });
+      }
+      return {
+        边框: cs.borderTopWidth + "/" + cs.borderLeftWidth, 标题条: !!el.querySelector(".note-embed-bar"), 文字: el.textContent,
+        删除钮: !!el.querySelector(".note-embed-del"), 鼠标: fs.pointerEvents, 滚动: f.getAttribute("scrolling"),
+        台高: 台.offsetHeight, 台宽: 台.clientWidth, 框宽: f.offsetWidth, 缩放: fs.transform, 内容下沿: 下,
+      };
     });
-    check("17 悬停片段块右上角出现「删除」", !!删除钮 && 删除钮.可见 && 删除钮.文本 === "删除", JSON.stringify(删除钮));
-    await page.locator("#notePanel .note-embed .note-embed-del").first().click();
+    check("17 片段块没有外框、没有标题条、没有「删除」按钮",
+      形态.边框 === "0px/0px" && !形态.标题条 && 形态.文字 === "" && !形态.删除钮, JSON.stringify(形态));
+    check("17 片段块高度跟着内容走（不留固定高度的空白、不在框里滚）",
+      形态.台高 > 0 && 形态.台高 < 120 && Math.abs(形态.台高 - 形态.内容下沿) <= 1 && 形态.滚动 === "no", JSON.stringify(形态));
+    check("17 内容不比笔记宽：宽度 = 笔记宽度、不缩放",
+      形态.框宽 === 形态.台宽 && 形态.缩放 === "none", JSON.stringify(形态));
+    check("17 片段块不接鼠标（点一下落到块上）", 形态.鼠标 === "none", 形态.鼠标);
+    /* 退格删除（一）：点一下块 = 选中它（ProseMirror 的节点选中），退格删除、落盘 */
+    const 删除前 = fs.readFileSync(btnFile, "utf8");
+    await page.evaluate(() => { document.querySelector("#notePanel .note-embed-html").scrollIntoView({ block: "center" }); });
+    await sleep(300);
+    const 嵌入盒 = await page.locator("#notePanel .note-embed-html").first().boundingBox();
+    await page.mouse.click(嵌入盒.x + 嵌入盒.width / 2, 嵌入盒.y + 嵌入盒.height / 2);
+    await sleep(200);
+    const 选中 = await page.evaluate(() => {
+      const el = document.querySelector("#notePanel .note-embed-html");
+      return {
+        选中: !!el && el.classList.contains("ProseMirror-selectednode"), 还在: !!el,
+        焦点在编辑器: !!document.activeElement && document.activeElement.classList.contains("note-prose"),
+      };
+    });
+    check("17 点片段块 = 选中它", 选中.还在 && 选中.选中 && 选中.焦点在编辑器, JSON.stringify(选中));
+    await page.keyboard.press("Backspace");
     await sleep(1600);
     const 删除后 = fs.readFileSync(btnFile, "utf8");
-    check("17 点删除后片段块从文档移除并落盘", !删除后.includes("```x-html") && 删除后 !== 删除前, 删除后.slice(-200));
+    check("17 退格删除片段块并落盘", !删除后.includes("```x-html") && 删除后 !== 删除前 &&
+      (await page.locator("#notePanel .note-embed-html").count()) === 0, 删除后.slice(-200));
+    /* 比笔记宽的片段：等比缩到笔记宽度（只缩不放），占位高度 = 缩放后的高度。块源码整段
+       粘贴进来（引用测试写进 _附件 的文件；用例 19 粘 HTML 存附件是另一条路） */
+    const 宽片段 = path.join(WORK, "笔记/_附件/widefrag.html");
+    fs.mkdirSync(path.dirname(宽片段), { recursive: true });
+    fs.writeFileSync(宽片段, "<!doctype html><meta charset=\"utf-8\"><div style=\"width:720px;padding:20px;background:#f3f4f6\">比笔记宽的片段<br>第二行<br>第三行</div>");
+    await 点到文末(page);
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "```x-html\n_附件/widefrag.html\n```");
+      const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+      document.querySelector("#notePanel .note-prose").dispatchEvent(ev);
+    });
+    const 宽块选择器 = '#notePanel .note-embed-html[data-value="_附件/widefrag.html"]';
+    await page.waitForFunction((sel) => {
+      const f = document.querySelector(sel + " iframe.note-embed-frame");
+      return f && f.style.transform && f.contentDocument && f.contentDocument.readyState === "complete";
+    }, 宽块选择器, { timeout: 10000 });
+    await sleep(400);
+    const 宽块 = await page.evaluate((sel) => {
+      const el = document.querySelector(sel), 台 = el.querySelector(".note-embed-scale"), f = el.querySelector("iframe.note-embed-frame");
+      const 比例 = new DOMMatrix(getComputedStyle(f).transform).a;
+      const a = f.getBoundingClientRect(), b = 台.getBoundingClientRect();
+      return { 台宽: 台.clientWidth, 框宽: f.offsetWidth, 框高: f.offsetHeight, 台高: 台.offsetHeight, 比例, 屏幕框宽: a.width, 屏幕台宽: b.width, 左差: a.left - b.left, 上差: a.top - b.top };
+    }, 宽块选择器);
+    check("17 比笔记宽的片段等比缩到笔记宽度（只缩不放；缩放后左上角对齐占位、宽度和占位一样）",
+      宽块.框宽 > 宽块.台宽 && 宽块.比例 < 1 && Math.abs(宽块.比例 - 宽块.台宽 / 宽块.框宽) < 0.01 &&
+      Math.abs(宽块.屏幕框宽 - 宽块.屏幕台宽) <= 1 && Math.abs(宽块.左差) <= 1 && Math.abs(宽块.上差) <= 1, JSON.stringify(宽块));
+    check("17 缩放的片段占位高度 = 缩放后的内容高度", Math.abs(宽块.台高 - 宽块.框高 * 宽块.比例) <= 1, JSON.stringify(宽块));
+    /* 退格删除（二）：光标停在块后面一段的开头——退格先选中（还在文档里），再退格删除 */
+    await page.keyboard.press("Backspace");
+    await sleep(250);
+    const 选中二 = await page.evaluate((sel) => ({
+      选中: !!document.querySelector(sel + ".ProseMirror-selectednode"),
+      还在: !!document.querySelector(sel),
+    }), 宽块选择器);
+    check("17 块后一段的开头按退格 = 先选中片段块", 选中二.选中 && 选中二.还在, JSON.stringify(选中二));
+    await page.keyboard.press("Backspace");
+    const 删净 = await waitFile(btnFile, (t) => !t.includes("widefrag"), 8000);
+    check("17 再按退格 = 片段块删除并落盘", !!删净 && (await page.locator("#notePanel .note-embed-html").count()) === 0,
+      删净 === null ? fs.readFileSync(btnFile, "utf8").slice(-200) : "");
+    fs.unlinkSync(宽片段);
 
     /* ===== 用例 19：粘贴图片上传插回；粘贴 HTML 存成片段块；网页富文本只剩纯文字 ===== */
     await 点到文末(page);
@@ -717,8 +799,8 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
 
     /* ===== 用例 21：保存发不出去时显示「保存失败」，恢复后重试成功 =====
        （断的是保存链：拦掉 /api/notes/save 制造「本地服务已停止」，放行后
-       指数退避的重试要成功。不重启服务进程——令牌随进程换，旧页面的草稿
-       在真实流程里要靠用户重新打开页面，那是另一条链路） */
+       指数退避的重试要成功。不重启服务进程——重启之后页面里的令牌作废、
+       靠自动续期恢复，那是用例 21b 验的） */
     {
       await context.route("**/api/notes/save", (route) => route.abort("connectionrefused"));
       注入断网中 = true;
@@ -734,6 +816,40 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
       await sleep(800);
       注入断网中 = false;           /* 窗口内到达的连接拒绝都放行了，恢复错误收集 */
       check("21 恢复后草稿重试成功", !!saved21, saved21 === null ? "没重试成功；状态：" : "");
+    }
+
+    /* ===== 用例 21b（2.3.3）：服务重启后不刷新页面，保存照常成功 =====
+       令牌是服务进程启动时定的，重启就换一个。以前这个页面里的令牌随之作废，保存一律 403、
+       显示「保存失败：本地服务已停止」，要刷新页面才恢复（用例 21 注释里说的「另一条链路」就是它；
+       线上实例被回收后重新拉起、重新部署也是同一回事）。现在 资源/服务客户端.js 的 画布服务.请求
+       遇到 403 会 GET /api/canvas-token 取新令牌重发一遍，心跳回 403 也会主动续期 */
+    {
+      const 旧令牌 = await page.evaluate(() => String((window.画布本地服务 || {}).令牌 || ""));
+      注入断网中 = true;             /* 服务停着的这一小会儿，页面里的请求会被拒：不算页面错误 */
+      服务.kill();
+      await sleep(400);
+      const 再起 = await startService(WORK, SERVICE_PORT);
+      服务 = 再起.proc;
+      await sleep(300);
+      /* 页面里的令牌还是旧的，而且这里故意带一个错的：第一次 403 → 续期 → 用新令牌重发 → 成功 */
+      const 续期 = await page.evaluate(async () => {
+        const svc = window.画布服务;
+        if (!svc || typeof svc.请求 !== "function") return { 状态: 0, 错误: "没有 画布服务.请求" };
+        const r = await svc.请求("/api/notes/export", { headers: { "x-canvas-token": "作废的令牌" } });
+        return { 状态: r.status };
+      });
+      check("21b 令牌作废（403）→ 页面自动取新令牌重发，请求成功", 续期.状态 === 200, JSON.stringify(续期));
+      const 新令牌 = await page.evaluate(() => String((window.画布本地服务 || {}).令牌 || ""));
+      check("21b 页面里的令牌换成了重启后的那一个", /^[0-9a-f]{32}$/.test(新令牌) && 新令牌 !== 旧令牌 && /^[0-9a-f]{32}$/.test(旧令牌),
+        "旧 " + 旧令牌.slice(0, 6) + " 新 " + 新令牌.slice(0, 6));
+      await sleep(700);
+      注入断网中 = false;
+      await 点到文末(page);
+      await page.keyboard.type("服务重启后的一句");
+      const saved21b = await waitFile(btnFile, (t) => t.includes("服务重启后的一句"), 12000);
+      const 状态文字 = await page.evaluate(() => String((document.querySelector("#notePanel .note-panel-savestate") || {}).textContent || ""));
+      check("21b 服务重启后不刷新页面，接着写照常保存、不显示「保存失败」",
+        !!saved21b && 状态文字.indexOf("保存失败") === -1, JSON.stringify({ 存了: !!saved21b, 状态: 状态文字 }));
     }
 
     /* ===== 用例 22：点空白、切层、拖动画布：面板隐藏 / 跟切，内容已存 ===== */
@@ -797,6 +913,74 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
         check("22 切层：面板跟着切、旧层草稿已存", 切到.includes("shell"), JSON.stringify({ 切到: 切到 }));
       }
       }
+    }
+
+    /* ===== 用例 22b（2.3.3）：空行的「+」不残留 =====
+       以前面板收起后「+」还留在原地，有时直接出现在视口左上角：收它的监听要等菜单
+       开过一次才挂上；面板收起后「重摆」量到全 0 的位置；编辑器失焦也没有人管。
+       现在只在「编辑器拿着焦点 + 面板开着 + 块画得出来」时显示，面板收起 / 失焦 /
+       画布视图一变都收 */
+    {
+      const 加号态 = () => page.evaluate(() => {
+        const b = document.querySelector(".note-popup-root .note-plus");
+        if (!b || b.hidden) return { 开: false };
+        const r = b.getBoundingClientRect();
+        const p = document.getElementById("notePanel").getBoundingClientRect();
+        return { 开: true, 左: Math.round(r.left), 上: Math.round(r.top), 面板左: Math.round(p.left), 面板上: Math.round(p.top), 面板下: Math.round(p.bottom), 面板开: !document.getElementById("notePanel").hidden };
+      });
+      const 造空行 = async () => { await 点到文末(page); await page.keyboard.press("End"); await page.keyboard.press("Enter"); await sleep(300); };
+      /* ① 面板开着、光标在新空行：「+」显示在面板左外侧、空行的高度上（不是视口左上角） */
+      await page.locator('.note-badge-wrap[data-key="shell"] .note-badge-hit').first().click();
+      await sleep(900);
+      await 造空行();
+      const 显 = await 加号态();
+      check("22b 光标在新空行：「+」显示在面板旁（不在视口左上角）",
+        显.开 && 显.面板开 && 显.左 >= 0 && 显.上 > 显.面板上 && 显.上 < 显.面板下 && Math.abs(显.左 - 显.面板左) < 60, JSON.stringify(显));
+      /* ② 点画布空白：面板收起，「+」跟着收 */
+      const 空点 = await 空白点(page);
+      await page.mouse.click(空点.x, 空点.y);
+      await sleep(600);
+      const 收1 = await 加号态();
+      check("22b 点空白收起面板：「+」收掉（不在原处、也不在左上角）", !收1.开, JSON.stringify(收1));
+      /* ③ 重开面板再造空行：点面板标题栏（编辑器失焦、面板还开着）→「+」收 */
+      await page.locator('.note-badge-wrap[data-key="shell"] .note-badge-hit').first().click();
+      await sleep(900);
+      await 造空行();
+      const 显2 = await 加号态();
+      await page.locator("#notePanel .note-panel-key").click();
+      await sleep(400);
+      const 收2 = await 加号态();
+      check("22b 编辑器失焦（点面板标题栏）：「+」收、面板还开着",
+        显2.开 && !收2.开 && (await page.evaluate(() => !document.getElementById("notePanel").hidden)), JSON.stringify({ 显2, 收2 }));
+      /* ④ 拿回焦点：「+」按当前选区重新决定（光标回了空行就再显示） */
+      await 点到文末(page);
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await sleep(300);
+      const 显3 = await 加号态();
+      check("22b 光标回到空行：「+」重新显示", 显3.开, JSON.stringify(显3));
+      /* ⑤ 缩放按钮（画布视图一变、面板不收）：「+」收；画布缩放变了 */
+      const 缩前 = await page.evaluate(() => window.画布引擎.view.zoom);
+      await page.click("#zoomIn");
+      await sleep(600);
+      const 收3 = await 加号态();
+      const 缩后 = await page.evaluate(() => window.画布引擎.view.zoom);
+      check("22b 缩放按钮一按（画布视图一变）：「+」收、面板还开着",
+        !收3.开 && 缩后 > 缩前 && (await page.evaluate(() => !document.getElementById("notePanel").hidden)), JSON.stringify({ 收3, 缩前, 缩后 }));
+      await page.click("#zoomOut");
+      await sleep(400);
+      /* ⑥ Esc 一路退到底：面板隐藏后视口里没有任何可见的「+」 */
+      await 点到文末(page);
+      for (let i = 0; i < 6; i += 1) { await page.keyboard.press("Escape"); await sleep(250); }
+      const 终 = await page.evaluate(() => ({
+        面板隐: document.getElementById("notePanel").hidden,
+        可见加号: Array.from(document.querySelectorAll(".note-plus")).filter((b) => !b.hidden && b.getBoundingClientRect().width > 0).length,
+        可见弹层: Array.from(document.querySelectorAll(".note-popup-root > *")).filter((el) => !el.hidden && el.getBoundingClientRect().width > 0).length,
+      }));
+      check("22b Esc 退到底面板隐藏：视口里没有可见的「+」和弹层", 终.面板隐 && 终.可见加号 === 0 && 终.可见弹层 === 0, JSON.stringify(终));
+      /* 复位：后面的用例（23 起）接着在 shell 层的面板里打字——重开它 */
+      await page.locator('.note-badge-wrap[data-key="shell"] .note-badge-hit').first().click();
+      await sleep(900);
     }
 
     /* ===== 用例 23：输入法组词不重建 DOM、不发保存，上屏后文字只出现一次 =====
@@ -1226,7 +1410,7 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
       await 清空正文(page);
     }
 
-    /* ===== 用例 13：空行的「+」和「/」都能打开插入菜单，九种内容都能插入 ===== */
+    /* ===== 用例 13：空行的「+」和「/」都能打开插入菜单，十种内容都能插入 ===== */
     {
       /* 「+」入口：光标在末尾空段落里（空文档唯一的段落） */
       await 点到文末(page);
@@ -1242,8 +1426,8 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
         const m = document.querySelector(".note-popup-root .note-menu");
         return m && !m.hidden ? Array.from(m.querySelectorAll(".note-menu-name")).map((x) => x.textContent) : [];
       });
-      check("13 「+」打开插入菜单（九项）", 菜13.length === 9 &&
-        菜13.join("|") === "标题 1|标题 2|标题 3|分隔线|清单|引用|表格|代码|附件图片", 菜13);
+      check("13 「+」打开插入菜单（十项）", 菜13.length === 10 &&
+        菜13.join("|") === "标题 1|标题 2|标题 3|分隔线|清单|引用|表格|代码|附件图片|HTML 片段", 菜13);
       check("13 截图：插入菜单（浅色底）已输出", await 截弹层(page, ".note-popup-root .note-menu", path.join(WORK, "用例13-菜单-浅.png"), 40, 50, 420, 400));
       await page.keyboard.press("Escape");
       await sleep(250);
@@ -1361,6 +1545,38 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
           选择ok && 上传请求 >= 1 && !!saved13 && /!\[\]\(_附件\/[0-9a-f]+\.png\)/.test(md13),
           JSON.stringify({ 选择ok, 上传请求, 落盘: !!saved13 }));
         await 清空正文(page);
+      }
+      /* HTML 片段（2.3.3 加的菜单项）：选 .html 文件，走和粘贴 HTML 同一条路——
+         存进 笔记/_附件/、以 ```x-html 片段块插回光标处；文件不放项目里（放 out/ 下） */
+      {
+        const 片段路径 = path.join(WORK, "..", "用例13-菜单片段.html");
+        fs.writeFileSync(片段路径, "<p style=\"margin:0;padding:8px\">菜单插进来的片段</p>");
+        let 上传请求 = 0;
+        const 记上传 = (r) => { if (r.url().includes("/api/notes/attachment")) 上传请求 += 1; };
+        page.on("request", 记上传);
+        await 点到文末(page);
+        await sleep(150);
+        await page.locator(".note-popup-root .note-plus").click();
+        await sleep(250);
+        const 选片段 = (async () => {
+          const [chooser] = await Promise.all([
+            page.waitForEvent("filechooser", { timeout: 8000 }),
+            page.locator(".note-popup-root .note-menu .note-menu-item", { hasText: "HTML 片段" }).first().click(),
+          ]);
+          await chooser.setFiles(片段路径);
+        })();
+        const 选择ok = await 选片段.then(() => true).catch(() => false);
+        const saved片13 = await waitFile(path.join(WORK, "笔记/N-首页/member-list.md"), (t) => /```x-html\n_附件\/[0-9a-f]+\.html\n```/.test(t), 15000);
+        page.off("request", 记上传);
+        const 片13 = await page.evaluate(() => {
+          const 块 = document.querySelector("#notePanel .note-embed-html");
+          return { 块数: document.querySelectorAll("#notePanel .note-embed-html").length, 地址: 块 ? decodeURIComponent((块.querySelector("iframe") || {}).src || "") : "" };
+        });
+        check("13 菜单项「HTML 片段」弹文件框、存成附件并以 x-html 片段块插回",
+          选择ok && 上传请求 >= 1 && !!saved片13 && 片13.块数 === 1 && /_附件\/[0-9a-f]+\.html$/.test(片13.地址),
+          JSON.stringify({ 选择ok, 上传请求, 落盘: !!saved片13, 片13 }));
+        await 清空正文(page);
+        try { fs.unlinkSync(片段路径); } catch (err) { /* 已不在就算了 */ }
       }
     }
 
@@ -1900,7 +2116,7 @@ let 注入断网中 = false;   /* 用例 21 用 route.abort 制造「本地服�
     check("27 全程没有未捕获的错误", errors.length === 0, errors.slice(0, 5).join(" | "));
   } finally {
     await browser.close().catch(() => {});
-    proc.kill();
+    服务.kill();
   }
   const failed = results.filter((r) => !r.ok);
   console.log("\n合计 " + results.length + " 条，通过 " + (results.length - failed.length) + "，失败 " + failed.length +
