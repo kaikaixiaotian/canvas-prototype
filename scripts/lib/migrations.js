@@ -6,7 +6,8 @@
        所以「检测」和「执行」必须用同一个判断。
      - 幂等：迁移过的文件，「检测」必须返回空。
      - 认不出的文件不动，放进「跳过」并写明原因；宁可漏迁，不冲掉项目自己改过的东西。
-     - 要删旧文件（如 2 号迁移转换后删掉 .page.js）时，旧文件必须在「检测」的清单里——框架按清单先备份再执行。 */
+     - 要删旧文件（如 2 号迁移转换后删掉 .page.js、4 号迁移删掉不再加载的 旧编辑器目录）时，
+       旧文件必须在「检测」的清单里——框架按清单先备份再执行。 */
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -437,6 +438,54 @@ function 执行跳转迁移(root) {
   return { 改了, 跳过: p.跳过 };
 }
 
+/* ===== 4 号迁移：清掉旧笔记编辑器（笔记区换 Milkdown） =====
+   笔记编辑器已换成 Milkdown kit（资源/编辑器/milkdown/ + 笔记适配.js + 笔记编辑器.js），
+   模板里的 资源/编辑器/cherry/（Cherry Markdown 0.11.14 的运行文件，约 3.1MB）已经删掉；
+   引擎升级只增不删，存量项目里多出来的这一份靠这个迁移清掉。
+     - 「检测」列出 cherry 目录下存在的全部文件（递归子目录；相对项目根、正斜杠路径；目录不存在返回 []）；
+     - 「执行」逐个删掉这些文件（框架按「检测」的清单先备份进 _升级备份/），文件删完再把清空的目录从里往外删掉；
+       单个文件删不掉（只读盘、被占用）进「跳过」并写明原因，不中断整个迁移；
+     - 符号链接不跟随：每个路径都按 fs.lstatSync 判断（readdir 带类型时个别平台会把链接标成目标的样子，不可靠），
+       链接——包括指向目录的——当作一个文件列进「检测」，执行时只 unlink 链接本身，不碰链接指向的东西；
+       cherry 目录本身是个链接（或普通文件）时同样只删它自己。
+   幂等：目录没了，「检测」返回 []、执行返回空。 */
+function cherry清理计划(root) {
+  const 文件 = [], 目录 = [];
+  const 根 = "资源/编辑器/cherry";
+  let st = null;
+  try { st = fs.lstatSync(inside(root, 根)); } catch (err) { return { 文件, 目录 }; }
+  if (!st.isDirectory()) return { 文件: [根], 目录 };
+  const walk = (rel) => {
+    目录.push(rel);
+    let names = [];
+    try { names = fs.readdirSync(inside(root, rel)); } catch (err) { return; }
+    names.sort().forEach((name) => {
+      const r = rel + "/" + name;
+      let ls;
+      try { ls = fs.lstatSync(inside(root, r)); } catch (err) { return; }
+      /* 只认 lstat：真目录才递归进去，符号链接一律当文件（删链接本身，不跟随） */
+      if (ls.isDirectory()) walk(r);
+      else 文件.push(r);
+    });
+  };
+  walk(根);
+  return { 文件: 文件.sort(), 目录: 目录.reverse() }; /* 目录最深的在前，执行时从里往外删 */
+}
+
+function 执行cherry清理(root) {
+  const p = cherry清理计划(root);
+  const 改了 = [], 跳过 = [];
+  p.文件.forEach((rel) => {
+    try { fs.unlinkSync(inside(root, rel)); 改了.push(rel); }
+    catch (err) { 跳过.push({ 文件: rel, 原因: "删除失败：" + err.message }); }
+  });
+  /* 空目录从里往外删；还留着文件的目录（上面的 unlink 失败过）rmdir 会失败，算了，目录留在原地不报错 */
+  p.目录.forEach((rel) => {
+    try { fs.rmdirSync(inside(root, rel)); } catch (err) { /* 目录不空或删不掉：留着；文件级的结果已经在上面 */ }
+  });
+  return { 改了, 跳过 };
+}
+
 const MIGRATIONS = [
   {
     id: 1,
@@ -460,7 +509,15 @@ const MIGRATIONS = [
     检测: (root) => 跳转迁移计划(root).改了,
     执行: (root) => 执行跳转迁移(root),
   },
+  {
+    id: 4,
+    名称: "清掉旧笔记编辑器",
+    说明: "笔记编辑器换成 Milkdown 之后，资源/编辑器/cherry/（约 3.1MB）不再被加载；删掉它，文件先备份",
+    检测: (root) => cherry清理计划(root).文件,
+    执行: (root) => 执行cherry清理(root),
+  },
 ];
 
 module.exports = { MIGRATIONS, 改写标注, 页面迁移计划, 转换一页, 改写引号里的页面路径, 改写路由, 改写笔记卡片,
-  跳转迁移计划, 执行跳转迁移, 解析路由表, 到到页名, 改写跳转文本, 改写组件脚本, 组件脚本列表 };
+  跳转迁移计划, 执行跳转迁移, 解析路由表, 到到页名, 改写跳转文本, 改写组件脚本, 组件脚本列表,
+  cherry清理计划, 执行cherry清理 };

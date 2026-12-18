@@ -229,6 +229,8 @@ ${script ? "<script>" + script + "</script>" : ""}
       }
       /* 2.4 起模板不带路由表：语料目录不重建、旧构建残留的 路由.js 清掉（留着会被体检当成死路由） */
       try { fs.unlinkSync(path.join(root, "原型/组件/公共/路由.js")); } catch (err) { /* 本来就没有 */ }
+      /* 笔记编辑器换 Milkdown 后模板不再带 cherry（约 3.1MB，无代码加载）：旧构建残留的整目录清掉 */
+      fs.rmSync(path.join(root, "资源/编辑器/cherry"), { recursive: true, force: true });
       /* 故意留了没升级的 .page.js 的语料（双轨对等用）：老项目的路由表跟着留一份空的、合法的——
          声明页壳按老顺序加载它，没有这个文件浏览器会报一条 404 */
       if (frames.some((f) => (f.页面 || []).some((p) => /\.page\.js$/i.test(String(p.文件 || ""))))) {
