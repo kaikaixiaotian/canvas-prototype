@@ -1,7 +1,7 @@
 /* 套件验收（2.3）：资源/套件/ 的组件在浏览器里逐个跑通。
    查：页面无脚本报错；19 个组件都搭出内层结构；插槽内容挪到了对应位置；数据块驱动的组件按数据出行 / 出步骤；
    参数写错时回退到默认值、不白屏；数据块写错时原位显示提示带；状态浮层按 ?scene= 显示；
-   弹窗用 data-open / data-close 开关；图标都填成 svg；手机档外壳收起侧栏。
+   弹窗用 data-open / data-close 开关；图标都填成 svg；手机档外壳收起侧栏；外壳内容区的块之间默认留间距。
    用法：node scripts/test-kit.js   （截图留在 out/test-kit-<pid>/） */
 "use strict";
 const fs = require("fs");
@@ -389,6 +389,8 @@ async function main() {
       return {
         sideHidden: getComputedStyle(side).display === "none",
         bodyPad: getComputedStyle(document.querySelector(".x-shell__body")).padding,
+        bodyGap: getComputedStyle(document.querySelector(".x-shell__body")).gap,
+        navCardGap: Math.round((document.querySelector("x-card").getBoundingClientRect().top - document.querySelector("x-nav").getBoundingClientRect().bottom) * 10) / 10,
         navTitle: (document.querySelector(".x-nav__title") || {}).textContent,
         backIcon: !!back && !!back.querySelector("svg"),
         rightBtn: document.querySelector(".x-nav__side:last-child #edit") !== null,
@@ -396,9 +398,39 @@ async function main() {
       };
     });
     check("手机档外壳收起侧栏、内容区留白变小", m.sideHidden && m.bodyPad === "16px", JSON.stringify([m.sideHidden, m.bodyPad]));
+    check("手机档外壳：内容区的块之间留 16px", m.bodyGap === "16px" && m.navCardGap === 16, JSON.stringify([m.bodyGap, m.navCardGap]));
     check("x-nav：标题、返回图标、right 插槽", m.navTitle === "购物车" && m.backIcon && m.rightBtn, JSON.stringify(m));
     check("手机页没有横向溢出，没有脚本报错", !m.overflow && errors.length === 0, JSON.stringify([m.overflow, errors]));
     await page.screenshot({ path: path.join(out, "套件手机.png"), fullPage: false });
+
+    /* 外壳内容区的纵向节奏（试用反馈：页头、栅格、卡片直接叠放时贴在一起，没有间距）：
+       直接放进内容区的块之间默认留 24px，不用再拿 x-col 包一层；开头的 hidden 提示条和数据块 <script>
+       不算块——顶上不多出空白、第一块贴着内容区的留白；内容比内容区高时块不收缩，由内容区自己滚 */
+    const rhythmPage = `<!DOCTYPE html><html data-page-name="间距" data-page-size="1440x420"><head><meta charset="utf-8"><link rel="stylesheet" href="组件/公共/令牌.css"><link rel="stylesheet" href="组件/公共/基础.css"><link rel="stylesheet" href="../资源/套件/套件.css"><script src="组件/公共/菜单.js"></script></head><body><x-shell active="首页"><script type="application/json" id="间距数据">{ "columns": [{ "title": "名称", "key": "name" }], "rows": [{ "name": "甲" }, { "name": "乙" }, { "name": "丙" }] }</script><x-banner id="rhythm-banner" hidden>提示</x-banner><x-page-head id="rhythm-head" title="间距"></x-page-head><x-grid id="rhythm-grid" cols="2" gap="4"><x-stat label="一" value="1"></x-stat><x-stat label="二" value="2"></x-stat></x-grid><x-card id="rhythm-card" title="卡片"><x-table src="#间距数据"></x-table></x-card></x-shell><script src="组件/公共/图标.js"></script><script src="组件/公共/跳转.js"></script><script src="组件/公共/基础.js"></script><script src="../资源/套件/套件.js"></script></body></html>`;
+    fs.writeFileSync(path.join(project, "原型/套件间距.html"), rhythmPage, "utf8");
+    await page.setViewportSize({ width: 1440, height: 420 });
+    errors.length = 0;
+    await page.goto(origin + "/原型/套件间距.html", { waitUntil: "load" });
+    await sleep(500);
+    const g = await page.evaluate(() => {
+      const body = document.querySelector(".x-shell__body");
+      const bs = getComputedStyle(body);
+      /* 真正参与排版的块：默认插槽的内容留在 <slot> 里（display:contents），要穿透它数；
+         display:none 的（hidden 提示条、数据块 script）和脱离文档流的浮层不算 */
+      const rendered = (el) => { const cs = getComputedStyle(el); if (cs.display === "none") return []; if (cs.display === "contents") return Array.from(el.children).flatMap(rendered); return cs.position === "fixed" || cs.position === "absolute" ? [] : [el]; };
+      const shown = Array.from(body.children).flatMap(rendered);
+      const gaps = [];
+      for (let i = 1; i < shown.length; i += 1) gaps.push(Math.round((shown[i].getBoundingClientRect().top - shown[i - 1].getBoundingClientRect().bottom) * 10) / 10);
+      const bb = body.getBoundingClientRect(), head = document.querySelector("#rhythm-head").getBoundingClientRect(), card = document.querySelector("#rhythm-card").getBoundingClientRect();
+      return { display: bs.display, gap: bs.gap, gaps, topGap: Math.round((head.top - bb.top - parseFloat(bs.paddingTop)) * 10) / 10,
+        scrolls: body.scrollHeight > body.clientHeight, cardNotShrunk: card.bottom > bb.bottom - parseFloat(bs.paddingBottom) + 1,
+        rows: document.querySelectorAll("#rhythm-card tbody tr").length, order: shown.map((el) => el.tagName.toLowerCase()) };
+    });
+    check("x-shell：内容区的块之间默认留 24px（页头 → 栅格 → 卡片，不用再拿 x-col 包）", g.display === "flex" && g.gap === "24px" && g.gaps.length === 2 && g.gaps.every((x) => x === 24), JSON.stringify(g));
+    check("x-shell：开头的 hidden 提示条和数据块不算块——顶上不多出空白，中间的 hidden 块不多留一段", g.topGap === 0 && g.order[0] === "x-page-head" && g.gaps.every((x) => x === 24), JSON.stringify(g));
+    check("x-shell：内容比内容区高时块不收缩——内容区自己滚，卡片里的表格照常出行", g.scrolls && g.cardNotShrunk && g.rows === 3, JSON.stringify(g));
+    check("间距页没有脚本报错", errors.length === 0, errors.join(" | "));
+    await page.screenshot({ path: path.join(out, "套件间距.png"), fullPage: false });
   } finally {
     await browser.close();
     server.close();

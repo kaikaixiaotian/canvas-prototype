@@ -110,8 +110,11 @@
     槽.窗.style.top = (见.上 - 外) + "px";
     槽.窗.style.width = (见.右 - 见.左 + 外 * 2) + "px";
     槽.窗.style.height = (见.下 - 见.上 + 外 * 2) + "px";
-    槽.线.style.left = (g.left - (见.左 - 外)) + "px";
-    槽.线.style.top = (g.top - (见.上 - 外)) + "px";
+    /* 框本体相对裁剪窗的摆位：窗的左上角在（见.左 − 外，见.上 − 外），框的左上角在
+       （g.left − 外，g.top − 外）——两边都减了外，相对位移就是 g.left − 见.左（不能再减一次外：
+       多减 4px 框就往右下挪，右边线和下边线整条落到窗外被裁掉） */
+    槽.线.style.left = (g.left - 见.左) + "px";
+    槽.线.style.top = (g.top - 见.上) + "px";
     槽.线.style.width = (g.width + 外 * 2) + "px";
     槽.线.style.height = (g.height + 外 * 2) + "px";
     槽.线.style.border = "2px " + (槽.虚线 ? "dashed" : "solid") + " #315efb";

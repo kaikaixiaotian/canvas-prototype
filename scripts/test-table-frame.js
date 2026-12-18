@@ -21,6 +21,10 @@ function check(name, ok, detail) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const 近 = (a, b, 差) => Math.abs(a - b) <= (差 || 0.6);
+/* 线盒四条边都落在裁剪窗里（右、下不许探出窗外——探出去就被 overflow:hidden 裁掉） */
+const 线在窗内 = (m) => !!m.线 && !!m.窗 && m.线.左 >= m.窗.左 - 0.01 && m.线.上 >= m.窗.上 - 0.01 && m.线.右 <= m.窗.右 + 0.01 && m.线.下 <= m.窗.下 + 0.01;
+/* 线盒 = 目标外扩 4（offset 2 + 线宽 2，和 outline 的几何一样）；裁剪时按可视交集 */
+const 线合 = (m, 盒) => 近(m.线.左, 盒.左 - 4) && 近(m.线.上, 盒.上 - 4) && 近(m.线.右, 盒.右 + 4) && 近(m.线.下, 盒.下 + 4);
 
 /* 特例页：宽表（列宽 200×4，wrap 只有 420 宽 → 横向滚动）、空表、不套外壳的卡片（普通元素走 outline） */
 const 特例页 = `<!DOCTYPE html>
@@ -93,9 +97,13 @@ const 量 = (frame, sel) => frame.evaluate((sel) => {
   const r = (x) => { const b = x.getBoundingClientRect(); return { 左: b.left, 上: b.top, 右: b.right, 下: b.bottom, 宽: b.width, 高: b.height }; };
   const 盒 = Array.prototype.filter.call(document.querySelectorAll("body > div > div"), (x) => x.parentNode.style.zIndex === "2147483647" && x.style.display !== "none");
   const 窗 = 盒.length ? r(盒[盒.length - 1]) : null;
+  /* 框本体 = 裁剪窗里那个带边框的线盒（线画在它的四条边上）；光量窗不够——窗对了、线盒摆歪，
+     右边线和下边线一样会落到窗外被裁掉（试用反馈：所有组件的悬停框都缺右、下两条边） */
+  const 线盒 = 盒.length ? 盒[盒.length - 1].firstElementChild : null;
+  const 线 = 线盒 ? r(线盒) : null;
   const wrap = t.closest(".x-table-wrap");
   return {
-    目标: r(t), 窗: 窗,
+    目标: r(t), 窗: 窗, 线: 线, 线样式: 线盒 ? getComputedStyle(线盒).borderTopStyle + " " + getComputedStyle(线盒).borderTopWidth : "",
     类: t.getAttribute("class") || "",
     outline: getComputedStyle(t).outlineStyle,
     窗在wrap里: 盒.length ? (wrap ? wrap.contains(盒[盒.length - 1]) : false) : null,
@@ -148,6 +156,7 @@ async function main() {
     check("表头悬停：框挂在页面顶层（不在 .x-table-wrap 里，滚动容器裁不到）", 表头.窗在wrap里 === false, String(表头.窗在wrap里));
     check("表头悬停：右缘整条画出来（压着 wrap 内缘往外画，不被裁）", !!框 && 表头.wrap可视 && 框.右 > 表头.wrap可视.右 - 0.6 && 近(框.右, 格.右 + 4), JSON.stringify([框 && 框.右, 表头.wrap可视 && 表头.wrap可视.右, 格 && 格.右]));
     check("表头悬停：上缘整条画出来", !!框 && 表头.wrap可视 && 框.上 < 表头.wrap可视.上 + 0.6 && 近(框.上, 格.上 - 4), JSON.stringify([框 && 框.上, 表头.wrap可视 && 表头.wrap可视.上, 格 && 格.上]));
+    check("表头悬停：框本体（线盒）= 格子外扩4，四条边都落在裁剪窗内（右、下整条画得出来）", 线合(表头, 格) && 线在窗内(表头) && 表头.线样式.indexOf("dashed") === 0, JSON.stringify([表头.线, 表头.窗, 格, 表头.线样式]));
 
     /* 先悬停末列格子（此时还没有点选，覆盖窗只有悬停这一个），再回头点表头验选中 */
     const 末格 = await 量(frame, 'td[data-x-路径="rows.0.action"]');
@@ -161,6 +170,7 @@ async function main() {
     const 表头选中 = await 量(frame, 'th[data-x-路径="columns.3.title"]');
     check("表头点选：类照加（选中 + 覆盖），框 = 格子外扩4", 表头选中.类.indexOf("画布预览选中") !== -1 && 表头选中.类.indexOf("画布预览覆盖") !== -1 && 表头选中.outline === "none" &&
       !!表头选中.窗 && 近(表头选中.窗.左, 表头选中.目标.左 - 4) && 近(表头选中.窗.右, 表头选中.目标.右 + 4) && 近(表头选中.窗.上, 表头选中.目标.上 - 4) && 近(表头选中.窗.下, 表头选中.目标.下 + 4), JSON.stringify([表头选中.类, 表头选中.outline, 表头选中.窗]));
+    check("表头点选：框本体（线盒）= 格子外扩4、落在裁剪窗内，实线", 线合(表头选中, 表头选中.目标) && 线在窗内(表头选中) && 表头选中.线样式.indexOf("solid") === 0, JSON.stringify([表头选中.线, 表头选中.窗, 表头选中.目标, 表头选中.线样式]));
     await page.screenshot({ path: path.join(out, "选中表头.png"), clip: { x: 0, y: 0, width: 1200, height: 500 } });
 
     /* 画布预览清除（父窗口从宿主页发进 iframe 的）：类和框都清掉 */
@@ -172,6 +182,15 @@ async function main() {
       return { 类: t.getAttribute("class") || "", 窗: 盒.map((x) => x.style.display) };
     });
     check("画布预览清除：类和覆盖框都清掉", 清后.类.indexOf("画布预览") === -1 && 清后.窗.every((d) => d === "none"), JSON.stringify(清后));
+
+    /* 外壳的内容区自己就是滚动容器（.x-shell__body overflow:auto）——带外壳的页面里每个组件都走覆盖框，
+       不只是表格里的格子。普通块（页头）的框同样要四条边齐全（试用反馈：虚线框的下边线和右边线全局看不见） */
+    const 页头 = await 量(frame, "x-page-head");
+    check("外壳里的普通块（页头）悬停：走覆盖框，框本体 = 块外扩4、四条边都落在裁剪窗内", 页头.类.indexOf("画布预览悬停") !== -1 && 页头.类.indexOf("画布预览覆盖") !== -1 && 页头.outline === "none" &&
+      线合(页头, 页头.目标) && 线在窗内(页头), JSON.stringify([页头.类, 页头.outline, 页头.线, 页头.窗, 页头.目标]));
+    await page.screenshot({ path: path.join(out, "悬停页头.png"), clip: { x: 0, y: 0, width: 1200, height: 500 } });
+    const 页头格 = await 量(frame, 'x-stat[data-note], x-grid x-stat');
+    check("外壳里的统计卡悬停：框本体 = 卡外扩4、四条边都落在裁剪窗内", 页头格.类.indexOf("画布预览覆盖") !== -1 && 线合(页头格, 页头格.目标) && 线在窗内(页头格), JSON.stringify([页头格.类, 页头格.线, 页头格.窗, 页头格.目标]));
 
     /* —— 特例页：空状态、普通元素走 outline、横向滚动裁剪、滚动跟随 —— */
     await page.goto(origin + "/原型/框宿主.html?页=" + encodeURIComponent("框特例.html"), { waitUntil: "load" });

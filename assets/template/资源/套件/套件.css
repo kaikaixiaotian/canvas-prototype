@@ -145,9 +145,18 @@ x-shell{height:100%}
 .x-shell__top{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-3);height:56px;flex:0 0 56px;padding:0 var(--space-6);
   background:var(--bg-raised);border-bottom:1px solid var(--border)}
 .x-shell__topextra{display:flex;align-items:center;gap:var(--space-3);min-width:0}
-.x-shell__body{flex:1;min-height:0;padding:var(--space-6);overflow:auto}
+/* 内容区是竖排的弹性容器：直接放进来的块（页头、栅格、卡片……）之间默认留一档间距，
+   不用再拿 x-col 包一层；要自己控制间距的照旧用 x-row / x-col 的 gap。
+   用 gap 而不是给相邻块加 margin：hidden 的（没显示的提示条 / 状态浮层）、数据块 <script>、
+   fixed / absolute 的浮层都不算弹性项，不会多出一段空白，也不会被 margin 顶下去。
+   块一律不收缩（flex:none）：内容比内容区高时由内容区自己滚（overflow:auto），不把块压扁 */
+.x-shell__body{display:flex;flex-direction:column;gap:var(--space-6);flex:1;min-width:0;min-height:0;padding:var(--space-6);overflow:auto}
+/* 块不收缩（flex:none）：默认插槽的内容留在 <slot> 里（display:contents，本身不是弹性项），
+   真正的弹性项是它里面的块——两层选择器都要写 */
+.x-shell__body>*{flex:none}
+.x-shell__body>slot>*{flex:none}
 
-/* —— 外壳档位：宽屏侧栏加宽；手机档收起侧栏 —— */
+/* —— 外壳档位：宽屏侧栏加宽；手机档收起侧栏、内容区间距收一档 —— */
 .x-shell__root[data-size="wide"] .x-shell__side{width:240px;flex-basis:240px}
 .x-shell__root[data-size="mobile"] .x-shell__side{display:none}
-.x-shell__root[data-size="mobile"] .x-shell__body{padding:var(--space-4)}
+.x-shell__root[data-size="mobile"] .x-shell__body{padding:var(--space-4);gap:var(--space-4)}

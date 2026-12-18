@@ -9,9 +9,9 @@
     "menu": { "类型": "json", "说明": "只给这一页用的菜单数组 [{ icon, title, go }]（go 写目标页名）；一般不写，菜单放 菜单.js（拼页面右侧的菜单卡能直接改），要改范围时在菜单卡里切「只给这一页」", "默认": "" }
   },
   "插槽": [
-    { "名称": "", "说明": "页面内容，会被挪进内容区" },
+    { "名称": "", "说明": "页面内容，会被挪进内容区；内容区里相邻的块之间默认留 24px（手机档 16px），不用再拿 x-col 包一层" },
     { "名称": "top", "说明": "顶栏右侧的少量控件（搜索框、头像）" }
   ],
   "可调项": ["active", "title", "size"],
-  "用法": "<x-shell active=\"采购申请\" data-note=\"shell\">\n  <span slot=\"top\"><i data-icon=\"user\"></i></span>\n  <x-page-head title=\"采购申请\"></x-page-head>\n</x-shell>\n<!-- 菜单在 原型/组件/公共/菜单.js：window.外壳 = { title: \"采购系统\", menu: [{ icon: \"home\", title: \"首页\", go: \"首页\" }] }；拼页面里选中外壳就能在右侧「菜单」卡里改，个别页面用 menu 属性只给这一页 -->"
+  "用法": "<x-shell active=\"采购申请\" data-note=\"shell\">\n  <span slot=\"top\"><i data-icon=\"user\"></i></span>\n  <x-page-head title=\"采购申请\"></x-page-head>\n</x-shell>\n<!-- 菜单在 原型/组件/公共/菜单.js：window.外壳 = { title: \"采购系统\", menu: [{ icon: \"home\", title: \"首页\", go: \"首页\" }] }；拼页面里选中外壳就能在右侧「菜单」卡里改，个别页面用 menu 属性只给这一页；内容区的块（页头、栅格、卡片）直接叠放，相邻的块之间默认留 24px -->"
 }
