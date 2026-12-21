@@ -90,6 +90,7 @@ function build(root) {
     strings: {
       missing: "清单引用的页面文件不存在，已跳过：{path}",
       noTarget: "分支「到」解析不到目标，已忽略：{to}",
+      unsettled: "流程框「{frame}」的锚点排了 12 轮还没稳定，个别卡可能没对上：看看这一框里的锚是不是互相顶着",
     },
     warn: (key, text) => { 提示.push(text); },
   };

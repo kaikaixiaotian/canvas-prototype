@@ -188,6 +188,22 @@ function ruleChecks(data) {
   /* R16 手写编号（跨框连续） */
   check("R16 手写编号与标注 -b", C("R16-A").num === "3-1" && C("R16-B").num === "3-2" && A("R16-A-标注").num === "3-1-b");
 
+  /* R17 锚卡带标注（2.3.4）：对齐只算页卡——锚定卡、跟着它的卡、两张的组都按页卡中心（中点）对，标注不参与；避让按整体 */
+  check("R17 带标注的锚卡按页卡中心对齐", near(cy(C("R17-D")), cy(C("R17-B"))),
+    cy(C("R17-D")) + " vs " + cy(C("R17-B")));
+  check("R17 逐行跟随也只算页卡", near(cy(C("R17-E")), cy(C("R17-C"))), cy(C("R17-E")) + " vs " + cy(C("R17-C")));
+  check("R17 标注下方的卡让到标注底边以下（整体避让）", C("R17-E").y >= bottom(A("R17-D-标注")) + 240 - 2,
+    C("R17-E").y - bottom(A("R17-D-标注")));
+  check("R17 两张带标注的组：目标对页卡中点", near(cy(C("R17-T")), groupMid("R17-G1", "R17-G2")),
+    cy(C("R17-T")) + " vs " + groupMid("R17-G1", "R17-G2"));
+
+  /* R18 后续被压住（2.3.4）：整组不再被后续带着往上撞——目标挪到组的中间、排得稳
+     （以前来回撞满 12 轮，目标离组中点一千多像素） */
+  check("R18 目标对组的页卡中点", near(cy(C("R18-Q")), groupMid("R18-B1", "R18-B2")),
+    cy(C("R18-Q")) + " vs " + groupMid("R18-B1", "R18-B2"));
+  check("R18 被压住的后续仍对着它的目标", near(cy(C("R18-D")), cy(C("R18-B1"))), cy(C("R18-D")) + " vs " + cy(C("R18-B1")));
+  check("R18 后续不叠到上面那张卡上", C("R18-D").y >= bottom(C("R18-X")) + 240 - 2, C("R18-D").y - bottom(C("R18-X")));
+
   /* 每框自动编号都从 1-1 起（R16 手写框除外） */
   const firstNums = {};
   for (const c of cards) {

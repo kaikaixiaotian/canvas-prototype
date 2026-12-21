@@ -936,7 +936,8 @@ async function verifyProject(root, flags) {
       let step;
       try {
         const r = buildLayout(root);
-        step = { name: "构建布局", ok: true, ms: Date.now() - t0, 原因: fresh.原因, 卡片: r.卡片, 虚线框: r.虚线框, 箭头: r.箭头, 连线记录: r.连线记录 };
+        step = { name: "构建布局", ok: true, ms: Date.now() - t0, 原因: fresh.原因, 卡片: r.卡片, 虚线框: r.虚线框, 箭头: r.箭头, 连线记录: r.连线记录,
+          提示: r.提示 || [] };            /* 排版时的提示（比如锚点 12 轮没排稳）：和 build-layout 单独跑时一样打出来，不吞掉 */
       } catch (err) {
         if (err && err.code === "engine-differ") {
           skipStep("构建布局", err.message + "；画布打开时自己算");
@@ -946,6 +947,7 @@ async function verifyProject(root, flags) {
       if (step) {
         steps.push(step);
         if (!quiet) console.log((step.ok ? "✔ " : "✘ ") + "构建布局（" + step.ms + "ms，" + fresh.原因 + "）");
+        if (step.ok) step.提示.forEach((t) => console.warn("  " + t));
         if (!step.ok) { console.error(step.错误); failed = true; }
       }
     }

@@ -13,7 +13,7 @@
        arrows  箭头的画法（连线模块算的，按画的先后排好）
        links   全部连线的记录（画布上是 window.画布连线，自动检查、导出用）；marks / names / units 挂在结果上
        laidOut / annotH   这次排版用的页卡尺寸、标注高度（页面 / 标注报来的一样就不重排）
-     env：{ pageSizeOf(page) → { w, h }, 页面表, 标注表, annotHeights: Map(标注文件名 → 高度), strings: { missing, noTarget }, warn? }
+     env：{ pageSizeOf(page) → { w, h }, 页面表, 标注表, annotHeights: Map(标注文件名 → 高度), strings: { missing, noTarget, unsettled }, warn? }
      画布排版核心.页尺寸(page, 输入) / annotFileBase / indexEntryOf / parseSize   页卡尺寸的取法，画布-页面.js 和 Node 共用
      画布排版核心.MAIN_TITLE_SIZE / MAIN_TITLE_LINE / DEFAULT_PAGE_W / DEFAULT_PAGE_H   导出绘制、别处算尺寸时用
    ═══════════════════════════════════════════════════════════ */
@@ -395,6 +395,13 @@
          层深的组先排，所以一条线往下分支多少层都是一两轮排完（以前每深一层要多排一轮，超过十层 12 轮就排不完）。
          被挡住的组不再偏下（v1.11）：一个组被上面的卡挡着、上不去时，把目标卡自己挪到这个组的中间——哪怕目标是自己那一组的第一张
          （以前这种目标不挪，排在后面的那一支会掉下去，层数越深掉得越多）。
+         对齐不算标注（v1.12）：对中只看页卡——本卡（组）的页卡中心（中点）对目标页卡的中心，下方标注不参与。
+         标注是附属件，只在避让里算（整体避让那一条）。以前对中也用含标注的矩形：锚定卡带标注时，卡心比目标卡心高「120 + 标注高 ÷ 2」，
+         本卡上面压着卡挪不上去时，目标那一列被多往下推同样的距离。
+         整体不往上撞（v1.12）：这一趟跟着一起挪的卡（本组、下面的叠放卡、各自的后续）里，只要有一张的上面压着不跟着挪的卡，
+         整趟最多往上挪到不叠上它，差的由目标那一列挪过来（同下面「上面有卡时不能叠上去」的三种处理）。
+         以前只看本卡自己上面那张：别的列里的后续被带着往上撞、被避让推回来、再把它那一组带回来，一来回撞满 12 轮，谁也对不上。
+         12 轮还没排稳时提示一次（strings.unsettled）。
          逐行跟随：这张卡（组是最后一张）对上之后，它下面没写锚的叠放卡依次对齐目标卡下面的叠放卡——两列一行一行地对上。
          哪一列后来加了标注、页面高矮不一，下面的行也跟着对齐，不用每张卡各写一个锚。
          对齐不会把卡叠到上一张卡（或它的标注）上：上面让不出位置时这一行往下让，
@@ -498,6 +505,8 @@
           const annot = cards[p.specIdx + 1];
           return annot && annot.annot ? p.bottom : p.bottom - LABEL_STRIP;
         };
+        /* 对中用的底边（v1.12）：只算页卡本身，不含下方标注。避让不用它——上下两个整体比的还是 cardBottom */
+        const alignBottom = (idx) => placed[idx].y + placed[idx].h;
         /* 同一列里上下紧挨的两张 a、b，各算哪个整体：
            b 是一组的第一张 → 算整组；a、b 在同一组里 → 各算自己这一支（各自的后续互不重叠）；其余 a 也算它那个整体。
            间距 = 叠放间距，两个整体里有一个带着两张起的组时再加一段组间距 */
@@ -528,7 +537,7 @@
         };
         const unitCenter = (idx) => {
           const u = unitOf(idx);
-          return (Math.min.apply(null, u.map((k) => placed[k].y)) + Math.max.apply(null, u.map(cardBottom))) / 2;
+          return (Math.min.apply(null, u.map((k) => placed[k].y)) + Math.max.apply(null, u.map(alignBottom))) / 2;
         };
         /* 把 b（连同它下面的卡和各自的后续）往下挪 s。b 是一组里的一员时，这一组的中间跟着往下移了多少，
            它的目标卡（连同目标下面的卡）也往下移多少——目标始终对着这一组的中间 */
@@ -573,6 +582,7 @@
            pushed：这次排版里被挡住的组往下推过的目标卡 */
         const selfAligned = new Set(links.map((l) => l.i));
         const pushed = new Set();
+        let settled = false;                    /* 12 轮之内排稳了没：没稳的框在循环之后提示一次 */
         for (let round = 0; round < 12; round += 1) {
           let moved = false;
           links.forEach(({ i, to, last }) => {
@@ -594,14 +604,14 @@
                 if (lack > 0.5) { moved = true; shiftBranch(tailOf(members[m]), lack); }
               }
             }
-            const prevIdx = list[pos - 1];
-            const above = pos > 0 ? placed[prevIdx] : null;  /* 本卡上面那张（可能在上一个画布行） */
+            const moving = new Set(group);            /* 这一趟跟着一起挪的卡：本组、下面的叠放卡、各自的后续（同 shiftBranch） */
+            group.forEach((idx) => movesWith(idx).forEach((k) => moving.add(k)));
             /* 本组这个整体（组里的每一张，连同它们各自的后续）的中间对齐目标卡的中心：
                每一层都是原型对着它内部的内容（嵌套的小矩形 + 单张卡）整体垂直居中，不是只看第一张和最后一张卡 */
             const unit = blockLast.has(i) ? unitOf(i) : [i];
             const centerDelta = () => {
               const top = Math.min.apply(null, unit.map((idx) => placed[idx].y));
-              const bottom = Math.max.apply(null, unit.map(cardBottom));
+              const bottom = Math.max.apply(null, unit.map(alignBottom));   /* 对中只算页卡，不含标注（v1.12） */
               return (target.y + target.h / 2) - (top + bottom) / 2;
             };
             let delta = centerDelta();
@@ -640,27 +650,36 @@
               }
               delta = centerDelta();                        /* 让完还差的，由本组往下补 */
             }
-            /* 上面有卡时不能叠上去：本组这个整体至少要落在上面那个整体的下方一个间距处（见 restY） */
-            if (above) {
-              const minY = restY(prevIdx, i);
-              if (card.y + delta < minY - 0.5) {
-                if (blockLast.has(to) && selfAligned.has(to) && grid[prevIdx].row === grid[i].row) {
-                  /* 目标是另一组的第一张（v1.11）：以前遇到这种目标只让本组、不挪目标，本组被上面挡住时就对着目标偏下——
-                     排在后面的那一支会掉下去，层数越深掉得越多。现在只把目标卡自己往下挪到本组的中间；它那一组紧接着
-                     （同一轮里，它那一层排在后面）对着它重新居中，连同各自的后续一起走，上面每一层也跟着对中。
-                     只挪这一张卡、不挪它下面的组员：不然组里会被顶出多余的一段空白 */
-                  shift([to], minY - (card.y + delta));
-                  pushed.add(to);
-                  delta = minY - card.y;
-                  moved = true;
-                } else if (selfAligned.has(to) || grid[prevIdx].row !== grid[i].row) {
-                  delta = minY - card.y;                      /* 目标在逐行跟随（位置由自己的对齐关系定），或者上面是上一个画布行的卡：目标不挪，本组只让到不重叠的位置 */
-                } else {
-                  shift(tailOf(to), minY - (card.y + delta));  /* 目标那一列一起往下让：目标仍在本组的中间 */
-                  pushed.add(to);
-                  delta = minY - card.y;
-                  moved = true;
-                }
+            /* 上面有卡时不能叠上去：本组这个整体至少要落在上面那个整体的下方一个间距处（见 restY）。
+               看的是这一趟跟着一起挪的每一张卡（v1.12）：每一列里跟着挪的最上面那张，它上面那张不跟着挪时才算压着，取最紧的一个。
+               以前只看本卡自己上面那张：别的列里的后续被带着往上撞、被避让推回来、再把它那一组带回来，一来回撞满 12 轮，谁也对不上。
+               压着的那张在另一个画布行时 sameRow 为 false，按下面「上面是上一个画布行的卡」处理 */
+            let minY = -Infinity;
+            let sameRow = true;
+            moving.forEach((idx) => {
+              const l = colLists.get(grid[idx].col) || [];
+              const k = l.indexOf(idx);
+              if (k <= 0 || moving.has(l[k - 1])) return;
+              minY = Math.max(minY, restY(l[k - 1], idx) - (placed[idx].y - card.y));
+              if (grid[l[k - 1]].row !== grid[idx].row) sameRow = false;
+            });
+            if (minY > -Infinity && card.y + delta < minY - 0.5) {
+              if (blockLast.has(to) && selfAligned.has(to) && sameRow) {
+                /* 目标是另一组的第一张（v1.11）：以前遇到这种目标只让本组、不挪目标，本组被上面挡住时就对着目标偏下——
+                   排在后面的那一支会掉下去，层数越深掉得越多。现在只把目标卡自己往下挪到本组的中间；它那一组紧接着
+                   （同一轮里，它那一层排在后面）对着它重新居中，连同各自的后续一起走，上面每一层也跟着对中。
+                   只挪这一张卡、不挪它下面的组员：不然组里会被顶出多余的一段空白 */
+                shift([to], minY - (card.y + delta));
+                pushed.add(to);
+                delta = minY - card.y;
+                moved = true;
+              } else if (selfAligned.has(to) || !sameRow) {
+                delta = minY - card.y;                      /* 目标在逐行跟随（位置由自己的对齐关系定），或者上面是上一个画布行的卡：目标不挪，本组只让到不重叠的位置 */
+              } else {
+                shift(tailOf(to), minY - (card.y + delta));  /* 目标那一列一起往下让：目标仍在本组的中间 */
+                pushed.add(to);
+                delta = minY - card.y;
+                moved = true;
               }
             }
             if (Math.abs(delta) < 0.5) return;
@@ -693,7 +712,11 @@
               shift(tailOf(list[k]), minY - card.y);
             }
           });
-          if (!moved) break;
+          if (!moved) { settled = true; break; }
+        }
+        /* 排了 12 轮还在挪：卡不会叠（每轮最后都过了一遍避让），但有的锚可能没对上——如实提示，不悄悄截断 */
+        if (!settled && env.strings && env.strings.unsettled) {
+          warnOnce(env, 'unsettled:' + frameIdx, env.strings.unsettled.split('{frame}').join(frame.title));
         }
       }
       /* 这个框的内容不越过本框该有的上沿：锚点把卡往上挪过了头（比如高页锚向矮页）时，全框的卡一起下移。
