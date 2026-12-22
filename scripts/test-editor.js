@@ -3,7 +3,7 @@
    在 notes-demo 的临时副本（默认 out/test-editor/）里跑，真本地服务 + 无头 Chromium。
    覆盖：写回器单元检查（保注释 / 调顺序）、流程列表（非卡片画板、列宽紧凑）、页面库加页、
         拖拽排序 / 从页面库拖入、分支、分支开关（设置面板滚动后点它，页面下方不出空白）、下拉带中文 + 原始名、失焦自动预览、保存落盘与注释保留、
-        连续保存不重复追加、画布出现新流程、尖括号拦截、下载兜底。 */
+        新建流程后空框排在已有各框下方、连续保存不重复追加、画布出现新流程、尖括号拦截、下载兜底。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -151,6 +151,23 @@ async function main() {
     await page.click('.wb-dialog [data-act="ok"]');
     await sleep(300);
     check("新建流程后成为当前流程（流程标签增为 4 条）", (await page.locator("#flowTabs .flow-tab").count()) === 4, await page.locator("#flowTabs .flow-tab").count());
+    /* 新建的流程还没有步骤：预览里它的虚线框排在已有各框下方，不和任何一个框重叠
+       （2.3.5 之前的引擎给没有卡的框拿前面各框的卡来算，整框叠在第一个框上） */
+    await page.waitForFunction(() => {
+      const d = document.getElementById("preview").contentDocument;
+      return d && Array.from(d.querySelectorAll("#world .group-frame-title")).some((el) => el.textContent.includes("验收流程"));
+    }, null, { timeout: 15000 }).catch(() => {});
+    const emptyBox = await page.evaluate(() => {
+      const d = document.getElementById("preview").contentDocument;
+      const all = Array.from(d.querySelectorAll("#world .group-frame")).map((el) => ({
+        t: el.querySelector(".group-frame-title").textContent, y: parseFloat(el.style.top), h: el.offsetHeight,
+      }));
+      const mine = all.find((f) => f.t.includes("验收流程"));
+      return { count: all.length, mine, others: all.filter((f) => f !== mine) };
+    });
+    check("新建流程后预览里多出一个虚线框、排在已有各框下方（不重叠）",
+      !!emptyBox.mine && emptyBox.count === 4 && emptyBox.others.every((f) => emptyBox.mine.y >= f.y + f.h),
+      JSON.stringify(emptyBox).slice(0, 220));
     await page.locator("#library .lib-item").nth(1).locator(".lib-item__add").click();
     await sleep(350);
     check("从页面库点一下即可加入当前流程", (await page.locator("#stepList .step").count()) === 1, (await page.locator("#stepList .step").count()));

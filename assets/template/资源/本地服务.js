@@ -99,9 +99,9 @@
      写进去，有就沿用；多个实例、重启、重新部署之后都不变。云端实例闲置会被回收、重新部署
      会换进程，令牌跟着变的话，重启前打开的页面里注入的令牌就作废了，保存一律 403、页面
      显示「保存失败」（2.3.3 修）。写不进数据目录就用临时令牌（日志里说明）。
-   - 不自动退出、不开浏览器；Origin 只认令牌：只有 Origin 和 X-Forwarded-Proto /
-     X-Forwarded-Host 都在（Host 是逗号多值时取第一个）才比对「proto://第一个Host」
-     要等于 Origin，缺任何一个头就不检查 Origin（真实代理可能只传其中一个）。
+   - 不自动退出、不开浏览器；线上 Origin 比主机名：Origin 的主机名和 X-Forwarded-Host
+     第一跳 或 Host 头 任一对上就放行（zai.site 代理会把 X-Forwarded-Host 改写成内部
+     主机名，整串比对会把同源保存误拒 403，2026-12-21 修）；都拿不到就不检查 Origin。
    - 日志写标准输出。本地模式（启动器、node 资源\本地服务.js --open）行为不变。
    - 拼页面保存的落点是数据目录覆盖层（<CANVAS_DATA_DIR>/原型/<名>.html、页面改动.js、页面索引.js）：
      读的底稿是覆盖层里的、没有就用站点原件；静态读取覆盖层优先，所以 pull 拉得到。
@@ -371,21 +371,33 @@ function safeEqualBuffers(a, b) {
 }
 
 /* Origin 规则（见文件头）。本地模式：带 Origin 就必须等于 http://127.0.0.1:<端口>，
-   跨源一律拒绝。线上模式：令牌才是唯一凭证，Origin 只在能核对时才核对——Origin 和
-   X-Forwarded-Proto / X-Forwarded-Host 都在（X-Forwarded-Host 是逗号分隔的多值时取
-   第一个）且第一个 Host 非空，才要求「proto://第一个Host」等于 Origin；缺任何一个
-   头就不检查 Origin。真实代理可能只传其中一个头，按旧规则会整站 403。 */
+   跨源一律拒绝。线上模式：令牌才是唯一凭证，Origin 只在能核对时才核对——比较主机名：
+   Origin 的主机名和 X-Forwarded-Host 第一跳 或 Host 头 任一对上就放行。旧规则要求
+   「proto://第一跳」整串相等，但 zai.site 的代理会把 X-Forwarded-Host 改写成内部主机名，
+   和浏览器 Origin 的公开域名永远对不上，同源保存被误拒 403（2026-12-21 实测）。
+   主机名比整串稳：真实代理转发 Host 名不会凭空多出来；都对不上（真跨源）仍拒绝，
+   一个可核对的主机名都拿不到就不检查 Origin（学旧规则的兜底）。 */
 function originAllowed(req, port, online) {
   const origin = req.headers.origin;
   if (origin === undefined) return true;
   if (!online) return origin === "http://127.0.0.1:" + port;
-  const proto = req.headers["x-forwarded-proto"];
-  const host = req.headers["x-forwarded-host"];
-  if (proto === undefined || host === undefined) return true;
-  const firstValue = (v) => String(Array.isArray(v) ? v[0] : v).split(",")[0].trim();
-  const host1 = firstValue(host);
-  if (!host1) return true;
-  return origin === firstValue(proto) + "://" + host1;
+  const hostOf = (v) => {
+    try {
+      return new URL(v).hostname.toLowerCase().replace(/\.$/, "");
+    } catch (err) {
+      return null;
+    }
+  };
+  const originHost = hostOf(origin);
+  if (!originHost) return true;
+  const 备选 = [];
+  const fwdHost = req.headers["x-forwarded-host"];
+  if (fwdHost !== undefined) 备选.push(String(Array.isArray(fwdHost) ? fwdHost[0] : fwdHost).split(",")[0].trim());
+  const host = req.headers.host;
+  if (host !== undefined) 备选.push(String(Array.isArray(host) ? host[0] : host).trim());
+  const 可比 = 备选.filter((h) => h).map((h) => h.toLowerCase().replace(/\.$/, ""));
+  if (!可比.length) return true;
+  return 可比.indexOf(originHost) !== -1;
 }
 
 /* 按上限读请求体：超限 reject（err.超限 = true）；正常 resolve 拼好的 Buffer。

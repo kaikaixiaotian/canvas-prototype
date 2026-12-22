@@ -132,7 +132,8 @@
      每行从左到右排成一条流程，每两页之间一支「箭头 + 文字」；
      每页的宽高各不相同（见 pageSizeOf）：同一列按这一列里最宽的页卡定宽，列里的卡水平居中；
      分叉流程（分支）把两个结果上下叠放在同一列，同行其余卡片相对这叠卡纵向居中；
-     标注卡跟在原型下方、与原型卡同宽，高度用标注页报来的，没有就用索引里按宽度记的。 */
+     标注卡跟在原型下方、与原型卡同宽，高度用标注页报来的，没有就用索引里按宽度记的；
+     没有卡的框（空流程，或页面文件都不存在）按一张默认页卡占位，排在它自己的位置上（见下面「虚线框」一段）。 */
   function buildCanvas(manifest, env) {
     const FLOW_GAP = 360;          /* 同一行相邻两列之间至少留的间距，箭头画在其中 */
     const FLOW_ROW_GAP = 240;      /* 同一组里换行时，上一行（连同标注）与下一行的间距 */
@@ -819,10 +820,14 @@
         const got = 连线模块().画(arrows, { units: obstacles, names: laidNames, colX: colX, colW: colW, maxCol: maxCol, gap: FLOW_GAP, corridors: corridors }, links);
         Array.prototype.push.apply(arrowSpecs, got.arrows);
       }
-      /* 虚线框：框住这一框的卡。本框的卡在全部卡片里的起止下标记在框上 */
+      /* 虚线框：框住这一框的卡。本框的卡在全部卡片里的起止下标记在框上。
+         没有卡的框（空流程，或页面文件都不存在）：按一张默认页卡在本框该在的位置（flowTop）占位。
+         以前拿前面各框的卡来算：算出来的框和第一个框一样大、一样位置，整框叠在它上面；
+         空框排在第一个时没有卡可拿，整张画布的坐标都成了 NaN。占位卡只用来算框，不进卡片列表 */
       const cardStart = allCards.length;
       Array.prototype.push.apply(allCards, cards);
-      const fr = groupFrame(frame.title, cards.length ? cards : allCards.slice(), frame.titleColor, frame.titleNote, frame.titleNoteColor, [cardStart, allCards.length]);
+      const boxCards = cards.length ? cards : [{ x: flowFirstX, y: flowTop, w: DEFAULT_PAGE_W, h: DEFAULT_PAGE_H }];
+      const fr = groupFrame(frame.title, boxCards, frame.titleColor, frame.titleNote, frame.titleNoteColor, [cardStart, allCards.length]);
       frames.push(fr);
       flowTop = fr.top + fr.height + GROUP_GAP + GROUP_PAD_TOP + GROUP_LABEL_SPACE;
       /* 登记本框：后面的框解析跨框目标（编号/名称/文件名）时要到这里找卡片 */

@@ -204,6 +204,15 @@ function ruleChecks(data) {
   check("R18 被压住的后续仍对着它的目标", near(cy(C("R18-D")), cy(C("R18-B1"))), cy(C("R18-D")) + " vs " + cy(C("R18-B1")));
   check("R18 后续不叠到上面那张卡上", C("R18-D").y >= bottom(C("R18-X")) + 240 - 2, C("R18-D").y - bottom(C("R18-X")));
 
+  /* R19 空流程框（2.3.5）：没有卡的框（空流程 / 页面文件都不存在）按一张默认页卡在自己的位置上占位，
+     后面的框照旧排在它下方（以前它和第一个框完全重叠；「流程框两两不重叠」那条同时管着） */
+  const emptyF = data.frames.find((f) => f.name === "R19 空流程框");
+  const prevF = data.frames.find((f) => f.name === "R18 后续被压住");
+  const nextF = data.frames.find((f) => f.name === "L01 同右直线");
+  check("R19 空框排在上一框下方（组间距 400）", !!emptyF && near(emptyF.y, prevF.y + prevF.h + 400), emptyF && (emptyF.y - prevF.y - prevF.h));
+  check("R19 空框占一张默认页卡的位置", !!emptyF && emptyF.w === 1440 + 240 && emptyF.h === 900 + 40 + 210 + 200 + 210, emptyF && (emptyF.w + " × " + emptyF.h));
+  check("R19 空框后面的框排在空框下方", !!emptyF && near(nextF.y, emptyF.y + emptyF.h + 400), emptyF && (nextF.y - emptyF.y - emptyF.h));
+
   /* 每框自动编号都从 1-1 起（R16 手写框除外） */
   const firstNums = {};
   for (const c of cards) {

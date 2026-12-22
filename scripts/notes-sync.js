@@ -543,7 +543,11 @@ async function 取线上站点文件(站点地址, 依赖 = {}) {
     try {
       const r = await 取(base, encodeURI(rel), { "sec-fetch-dest": "empty" });
       if (r.状态 !== 200) return null;
-      return rel.endsWith(".html") ? 剥离注入(r.文本) : r.文本;
+      /* 和 读站点集合 的读盘口径对齐（去 BOM、CRLF 归一成 LF）：基线 / 本地读盘时归一化、
+         线上却拿原始字节，口径不一致会把行尾差异永远当「线上改了」，每轮 pull 幻影快进
+         （2026-12-21 实测：38 个站点文件里 37 个被当成线上改过）。 */
+      return (rel.endsWith(".html") ? 剥离注入(r.文本) : r.文本)
+        .replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     } catch (err) {
       return null;
     }
