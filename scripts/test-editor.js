@@ -1,9 +1,10 @@
 /* P3 拼清单端到端验收（列表式流程工作台）：页面库 → 步骤列表 → 右侧设置 → 预览 → 保存落盘。
-   用法：node scripts/test-editor.js [输出目录]
-   在 notes-demo 的临时副本（默认 out/test-editor/）里跑，真本地服务 + 无头 Chromium。
-   覆盖：写回器单元检查（保注释 / 调顺序）、流程列表（非卡片画板、列宽紧凑）、页面库加页、
+   用法：node scripts/test-editor.js [输出目录] [--unit-only]
+   在 notes-demo 的临时副本（默认 out/test-editor/）里跑，真本地服务 + 无头 Chromium；--unit-only 只跑写回器的单元检查。
+   覆盖：写回器单元检查（保注释 / 调顺序 / 隐藏与显示 / 流程框调顺序）、流程列表（非卡片画板、列宽紧凑）、页面库加页、
         拖拽排序 / 从页面库拖入、分支、分支开关（设置面板滚动后点它，页面下方不出空白）、下拉带中文 + 原始名、失焦自动预览、保存落盘与注释保留、
-        新建流程后空框排在已有各框下方、连续保存不重复追加、画布出现新流程、尖括号拦截、下载兜底。 */
+        新建流程后空框排在已有各框下方、连续保存不重复追加、画布出现新流程、尖括号拦截、下载兜底、
+        隐藏 / 显示步骤（列表里变灰留着、预览不出、落盘是注释掉的一行、读回来还在）、流程上移 / 下移（含撤销后来源不串）。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -13,7 +14,8 @@ const { chromium } = require("playwright");
 const 写回库 = require("../assets/template/资源/清单写回.js");
 const 目标 = require("../assets/template/资源/目标解析.js");
 
-const WORK = path.resolve(process.argv[2] || path.join(__dirname, "../out/test-editor"));
+/* 输出目录是第一个不以 -- 开头的参数（直接 node scripts/test-editor.js --unit-only 时用默认目录） */
+const WORK = path.resolve((process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : null) || path.join(__dirname, "../out/test-editor"));
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok });
@@ -72,6 +74,203 @@ function unitWriteBackChecks() {
   check("目标解析：名称 / 文件名 / 序号均可命中",
     目标.可解析(demo, "C", 0) && 目标.可解析(demo, "a", 0) && 目标.可解析(demo, 0, 0) && !目标.可解析(demo, "不存在", 0));
 }
+
+/* ---------- 隐藏 / 显示、流程框调顺序（2.3.6）：写回器的单元检查 ----------
+   隐藏 = 清单里把那一行注释掉；写回器要把它读出来、按「可见 + 隐藏」的下标对位、隐藏 / 显示只动行首几个字节。 */
+function unitHiddenChecks() {
+  const run = (text, oldM, newM) => { const r = 写回库.写回(text, oldM, newM); if (!r.ok) throw new Error(r.错误); return r.文本; };
+  /* 带隐藏条目的原清单：照拼清单的做法，把注释掉的条目读出来按原来的位置插回去 */
+  const extOriginal = (text) => {
+    const o = evalManifest(text), byFrame = {};
+    写回库.隐藏条目(text).forEach((h) => { (byFrame[h.框] = byFrame[h.框] || []).push(h); });
+    Object.keys(byFrame).forEach((k) => byFrame[k].sort((a, b) => a.位 - b.位).forEach((h) => { o.流程框[k].页面.splice(h.位, 0, 写回库.标记隐藏(h.页, true)); }));
+    return markAll(o);
+  };
+  /* JSON 克隆会丢不枚举的隐藏标记：克隆时带上 */
+  const cloneH = (m) => {
+    const c = JSON.parse(JSON.stringify(m));
+    m.流程框.forEach((f, fi) => (f.页面 || []).forEach((p, pi) => { if (写回库.是否隐藏(p)) 写回库.标记隐藏(c.流程框[fi].页面[pi], true); }));
+    return markAll(c);
+  };
+  const names = (text, fi) => evalManifest(text).流程框[fi].页面.map((p) => p.名称).join(",");
+  const A = [
+    "/* 头注释 */", "window.画布清单 = {", "  标题: 'T', // 标题行尾", "  流程框: [",
+    "    // 框甲", "    {", "      名称: '甲',", "      页面: [", "        // 第一页前",
+    "        { 文件: '原型/A.html', 名称: 'A', 箭头: '去B' }, // A 行尾",
+    "        { 文件: '原型/B.html', 名称: 'B' },",
+    "        { 文件: '原型/C.html', 名称: 'C' },",
+    "      ],", "    },",
+    "    // 框乙", "    {", "      名称: '乙',", "      页面: [", "        { 文件: '原型/D.html', 名称: 'D' },", "      ],", "    },",
+    "  ],", "};", "",
+  ].join("\n");
+  const B行 = "        { 文件: '原型/B.html', 名称: 'B' },", B隐 = "        // { 文件: '原型/B.html', 名称: 'B' },";
+  const 隐B = A.replace(B行, B隐);
+
+  /* 隐藏 → 显示 */
+  {
+    const o = extOriginal(A), neu = cloneH(o);
+    写回库.标记隐藏(neu.流程框[0].页面[1], true);
+    const t = run(A, o, neu);
+    check("隐藏：只在那一行行首加了注释记号，别的字节不动", t === 隐B, t);
+    check("隐藏后清单读出来只剩可见的页", names(t, 0) === "A,C", names(t, 0));
+    const hid = 写回库.隐藏条目(t);
+    check("隐藏条目：读出 B 在第 1 框第 2 位、这框可见 2 页", JSON.stringify(hid.map((h) => [h.框, h.位, h.页.名称, h.可见数])) === JSON.stringify([[0, 1, "B", 2]]), JSON.stringify(hid));
+    const o2 = extOriginal(t), neu2 = cloneH(o2);
+    check("带隐藏条目的清单：不改写回逐字节不变", 写回库.写回(t, o2, neu2).文本 === t);
+    写回库.标记隐藏(neu2.流程框[0].页面[1], false);
+    check("显示：去掉行首的注释记号，回到原文一个字节不差", run(t, o2, neu2) === A, run(t, o2, neu2));
+  }
+  /* 隐藏着改内容、删掉 */
+  {
+    const o = extOriginal(隐B), neu = cloneH(o);
+    neu.流程框[0].页面[1].名称 = "B2";
+    check("隐藏着改名：只换注释里的对象", run(隐B, o, neu) === 隐B.replace("名称: 'B' },", "名称: 'B2' },"), run(隐B, o, neu));
+    const neu2 = cloneH(o);
+    neu2.流程框[0].页面.splice(1, 1);
+    check("删掉隐藏的条目：那一行注释一起去掉", run(隐B, o, neu2) === A.replace(B行 + "\n", ""), run(隐B, o, neu2));
+  }
+  /* 调顺序：隐藏的条目按新顺序各就各位 */
+  {
+    const o = extOriginal(隐B), neu = cloneH(o), pg = neu.流程框[0].页面;
+    pg.splice(0, 0, pg.splice(2, 1)[0]);            /* C, A, B（隐藏） */
+    const t = run(隐B, o, neu), L = t.split("\n"), at = (s) => L.findIndex((l) => l.includes(s));
+    check("调顺序：隐藏的条目跟着新顺序走，普通注释留在开头",
+      at("C.html'") < at("A.html'") && at("A.html'") < at("// { 文件: '原型/B.html'") && t.includes("        // 第一页前") && t.includes("// A 行尾"), t);
+  }
+  /* 新页本身是隐藏的 */
+  {
+    const o = extOriginal(A), neu = cloneH(o);
+    neu.流程框[0].页面.push(写回库.标记隐藏({ 文件: "原型/E.html", 名称: "E" }, true));
+    const t = run(A, o, neu);
+    check("新加的页是隐藏的：追加成注释掉的一行", t.includes("        // { 文件: '原型/E.html', 名称: 'E' },") && names(t, 0) === "A,B,C", t);
+  }
+  /* 块注释：包住一行的、包住多行的、挤在一行的数组 */
+  {
+    const 块B = A.replace(B行, "        /* { 文件: '原型/B.html', 名称: 'B' }, */");
+    check("块注释包住的条目也读得出", 写回库.隐藏条目(块B).map((h) => h.页.名称).join() === "B", JSON.stringify(写回库.隐藏条目(块B)));
+    const o = extOriginal(块B), neu = cloneH(o);
+    写回库.标记隐藏(neu.流程框[0].页面[1], false);
+    check("块注释条目显示：去掉两头的记号，回到原文", run(块B, o, neu) === A, run(块B, o, neu));
+
+    const 多行 = A.replace(B行, "        {\n          文件: '原型/B.html', 名称: 'B',\n          分支: { 到: 'A', 文字: '回' },\n        },");
+    const o2 = extOriginal(多行), neu2 = cloneH(o2);
+    写回库.标记隐藏(neu2.流程框[0].页面[1], true);
+    const 包 = run(多行, o2, neu2);
+    check("多行的条目隐藏：行注释包不住，块注释连逗号把原文整段包住",
+      包 === 多行.replace("        {\n          文件: '原型/B.html'", "        /* {\n          文件: '原型/B.html'").replace("文字: '回' },\n        },", "文字: '回' },\n        }, */") && names(包, 0) === "A,C", 包);
+    const o3 = extOriginal(包), neu3 = cloneH(o3);
+    写回库.标记隐藏(neu3.流程框[0].页面[1], false);
+    check("多行的隐藏条目显示：回到原文一个字节不差", run(包, o3, neu3) === 多行, run(包, o3, neu3));
+
+    const 紧凑 = A.replace(/      页面: \[[\s\S]*?\n      \],/, "      页面: [ { 文件: '原型/A.html', 名称: 'A' }, { 文件: '原型/B.html', 名称: 'B' }, { 文件: '原型/C.html', 名称: 'C' } ],");
+    const o4 = extOriginal(紧凑), neu4 = cloneH(o4);
+    写回库.标记隐藏(neu4.流程框[0].页面[1], true);
+    const 包2 = run(紧凑, o4, neu4);
+    check("挤在一行的数组里隐藏：块注释包住那一条，读回来只剩 A、C",
+      包2.includes("{ 文件: '原型/A.html', 名称: 'A' }, /* { 文件: '原型/B.html', 名称: 'B' }, */ { 文件: '原型/C.html'") && names(包2, 0) === "A,C", 包2);
+    const o5 = extOriginal(包2), neu5 = cloneH(o5);
+    写回库.标记隐藏(neu5.流程框[0].页面[1], false);
+    check("挤在一行的数组里显示：回到原文", run(包2, o5, neu5) === 紧凑, run(包2, o5, neu5));
+  }
+  /* 排在最后、没带逗号的条目 */
+  {
+    const 无逗 = A.replace("        { 文件: '原型/C.html', 名称: 'C' },", "        { 文件: '原型/C.html', 名称: 'C' }");
+    const 隐C = 无逗.replace("        { 文件: '原型/C.html', 名称: 'C' }", "        // { 文件: '原型/C.html', 名称: 'C' }");
+    const o = extOriginal(隐C), neu = cloneH(o);
+    写回库.标记隐藏(neu.流程框[0].页面[2], false);
+    check("显示排在最后、没带逗号的条目：不多补逗号，回到原文", run(隐C, o, neu) === 无逗, run(隐C, o, neu));
+    const neu2 = cloneH(o);
+    写回库.标记隐藏(neu2.流程框[0].页面[2], false);
+    neu2.流程框[0].页面.push({ 文件: "原型/E.html", 名称: "E" });
+    const t = run(隐C, o, neu2);
+    check("显示它并在后面加页：给它补上逗号隔开", names(t, 0) === "A,B,C,E", t);
+  }
+  /* 手写的、不算条目的注释 */
+  {
+    const 手写 = A.replace(B行, "        //{ 文件: '原型/B.html', 名称: 'B' }, // 暂时下线");
+    const o = extOriginal(手写), neu = cloneH(o);
+    写回库.标记隐藏(neu.流程框[0].页面[1], false);
+    const t = run(手写, o, neu);
+    check("手写的「//{ … }, // 说明」也认：显示后行尾的说明留着", 写回库.隐藏条目(手写).length === 1 && t.includes(B行.replace(" },", " }, // 暂时下线")), t);
+    const 杂 = A.replace("        // 第一页前", "        // 示例：{ 文件: '原型/X.html', 名称: 'X' },\n        // { 到: 'A', 文字: '不是页面' },\n        // 第一页前")
+      .replace("// A 行尾", "// A 行尾\n        { 文件: '原型/A.html', 名称: 'A', 箭头: '去B' }, // { 文件: '原型/Y.html', 名称: 'Y' },");
+    check("带说明文字的、没有 文件 的、挤在行尾的注释：都不算隐藏条目", 写回库.隐藏条目(杂).length === 0, JSON.stringify(写回库.隐藏条目(杂)));
+  }
+  /* 只认可见条目的调用方（CLI、拼页面）：原文里的隐藏行原样保留 */
+  {
+    const o = markAll(evalManifest(隐B)), neu = markAll(JSON.parse(JSON.stringify(o)));      /* 只有 A、C */
+    check("CLI：原文有隐藏行，不改写回逐字节不变", 写回库.写回(隐B, o, neu).文本 === 隐B);
+    neu.流程框[0].页面[0].箭头 = "去C";
+    check("CLI：改 A 的箭头只动 A 那一行，隐藏行不碰", run(隐B, o, neu) === 隐B.replace("箭头: '去B' }, // A 行尾", "箭头: '去C' }, // A 行尾"), run(隐B, o, neu));
+    const neu2 = markAll(JSON.parse(JSON.stringify(o))), pg = neu2.流程框[0].页面;
+    pg.splice(0, 0, pg.splice(1, 1)[0]);                                                /* C 挪到 A 前面 */
+    const t = run(隐B, o, neu2), L = t.split("\n"), at = (s) => L.findIndex((l) => l.includes(s));
+    check("CLI：调顺序后隐藏行跟在它前面那一页（A）后面", at("C.html'") < at("A.html'") && at("A.html'") < at("// { 文件: '原型/B.html'"), t);
+    const neu3 = markAll(JSON.parse(JSON.stringify(o)));
+    neu3.流程框[0].页面.splice(0, 1);                                                   /* 删掉 A */
+    const t3 = run(隐B, o, neu3);
+    check("CLI：删掉隐藏行前面的 A，隐藏行留着", !t3.includes("'A.html'") && t3.includes(B隐) && names(t3, 0) === "C", t3);
+    const neu4 = markAll(JSON.parse(JSON.stringify(o)));
+    neu4.流程框[0].页面.push({ 文件: "原型/E.html", 名称: "E" });
+    const t4 = run(隐B, o, neu4);
+    check("CLI：追加新页，隐藏行原位不动", t4.includes(B隐 + "\n        { 文件: '原型/C.html', 名称: 'C' },\n        { 文件: '原型/E.html', 名称: 'E' },"), t4);
+  }
+  /* 流程框调顺序 */
+  {
+    const o = markAll(evalManifest(A)), neu = markAll(JSON.parse(JSON.stringify(o)));
+    neu.流程框.reverse();
+    const want = [
+      "/* 头注释 */", "window.画布清单 = {", "  标题: 'T', // 标题行尾", "  流程框: [",
+      "    // 框乙", "    {", "      名称: '乙',", "      页面: [", "        { 文件: '原型/D.html', 名称: 'D' },", "      ],", "    },",
+      "    // 框甲", "    {", "      名称: '甲',", "      页面: [", "        // 第一页前",
+      "        { 文件: '原型/A.html', 名称: 'A', 箭头: '去B' }, // A 行尾", B行, "        { 文件: '原型/C.html', 名称: 'C' },",
+      "      ],", "    },", "  ],", "};", "",
+    ].join("\n");
+    const t = run(A, o, neu);
+    check("流程框对调：两框整块搬、框前的注释跟着各自的框走，别的字节不变", t === want, t);
+    const o2 = markAll(evalManifest(t)), neu2 = markAll(JSON.parse(JSON.stringify(o2)));
+    neu2.流程框.reverse();
+    check("流程框再对调回去：回到原文", run(t, o2, neu2) === A, run(t, o2, neu2));
+
+    const o3 = markAll(evalManifest(A)), neu3 = markAll(JSON.parse(JSON.stringify(o3)));
+    neu3.流程框.splice(1, 0, { 名称: "丙", 页面: [{ 文件: "原型/F.html", 名称: "F" }] });   /* 甲、丙（新）、乙 */
+    neu3.流程框[0].页面.splice(1, 1);
+    neu3.流程框[2].名称 = "乙2";
+    const t3 = run(A, o3, neu3), L3 = t3.split("\n"), at3 = (s) => L3.findIndex((l) => l.includes(s));
+    check("新流程夹在中间 + 删页 + 改框名：一次写回全落盘、顺序对",
+      evalManifest(t3).流程框.map((f) => f.名称).join() === "甲,丙,乙2" && names(t3, 0) === "A,C" && at3("// 框乙") < at3("名称: '乙2'") && at3("名称: '丙'") < at3("// 框乙"), t3);
+
+    const o4 = markAll(evalManifest(A)), neu4 = markAll(JSON.parse(JSON.stringify(o4)));
+    neu4.流程框.splice(0, 1);
+    neu4.流程框.splice(0, 0, { 名称: "丙", 页面: [] });                                  /* 删了甲，新框丙排在乙前面 */
+    const t4 = run(A, o4, neu4);
+    check("删一个框 + 新框排在剩下的旧框前面", evalManifest(t4).流程框.map((f) => f.名称).join() === "丙,乙" && t4.includes("// 框乙"), t4);
+  }
+  /* CRLF */
+  {
+    const C = A.replace(/\n/g, "\r\n"), 隐C = 隐B.replace(/\n/g, "\r\n");
+    const o = extOriginal(C), neu = cloneH(o);
+    写回库.标记隐藏(neu.流程框[0].页面[1], true);
+    const t = run(C, o, neu);
+    check("CRLF：隐藏只动行首，换行符不变", t === 隐C, JSON.stringify(t.slice(170, 300)));
+    const o2 = extOriginal(t), neu2 = cloneH(o2);
+    写回库.标记隐藏(neu2.流程框[0].页面[1], false);
+    check("CRLF：显示回去一个字节不差", run(t, o2, neu2) === C, run(t, o2, neu2));
+    const o3 = markAll(evalManifest(C)), neu3 = markAll(JSON.parse(JSON.stringify(o3)));
+    neu3.流程框.reverse();
+    const t3 = run(C, o3, neu3);
+    check("CRLF：流程框对调后换行符不变", !t3.replace(/\r\n/g, "").includes("\n") && evalManifest(t3).流程框[0].名称 === "乙", t3);
+  }
+  /* 挤在一行的流程框：调不了就报错，不留半份 */
+  {
+    const compact = "window.画布清单 = {\n  流程框: [ { 名称: '甲', 页面: [] }, { 名称: '乙', 页面: [] } ],\n};\n";
+    const o = markAll(evalManifest(compact)), neu = markAll(JSON.parse(JSON.stringify(o)));
+    neu.流程框.reverse();
+    const r = 写回库.写回(compact, o, neu);
+    check("挤在一行的流程框调顺序：报错、不给半份结果", !r.ok && /各占一行/.test(r.错误), JSON.stringify(r));
+    check("挤在一行的流程框不改：照旧能写回", 写回库.写回(compact, o, markAll(JSON.parse(JSON.stringify(o)))).文本 === compact);
+  }
+}
 async function saveAndWait(page) {
   try {
     const [resp] = await Promise.all([page.waitForResponse((r) => r.url().includes("/api/canvas/save"), { timeout: 20000 }), page.click("#btnSave")]);
@@ -104,9 +303,15 @@ const stepNames = (page) => page.evaluate(() => Array.from(document.querySelecto
 
 async function main() {
   const src = path.resolve(__dirname, "../corpus/notes-demo");
-  fs.rmSync(WORK, { recursive: true, force: true }); copyTree(src, WORK);
   unitWriteBackChecks();
+  unitHiddenChecks();
+  if (process.argv.includes("--unit-only")) {
+    const bad = results.filter((r) => !r.ok);
+    console.log("\n写回器单元检查 " + results.length + " 条，失败 " + bad.length);
+    process.exit(bad.length ? 1 : 0);
+  }
 
+  fs.rmSync(WORK, { recursive: true, force: true }); copyTree(src, WORK);
   const manifestFile = path.join(WORK, "页面清单.js");
   let fixture = fs.readFileSync(manifestFile, "utf8");
   const 未改行 = fixture.split(/\r?\n/).find((l) => l.includes("N-详情.html"));
@@ -256,6 +461,127 @@ async function main() {
     await page.waitForFunction(() => Array.from(document.querySelectorAll("#world .group-frame-title")).some((el) => el.textContent.includes("验收流程")), null, { timeout: 15000 }).catch(() => {});
     const frames = await page.evaluate(() => Array.from(document.querySelectorAll("#world .group-frame-title")).map((el) => el.textContent));
     check("画布出现验收流程", frames.some((t) => t.includes("验收流程")), frames.join(" | "));
+
+    /* ⑦b 隐藏 / 显示步骤（2.3.6）：隐藏 = 清单里把那一行注释掉。列表里变灰留着、预览里没有、
+       落盘是注释掉的一行（别的字节不动）、重新打开读回来还在；指向它的分支是提醒不拦保存 */
+    await page.goto(url + "/资源/拼装台.html", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.querySelectorAll("#stepList .step").length >= 2, null, { timeout: 15000 });
+    const 未改清单 = fs.readFileSync(manifestFile, "utf8");                       /* 隐藏之前的文件 */
+    const 预览卡数 = () => page.evaluate(() => document.getElementById("preview").contentDocument.querySelectorAll('#world .canvas-el[id^="page-"]').length);
+    await page.locator("#flowTabs .flow-tab").nth(1).click();
+    await page.waitForFunction(() => document.getElementById("previewBadge").textContent.includes("已显示最新修改"), null, { timeout: 15000 }).catch(() => {});
+    const 卡数前 = await 预览卡数(), 详情行 = 未改清单.split(/\r?\n/).find((l) => l.includes("N-详情.html"));
+    check("隐藏之前：第 2 条流程 4 步，文件里 N-详情 是没注释的一行", (await page.locator("#stepList .step").count()) === 4 && !!详情行 && !详情行.includes("//"), 详情行);
+    await page.locator("#stepList .step-item:nth-of-type(2) .step__tool--toggle").click();
+    await sleep(250);
+    const 隐藏行 = page.locator("#stepList .step-item:nth-of-type(2) .step");
+    check("点眼睛隐藏：这一步变灰带「已隐藏」，列表里还在（还是 4 步）",
+      ((await 隐藏行.getAttribute("class")) || "").includes("is-hidden") && (await 隐藏行.locator(".badge--hidden").textContent()) === "已隐藏" && (await page.locator("#stepList .step").count()) === 4,
+      await 隐藏行.getAttribute("class"));
+    check("隐藏后：流程概况和流程标签都写明有一步隐藏", (await page.locator("#flowSummary").textContent()).includes("其中 1 步隐藏") && (await page.locator("#flowTabs .flow-tab__n").nth(1).textContent()) === "3",
+      (await page.locator("#flowSummary").textContent()) + " ｜ " + (await page.locator("#flowTabs .flow-tab__n").nth(1).textContent()));
+    await page.waitForFunction(() => document.getElementById("previewBadge").textContent.includes("已显示最新修改"), null, { timeout: 15000 }).catch(() => {});
+    check("隐藏后：预览里少了这一张卡，文件还没动", (await 预览卡数()) === 卡数前 - 1 && fs.readFileSync(manifestFile, "utf8") === 未改清单, "卡数 " + 卡数前 + " → " + (await 预览卡数()));
+    const 存隐藏 = await saveAndWait(page), 隐藏后文件 = fs.readFileSync(manifestFile, "utf8");
+    const 去掉详情 = (t) => t.split(/\r?\n/).filter((l) => !l.includes("N-详情.html")).join("\n");
+    check("保存：N-详情 那一行变成注释掉的，别的行一个字节不动",
+      存隐藏.ok === true && 隐藏后文件.includes(详情行.replace(/^(\s*)\{/, "$1// {")) && 去掉详情(隐藏后文件) === 去掉详情(未改清单),
+      隐藏后文件.split(/\r?\n/).filter((l) => l.includes("N-详情")).join(" | "));
+    check("保存后的清单里第 2 条流程只剩 3 页", evalManifest(隐藏后文件).流程框[1].页面.map((p) => p.名称).join() === "N-首页,N-编辑,N-声明页", evalManifest(隐藏后文件).流程框[1].页面.map((p) => p.名称).join());
+    await page.goto(url + "/index.html", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => !!window.画布清单, null, { timeout: 10000 });
+    check("画布读到的清单里没有这一页", await page.evaluate(() => window.画布清单.流程框[1].页面.map((p) => p.名称).join()) === "N-首页,N-编辑,N-声明页");
+    await page.goto(url + "/资源/拼装台.html", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.querySelectorAll("#stepList .step").length >= 2 && document.getElementById("status").textContent.includes("隐藏着"), null, { timeout: 15000 }).catch(() => {});
+    await page.locator("#flowTabs .flow-tab").nth(1).click();
+    await sleep(300);
+    const 读回 = page.locator("#stepList .step-item:nth-of-type(2) .step");
+    check("重新打开：注释掉的那一行读回来还是隐藏的一步（眼睛按钮变成「显示」）",
+      ((await 读回.getAttribute("class")) || "").includes("is-hidden") && ((await 读回.locator(".step__tool--toggle").getAttribute("title")) || "").startsWith("显示") && (await page.locator("#status").textContent()).includes("有 1 步隐藏着"),
+      await page.locator("#status").textContent());
+    await 读回.click();
+    await sleep(300);
+    check("选中隐藏的一步：右侧有说明、按钮是「显示」", await page.locator("#hiddenNote").isVisible() && (await page.locator("#btnToggleHidden").textContent()) === "显示" && (await page.locator("#selectedPagePath").textContent()).includes("已隐藏"),
+      (await page.locator("#selectedPagePath").textContent()) + " ｜ " + (await page.locator("#btnToggleHidden").textContent()));
+    await page.locator("#stepList .step").nth(0).click();
+    await sleep(300);
+    const 对齐选项 = await page.locator("#fAnchor option").allTextContents();
+    check("目标下拉不列隐藏的步骤（N-详情 不在对齐目标里，别的都在）", 对齐选项.some((t) => t.includes("N-编辑")) && !对齐选项.some((t) => t.includes("N-详情")), 对齐选项.join(" | "));
+    await page.click("#btnAddBranch");
+    await sleep(200);
+    await page.locator("#branchList .wb-select__btn").first().click();
+    await sleep(200);
+    await page.locator(".wb-select__pop:not([hidden]) .wb-select__opt", { hasText: "N-编辑" }).first().click();
+    await sleep(250);
+    await page.locator("#stepList .step-item:nth-of-type(3) .step__tool--toggle").click();        /* N-编辑 是第 3 步 */
+    await sleep(300);
+    const 提醒 = await page.locator("#lint .warn").allTextContents();
+    check("分支指向隐藏的步骤：流程检查里是提醒、不拦保存，小标签标着「已隐藏」",
+      提醒.length === 1 && 提醒[0].includes("已隐藏") && (await page.locator("#lint .err").count()) === 0 && (await page.locator("#lint .ok").textContent()).includes("可以保存") &&
+      (await page.locator("#stepList .step-branch").first().textContent()).includes("（已隐藏）"), 提醒.join(" | ") + " ｜ " + (await page.locator("#lint").textContent()));
+    await page.click("#btnUndo");
+    await sleep(400);
+    check("撤销：N-编辑 回来了、提醒消失", !((await page.locator("#stepList .step-item:nth-of-type(3) .step").getAttribute("class")) || "").includes("is-hidden") && (await page.locator("#lint .warn").count()) === 0);
+    await page.locator("#stepList .step-item:nth-of-type(2) .step__tool--toggle").click();         /* 显示 N-详情 */
+    await sleep(250);
+    await page.locator("#stepList .step").nth(0).click();
+    await sleep(300);
+    await page.locator("#branchList .text-btn--danger").first().click();                           /* 删掉刚加的分支 */
+    await sleep(250);
+    check("都显示回来、分支删掉：没有隐藏的步骤、流程检查通过", (await page.locator("#stepList .step.is-hidden").count()) === 0 && (await page.locator("#lint .ok").textContent()).includes("放心保存"));
+    const 存回来 = await saveAndWait(page);
+    check("保存：文件回到隐藏之前的样子，一个字节不差", 存回来.ok === true && fs.readFileSync(manifestFile, "utf8") === 未改清单);
+
+    /* ⑦c 流程上移 / 下移（2.3.6）：标签顺序跟着变、到头变灰；挪动后再改一步、连着撤销，来源标记不串；落盘整块搬、注释跟着框走 */
+    await page.click("#btnCanvasSettings");
+    await sleep(200);
+    const 标签 = () => page.evaluate(() => Array.from(document.querySelectorAll("#flowTabs .flow-tab__name")).map((x) => x.textContent));
+    check("第 2 条流程：上移 / 下移都能点", (await page.locator("#btnFrameUp").isDisabled()) === false && (await page.locator("#btnFrameDown").isDisabled()) === false);
+    await page.click("#btnFrameUp");
+    await sleep(250);
+    check("点上移：这条流程排到第 1 位、成了当前流程，上移按钮变灰", (await 标签())[0] === "笔记主流程" && (await page.locator("#flowTabs .flow-tab.active .flow-tab__name").textContent()) === "笔记主流程" &&
+      (await page.locator("#btnFrameUp").isDisabled()) === true && (await page.locator("#btnFrameDown").isDisabled()) === false, (await 标签()).join(" | "));
+    await page.click("#btnFrameDown");
+    await sleep(250);
+    check("点下移：回到第 2 位", (await 标签())[1] === "笔记主流程", (await 标签()).join(" | "));
+    await page.click("#btnFrameUp");
+    await sleep(200);
+    await page.locator("#stepList .step").nth(0).click();
+    await page.fill("#fName", "临时改名");
+    await page.keyboard.press("Tab");
+    await sleep(250);
+    await page.locator("#stepList .step").nth(0).click();                /* 焦点从输入框挪回列表，Ctrl+Z 才生效 */
+    await page.keyboard.press("Control+z");
+    await sleep(400);
+    await page.locator("#stepList .step").nth(0).click();
+    await page.keyboard.press("Control+z");
+    await sleep(400);
+    check("挪动后再改名、连着撤销两次：流程顺序还原、仍是当前流程", (await 标签())[1] === "笔记主流程" && (await page.locator("#flowTabs .flow-tab.active .flow-tab__name").textContent()) === "笔记主流程", (await 标签()).join(" | "));
+    check("撤销后这一步的名字没串", (await stepNames(page))[0] === "N-首页", (await stepNames(page)).join(" → "));
+    await page.click("#btnCanvasSettings");
+    await page.click("#btnFrameUp");
+    await sleep(250);
+    const 存挪动 = await saveAndWait(page), 挪动后 = fs.readFileSync(manifestFile, "utf8"), 挪清单 = evalManifest(挪动后);
+    const L挪 = 挪动后.split(/\r?\n/), 位 = (s) => L挪.findIndex((l) => l.includes(s));
+    check("保存：流程框整块换了位置，框里的页原样跟着",
+      存挪动.ok === true && 挪清单.流程框.map((f) => f.名称).join() === "笔记主流程,示例流程,笔记状态与手机,验收流程" &&
+        JSON.stringify(挪清单.流程框[0].页面) === JSON.stringify(evalManifest(未改清单).流程框[1].页面) && JSON.stringify(挪清单.流程框[1].页面) === JSON.stringify(evalManifest(未改清单).流程框[0].页面),
+      挪清单.流程框.map((f) => f.名称).join());
+    check("保存：框前的注释跟着各自的框走，顶层注释不动", 位("名称: '笔记主流程'") < 位("流程框说明-保留") && 位("流程框说明-保留") < 位("名称: '示例流程'") &&
+      ["标题行尾-保留", "顶层独立-保留"].every((m) => 挪动后.includes(m)), 挪动后.slice(0, 420));
+    await page.goto(url + "/index.html", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("#world .group-frame-title")).some((el) => el.textContent.includes("验收流程")), null, { timeout: 15000 }).catch(() => {});
+    const 框序 = await page.evaluate(() => Array.from(document.querySelectorAll("#world .group-frame-title")).map((el) => el.textContent));
+    check("画布上虚线框的顺序跟着变（笔记主流程排到最上面）", 框序[0].includes("笔记主流程"), 框序.join(" | "));
+    await page.goto(url + "/资源/拼装台.html", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.querySelectorAll("#stepList .step").length >= 2, null, { timeout: 15000 });
+    await page.click("#btnCanvasSettings");
+    await sleep(200);
+    check("排在最上面的流程：上移变灰", (await page.locator("#btnFrameUp").isDisabled()) === true && (await 标签())[0] === "笔记主流程");
+    await page.click("#btnFrameDown");
+    await sleep(250);
+    const 存挪回 = await saveAndWait(page);
+    check("再下移、保存：文件回到原来的顺序，一个字节不差", 存挪回.ok === true && fs.readFileSync(manifestFile, "utf8") === 未改清单);
 
     /* ⑧ 尖括号被拦 */
     await page.goto(url + "/资源/拼装台.html", { waitUntil: "domcontentloaded" });

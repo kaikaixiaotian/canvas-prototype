@@ -117,7 +117,7 @@ function sync(ROOT, opts) {
 
   /* ---------- 6. 清单核对 ---------- */
   const manifest = core.extractManifestRefs(ROOT);
-  let 清单引用 = 0, 缺文件数 = 0, 清单外原型 = 0, 清单外标注 = 0;
+  let 清单引用 = 0, 缺文件数 = 0, 清单外原型 = 0, 清单外标注 = 0, 隐藏原型 = 0;
   if (!manifest.存在) {
     say("没有找到 页面清单.js，跳过清单核对。");
   } else {
@@ -131,9 +131,11 @@ function sync(ROOT, opts) {
     缺文件数 = check.缺文件.length;
     清单外原型 = check.清单外原型.length;
     清单外标注 = check.清单外标注.length;
+    隐藏原型 = check.隐藏原型.length;
 
     say("");
-    say("清单核对：引用 " + 清单引用 + " 条，缺文件 " + 缺文件数 + " 条，清单外页面 原型 " + 清单外原型 + " 个、标注 " + 清单外标注 + " 个。");
+    say("清单核对：引用 " + 清单引用 + " 条，缺文件 " + 缺文件数 + " 条，清单外页面 原型 " + 清单外原型 + " 个、标注 " + 清单外标注 + " 个" +
+      (隐藏原型 ? "，隐藏的原型页 " + 隐藏原型 + " 个" : "") + "。");
     for (const r of check.缺文件) {
       const line = "清单缺文件：" + r.路径 + "（页面清单.js 第 " + r.行号 + " 行的 " + r.键 + "）";
       ctx.problems.push(line);
@@ -143,13 +145,17 @@ function sync(ROOT, opts) {
       say("  清单没引用的原型页（画布不显示，共 " + 清单外原型 + " 个）：");
       for (const f of check.清单外原型) say("    " + f);
     }
+    if (隐藏原型) {
+      say("  清单里隐藏的原型页（拼清单里隐藏的步骤：那一行注释掉了，画布不显示，是有意的，共 " + 隐藏原型 + " 个）：");
+      for (const f of check.隐藏原型) say("    " + f);
+    }
     if (清单外标注) {
       say("  清单没引用的标注页（共 " + 清单外标注 + " 个）：");
       for (const f of check.清单外标注) say("    " + f);
     }
   }
 
-  return report(ROOT, 0, { 页面: [scan.pages.length, scan.annotations.length], 清单引用, 缺文件数, 清单外原型, 清单外标注, 笔记: 笔记条数 }, QUIET, ctx);
+  return report(ROOT, 0, { 页面: [scan.pages.length, scan.annotations.length], 清单引用, 缺文件数, 清单外原型, 清单外标注, 隐藏原型, 笔记: 笔记条数 }, QUIET, ctx);
 }
 
 /* ---------- 2.0 入口的补充（以前在 scripts/sync-index.js 里）----------
@@ -285,7 +291,7 @@ function summaryLine(s, generated) {
     "原型 " + s.页面[0] + " 页、标注 " + s.页面[1] + " 页",
     "清单引用 " + s.清单引用 + " 条",
     "缺文件 " + s.缺文件数 + " 条",
-    "清单外页面 原型 " + s.清单外原型 + " + 标注 " + s.清单外标注,
+    "清单外页面 原型 " + s.清单外原型 + " + 标注 " + s.清单外标注 + (s.隐藏原型 ? "，隐藏的原型页 " + s.隐藏原型 + " 个" : ""),
     "笔记 " + s.笔记 + " 条",
   ];
   const gen = generated.length ? "；生成：" + generated.join("；") : "";

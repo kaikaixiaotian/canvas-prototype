@@ -3,8 +3,10 @@
    设计思路：一列从上到下就是流程的先后顺序，不要求用户理解画布排版；
    - 页面库：点一下加到流程末尾，或直接拖进列表任意位置；
    - 步骤列表：按住拖动改顺序，步骤之间的「箭头文字」点一下就改，分支作为小标签列出；
+     每一步右边有「隐藏 / 显示」——隐藏 = 清单里把这一行注释掉：画布上看不到，列表里变灰留着，随时放回来；
    - 右侧全部是点选或下拉，下拉写成「中文说明 · 原始名」，原始名就是写进文件的真实值；
    - 画布排版（另起一行 / 上下叠放 / 对齐）收进「在画布上怎么摆」，默认不用管；
+   - 「流程与画布设置」里能把当前流程上移 / 下移（画布上虚线框从上到下的顺序）；
    - 任何修改自动刷新画布预览（不写盘），「保存清单」才写文件；支持撤销 / 重做 / 下载兜底。 */
 (function () {
   "use strict";
@@ -13,8 +15,9 @@
   function say(text, isErr) { var el = $("status"); el.textContent = text; el.className = "status-chip" + (isErr ? " err" : ""); el.title = text; }
   if (!window.画布清单) { say("读不到 页面清单.js：请从项目根目录打开这个页面", true); return; }
 
-  var 原清单 = window.画布清单;
-  var 清单 = JSON.parse(JSON.stringify(原清单));
+  var W = window.清单写回;                 /* 清单写回器：来源标记、隐藏标记、把注释掉的条目读出来 */
+  var 原清单 = clone(window.画布清单);     /* 文件里的清单（读进来之后会把隐藏的条目补进去）；页面上的全局对象不动 */
+  var 清单 = clone(原清单);
   var 原文 = "", 原文就绪 = Promise.resolve("");
   var sel = null, activeFrame = 0;
   var hasChanges = false;
@@ -22,7 +25,7 @@
   var 快照表 = null, 快照图 = {}, 存在性 = {}, 状态缓存 = {};
   var previewReady = false, previewBusy = false, previewOn = true, previewStale = true;
   var autoTimer = null, 拖动中 = false, 待重绘 = false, 拖动数据 = null;
-  var 对象表 = {}, 序号 = 0;
+  var 对象表 = {}, 序号 = 0, 已启动 = false;
   var 颜色表 = [{ 值: "", 中文: "默认" }, { 值: "#F5222D", 中文: "红" }, { 值: "#D4380D", 中文: "橙" }, { 值: "#D48806", 中文: "金" },
     { 值: "#389E0D", 中文: "绿" }, { 值: "#0958D9", 中文: "蓝" }, { 值: "#722ED1", 中文: "紫" }, { 值: "#1F2327", 中文: "黑" }];
   var 常用连线文字 = ["确定", "提交", "查看详情", "返回", "下一步", "编辑", "删除", "取消"];
@@ -40,7 +43,22 @@
   function 当前页() { return sel && 清单.流程框[sel.frame] ? (清单.流程框[sel.frame].页面 || [])[sel.page] : null; }
   function 页面显示名(p) { return (p && p.名称) || T.文件基名(p && p.文件) || "（未命名）"; }
 
+  /* ---------- 隐藏的步骤（2.3.6）：清单里注释掉的那一行 ----------
+     标记挂在页面对象上、不枚举，clone / JSON 之后会丢——快照、预览、保存各处带着它走（见 快照 / 还原 / 可见清单 / 标记整份） */
+  function 隐藏(p) { return !!(W && W.是否隐藏 && W.是否隐藏(p)); }
+  function 设隐藏(p, on) { if (W && W.标记隐藏) W.标记隐藏(p, on); return p; }
+  function 某框可见页面(fi) { return (清单.流程框[fi].页面 || []).filter(function (p) { return !隐藏(p); }); }
+  function 某框隐藏数(fi) { return (清单.流程框[fi].页面 || []).length - 某框可见页面(fi).length; }
+  /* 画布真正看得到的那份清单（去掉隐藏的步骤）：预览、编号、目标解析都以它为准 */
+  function 可见清单() {
+    var m = clone(清单);
+    m.流程框.forEach(function (f, fi) { f.页面 = f.页面.filter(function (_, pi) { return !隐藏(清单.流程框[fi].页面[pi]); }); });
+    return m;
+  }
+
   /* ---------- 身份与来源标记：撤销 / 重做后仍能认出「原来是文件里的哪一行」 ---------- */
+  /* 流程框和页面都有身份：撤销 / 重做时原对象原样找回，来源标记（指向原文里的位置）不会因为换了个下标而串掉——
+     流程能上移 / 下移以后，按位置重打来源会把两条流程弄混 */
   function 发身份(obj) {
     if (!obj.__id) {
       Object.defineProperty(obj, "__id", { value: "p" + (++序号), enumerable: false, writable: true, configurable: true });
@@ -48,39 +66,63 @@
     }
     return obj;
   }
-  function 标记整份(m) {
-    if (!window.清单写回 || !m) return;
+  /* 给一份清单按当前位置打来源标记；给了 如同（另一份同结构的清单）时把隐藏标记也照着抄过来 */
+  function 标记整份(m, 如同) {
+    if (!W || !m) return;
     m.流程框.forEach(function (f, fi) {
-      window.清单写回.标记来源(f, "f" + fi);
-      (f.页面 || []).forEach(function (p, pi) { window.清单写回.标记来源(p, "f" + fi + ":p" + pi); });
+      W.标记来源(f, "f" + fi);
+      (f.页面 || []).forEach(function (p, pi) {
+        W.标记来源(p, "f" + fi + ":p" + pi);
+        var src = 如同 && 如同.流程框[fi] && (如同.流程框[fi].页面 || [])[pi];
+        if (src) 设隐藏(p, 隐藏(src));
+      });
     });
   }
-  (function () {
-    if (!window.清单写回) return;
-    原清单.流程框.forEach(function (f, fi) { window.清单写回.标记来源(f, "f" + fi); });
-    清单.流程框.forEach(function (f, fi) {
-      window.清单写回.标记来源(f, "f" + fi);
-      (f.页面 || []).forEach(function (p, pi) { window.清单写回.标记来源(发身份(p), "f" + fi + ":p" + pi); });
+  /* 原文里注释掉的页面条目读出来，按原来的位置放回两条清单（原清单给写回定位、清单给界面用），
+     来源标记按「可见 + 隐藏」的下标重打。要有本地服务才读得到原文；原文和页面读到的清单对不上（两次读取之间文件变了）
+     的那一条流程先不认，保存时写回器会报出来 */
+  function 载入隐藏步骤() {
+    if (!原文 || !W || !W.隐藏条目) return;
+    var list, byFrame = {}, 对不上 = false;
+    try { list = W.隐藏条目(原文); } catch (err) { return; }
+    list.forEach(function (h) { (byFrame[h.框] = byFrame[h.框] || []).push(h); });
+    Object.keys(byFrame).forEach(function (k) {
+      var a = 原清单.流程框[k] && 原清单.流程框[k].页面, b = 清单.流程框[k] && 清单.流程框[k].页面;
+      if (!Array.isArray(a) || !Array.isArray(b)) { 对不上 = true; return; }
+      byFrame[k].sort(function (x, y) { return x.位 - y.位; }).forEach(function (h) {
+        if (a.length !== h.可见数) { 对不上 = true; return; }
+        a.splice(h.位, 0, 设隐藏(clone(h.页), true));
+        b.splice(h.位, 0, 发身份(设隐藏(clone(h.页), true)));
+      });
     });
+    标记整份(原清单); 标记整份(清单);
+    if (对不上) setTimeout(function () { T.提示("页面清单.js 刚被别处改过，隐藏的步骤这次没全列出来；刷新页面即可", "warn"); }, 600);
+  }
+  (function () {
+    if (!W) return;
+    标记整份(原清单);
+    清单.流程框.forEach(function (f) { 发身份(f); (f.页面 || []).forEach(function (p) { 发身份(p); }); });
+    标记整份(清单);
   })();
 
   function 字段副本(obj) { var o = {}; Object.keys(obj).forEach(function (k) { o[k] = clone(obj[k]); }); return o; }
   function 快照() {
     return JSON.stringify({ sel: sel, activeFrame: activeFrame, frames: 清单.流程框.map(function (f) {
-      return { f: 字段副本(f), pages: (f.页面 || []).map(function (p) { return { id: p.__id, d: 字段副本(p) }; }) };
+      return { id: 发身份(f).__id, f: 字段副本(f), pages: (f.页面 || []).map(function (p) { return { id: p.__id, h: 隐藏(p) ? 1 : 0, d: 字段副本(p) }; }) };
     }) });
   }
   function 还原(text) {
     var s = JSON.parse(text), frames = [];
-    s.frames.forEach(function (sf, fi) {
-      var fr = {}; Object.keys(sf.f).forEach(function (k) { fr[k] = clone(sf.f[k]); });
+    s.frames.forEach(function (sf) {
+      var fr = 对象表[sf.id] || 发身份({});
+      Object.keys(fr).forEach(function (k) { delete fr[k]; });
+      Object.keys(sf.f).forEach(function (k) { fr[k] = clone(sf.f[k]); });
       fr.页面 = sf.pages.map(function (sp) {
         var obj = 对象表[sp.id] || 发身份({});
         Object.keys(obj).forEach(function (k) { delete obj[k]; });
         Object.keys(sp.d).forEach(function (k) { obj[k] = clone(sp.d[k]); });
-        return obj;
+        return 设隐藏(obj, !!sp.h);
       });
-      if (window.清单写回) window.清单写回.标记来源(fr, "f" + fi);
       frames.push(fr);
     });
     清单.流程框 = frames;
@@ -110,7 +152,7 @@
   if (有服务) {
     原文就绪 = fetch("/页面清单.js", { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).catch(function () { return ""; });
     fetch("../快照/快照记录.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (t) { 快照表 = t && typeof t === "object" ? t : null; 建快照索引(); renderLibrary(); renderList(); }).catch(function () { 快照表 = null; });
+      .then(function (t) { 快照表 = t && typeof t === "object" ? t : null; 建快照索引(); if (已启动) { renderLibrary(); renderList(); } }).catch(function () { 快照表 = null; });
   }
 
   function updateState() {
@@ -183,7 +225,7 @@
     if (src) th.style.backgroundImage = "url('" + src + "')"; else { th.classList.add("is-empty"); th.innerHTML = 图标("page", 20); }
     return th;
   }
-  function 当前流程已有(file) { var p = 帧(); return !!p && (p.页面 || []).some(function (x) { return String(x.文件 || "").split("?")[0] === file; }); }
+  function 当前流程里的页面(file) { var p = 帧(); return p ? (p.页面 || []).filter(function (x) { return String(x.文件 || "").split("?")[0] === file; })[0] : null; }
   function 核对存在性() {
     if (!有服务) return;
     全部页面().forEach(function (p) {
@@ -202,10 +244,11 @@
     $("libraryCount").textContent = String(list.length);
     if (!list.length) { host.appendChild(T.el("div", "lib-empty", "没有匹配的页面。换个说法试试（拼音首字母也行），或点下面的「去拼一个新页面」。")); return; }
     list.forEach(function (p) {
-      var missing = 存在性[p.文件] === false, used = 当前流程已有(p.文件);
+      var missing = 存在性[p.文件] === false, hit = 当前流程里的页面(p.文件), used = !!hit, usedHidden = used && 隐藏(hit);
       var tile = T.el("div", "lib-item" + (missing ? " is-missing" : "") + (used ? " is-used" : "") + (p.未登记 ? " is-unregistered" : ""));
       tile.setAttribute("role", "listitem"); tile.draggable = !missing; tile.dataset.file = p.文件; tile.tabIndex = 0;
       tile.title = missing ? "找不到这个页面文件：" + p.文件
+        : usedHidden ? "这条流程里有它，目前是隐藏的（画布上不显示）：要放回画布，在步骤列表里点它旁边的「显示」"
         : p.未登记 ? "目录里有这个页面文件，但还没进 页面索引.js（没跑过同步）。可以先加进流程；保存后跑一次同步（sync / verify）就登记了"
         : "点一下加到流程末尾，或拖到中间的步骤列表里" + (used ? "（这条流程里已经有它）" : "");
       tile.appendChild(缩略图元素(p.文件, "lib-item__thumb"));
@@ -237,10 +280,22 @@
     插入页面({ kind: "library", 文件: file, 名称: name || T.文件基名(file) }, activeFrame, (帧().页面 || []).length);
   }
 
-  /* ---------- 画布摆法（与排版引擎同一套规则）：列表按顺序显示，摆放方式只在右侧调整 ---------- */
-  function 编号表() { try { return window.画布目标 ? window.画布目标.页面表(清单) : []; } catch (err) { return []; } }
-  function 单元(frame) {
-    var cells = [], nextCol = 0, lastRow = null, pages = frame.页面 || [];
+  /* ---------- 画布摆法（与排版引擎同一套规则）：列表按顺序显示，摆放方式只在右侧调整 ----------
+     画布上看不到隐藏的步骤，所以编号、行、列都按「可见的那几页」算，再对回列表里的下标 */
+  function 编号表() {
+    try {
+      var api = window.画布目标;
+      if (!api) return [];
+      var out = [];
+      api.页面表(可见清单()).forEach(function (e) {
+        var full = 某框可见页面(e.框序)[e.页序];
+        if (full) out.push({ 框序: e.框序, 页序: 清单.流程框[e.框序].页面.indexOf(full), 编号: e.编号, 名称: e.名称, 文件名: e.文件名 });
+      });
+      return out;
+    } catch (err) { return []; }
+  }
+  function 单元(pages) {
+    var cells = [], nextCol = 0, lastRow = null;
     pages.forEach(function (p, i) {
       var stacked = p.叠放 !== undefined;
       var row = p.行 !== undefined ? Number(p.行) : (lastRow === null ? 0 : lastRow);
@@ -251,22 +306,49 @@
     });
     return cells;
   }
+  /* 这一步的摆法跟谁比：可见的按可见的那几页算；隐藏的按整份算（显示出来之前先给它一个摆法） */
+  function 摆放依据(fi, p) { return 隐藏(p) ? (清单.流程框[fi].页面 || []) : 某框可见页面(fi); }
   function 摆放方式(fi, pi) {
-    var pages = 清单.流程框[fi].页面 || [], p = pages[pi];
+    var all = 清单.流程框[fi].页面 || [], p = all[pi];
     if (!p) return "inline";
     if (p.叠放 !== undefined) return "stack";
-    if (pi === 0) return "inline";
-    var cells = 单元(清单.流程框[fi]);
-    return cells[pi].row !== cells[pi - 1].row ? "newline" : "inline";
+    var list = 摆放依据(fi, p), i = list.indexOf(p);
+    if (i <= 0) return "inline";
+    var cells = 单元(list);
+    return cells[i].row !== cells[i - 1].row ? "newline" : "inline";
   }
   function 编号of(fi, pi) {
     var e = 编号表().filter(function (n) { return n.框序 === fi && n.页序 === pi; })[0];
     return e && e.编号 ? e.编号 : String(pi + 1);
   }
-  function 分支名(b) {
+  function 分支名(b, fi) {
     if (!window.画布目标 || b.到 === undefined || b.到 === "") return "";
-    var hit = window.画布目标.解析目标(清单, b.到, activeFrame);
+    /* 数字目标 = 本框内页面的序数（画布上隐藏的不占位，按可见的算）；字符串目标按整份清单解析，隐藏的也认得出名字 */
+    var hit = window.画布目标.解析目标(typeof b.到 === "number" ? 可见清单() : 清单, b.到, fi);
     return hit ? hit.条目.名称 : String(b.到);
+  }
+  /* 这个目标指向的是不是一条隐藏的步骤（按整份清单找；数字目标不做这个判断） */
+  function 目标已隐藏(to, fi) {
+    var api = window.画布目标;
+    if (!api || typeof to === "number") return false;
+    var hit = api.解析目标(清单, to, fi);
+    return !!(hit && 隐藏(清单.流程框[hit.框序].页面[hit.页序]));
+  }
+  /* 全画布里指向某一步的分支 / 对齐有几处（隐藏这一步时提醒用） */
+  function 指向这一步的连线数(fi, pi) {
+    var api = window.画布目标, n = 0;
+    if (!api) return 0;
+    清单.流程框.forEach(function (f, i) {
+      (f.页面 || []).forEach(function (p) {
+        if (隐藏(p)) return;
+        分支列表(p).concat(p.锚 !== undefined && p.锚 !== "" ? [{ 到: p.锚 }] : []).forEach(function (b) {
+          if (!b || typeof b !== "object" || b.到 === undefined || b.到 === "" || typeof b.到 === "number") return;
+          var hit = api.解析目标(清单, b.到, i);
+          if (hit && hit.框序 === fi && hit.页序 === pi) n += 1;
+        });
+      });
+    });
+    return n;
   }
   /* 分支双形态归一：清单契约允许单分支写对象（分支: { 到, 文字 }）、多分支写数组；
      拼装台统一按列表处理，别的地方不再各自判断 */
@@ -280,10 +362,11 @@
     if (activeFrame >= 清单.流程框.length) activeFrame = Math.max(0, 清单.流程框.length - 1);
     清单.流程框.forEach(function (f, fi) {
       var tab = T.el("button", "flow-tab" + (fi === activeFrame ? " active" : ""));
+      var hid = 某框隐藏数(fi);
       tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", fi === activeFrame ? "true" : "false");
-      tab.title = "第 " + (fi + 1) + " 条流程：" + (f.名称 || "未命名流程");
+      tab.title = "第 " + (fi + 1) + " 条流程：" + (f.名称 || "未命名流程") + (hid ? "（另有 " + hid + " 步隐藏着）" : "");
       tab.appendChild(T.el("span", "flow-tab__name", f.名称 || "未命名流程"));
-      tab.appendChild(T.el("span", "flow-tab__n", String((f.页面 || []).length)));
+      tab.appendChild(T.el("span", "flow-tab__n", String((f.页面 || []).length - hid)));
       tab.onclick = function () { if (fi === activeFrame) return; activeFrame = fi; sel = null; renderTabs(); renderList(); fillForm(); markPreviewStale(); schedulePreview(); };
       host.appendChild(tab);
     });
@@ -299,15 +382,17 @@
   }
   function 步骤行(fi, p, pi, pages) {
     var item = T.el("div", "step-item"); item.dataset.index = String(pi);
-    var row = T.el("div", "step" + (sel && sel.frame === fi && sel.page === pi ? " sel" : ""));
+    var hid = 隐藏(p);
+    var row = T.el("div", "step" + (sel && sel.frame === fi && sel.page === pi ? " sel" : "") + (hid ? " is-hidden" : ""));
     row.draggable = true; row.tabIndex = 0; row.setAttribute("role", "button");
-    row.setAttribute("aria-label", "第 " + (pi + 1) + " 步：" + 页面显示名(p) + "，点一下修改设置，拖动调整顺序");
+    row.setAttribute("aria-label", "第 " + (pi + 1) + " 步：" + 页面显示名(p) + (hid ? "（已隐藏）" : "") + "，点一下修改设置，拖动调整顺序");
     var grip = T.el("span", "step__grip"); grip.title = "按住拖动，调整步骤先后"; grip.innerHTML = 图标("drag", 16); row.appendChild(grip);
     row.appendChild(T.el("span", "step__num", String(pi + 1)));
     row.appendChild(缩略图元素(p.文件, "step__thumb"));
     var main = T.el("div", "step__main");
     var title = T.el("div", "step__title");
     var t = T.el("span", "t", 页面显示名(p)); t.title = 页面显示名(p) + " · " + T.文件基名(p.文件); title.appendChild(t);
+    if (hid) { var hb = T.el("span", "badge badge--hidden", "已隐藏"); hb.title = "画布上不显示这一步：清单里注释掉了这一行"; title.appendChild(hb); }
     var 参 = T.文件参数(p.文件);
     if (参) title.appendChild(T.el("span", "badge badge--brand", 参.replace(/^scene=/, "状态：")));
     if (p.叠放 !== undefined) title.appendChild(T.el("span", "badge", "叠放 " + p.叠放));
@@ -319,11 +404,14 @@
     var 分支数 = 分支列表(p).length;
     if (分支数) meta.appendChild(T.el("span", "badge", "分支 " + 分支数));
     main.appendChild(meta); row.appendChild(main);
+    /* 工具：隐藏 / 显示（眼睛）、复制、移出。隐藏着的行上「显示」按钮常亮，不然找不到怎么放回来 */
     var tools = T.el("div", "step__tools");
-    [["duplicate", "复制一份放在后面", false, function () { 复制页(fi, pi); }], ["trash", "从流程移出（不删页面文件）", true, function () { 移出(fi, pi); }]].forEach(function (x) {
-      var b = T.el("button", "step__tool" + (x[2] ? " step__tool--danger" : "")); b.type = "button"; b.innerHTML = 图标(x[0], 14); b.title = x[1]; b.setAttribute("aria-label", x[1]); b.draggable = false;
+    [[hid ? "eye" : "eyeOff", hid ? "显示：把这一步放回画布（去掉清单里行首的注释）" : "隐藏：画布上不显示这一步（清单里注释掉这一行，随时可以再显示）", false, "toggle", function () { 切换隐藏(fi, pi); }],
+      ["duplicate", "复制一份放在后面", false, "", function () { 复制页(fi, pi); }],
+      ["trash", hid ? "从流程里删掉这一行（不删页面文件）" : "从流程移出（不删页面文件）", true, "", function () { 移出(fi, pi); }]].forEach(function (x) {
+      var b = T.el("button", "step__tool" + (x[2] ? " step__tool--danger" : "") + (x[3] ? " step__tool--" + x[3] : "")); b.type = "button"; b.innerHTML = 图标(x[0], 14); b.title = x[1]; b.setAttribute("aria-label", x[1]); b.draggable = false;
       b.onmousedown = function (e) { e.stopPropagation(); };
-      b.onclick = function (e) { e.stopPropagation(); x[3](); };
+      b.onclick = function (e) { e.stopPropagation(); x[4](); };
       tools.appendChild(b);
     });
     row.appendChild(tools); item.appendChild(row);
@@ -352,32 +440,46 @@
     });
     return item;
   }
+  /* 步骤下面的连接条：箭头文字、插入按钮、分支小标签。画布上看不到隐藏的步骤——
+     隐藏的步骤自己那条线不画（整条变灰）；它前面一步的线越过它连到下一张可见的页面；
+     后面没有可见的步骤了，画布上的流程就在那一步结束 */
   function 连接条(fi, p, pi, pages) {
-    var last = pi === pages.length - 1;
-    var box = T.el("div", "step-after" + (last ? " step-after--end" : ""));
-    if (last) {
-      var end = T.el("span", "step-after__end"); end.innerHTML = 图标("check", 12) + "流程结束（下一步可加在这里）";
+    var hid = 隐藏(p), last = pi === pages.length - 1, k, nextVis = -1;
+    for (k = pi + 1; k < pages.length; k++) if (!隐藏(pages[k])) { nextVis = k; break; }
+    var 画布到此 = !hid && nextVis < 0;          /* 画布上这一步是最后一张可见的 */
+    var box = T.el("div", "step-after" + ((last || 画布到此) ? " step-after--end" : "") + (hid ? " is-hidden" : ""));
+    if (last || 画布到此) {
+      var end = T.el("span", "step-after__end"); end.innerHTML = 图标("check", 12) + "<span></span>";
+      end.querySelector("span").textContent = 画布到此 && !last ? "画布上的流程到这里结束（后面的步骤隐藏着）" : "流程结束（下一步可加在这里）";
       box.appendChild(end);
     } else {
       var btn = T.el("button", "step-after__btn" + (p.箭头 ? "" : " is-empty")); btn.type = "button";
       btn.title = p.箭头 ? "连线文字：" + p.箭头 + "（点一下修改）" : "点一下写连线文字（不写就不连线，下一页另起一行）";
+      if (hid) btn.title = "连线文字：" + (p.箭头 || "（还没写）") + "（这一步隐藏时这条线不画；点一下修改）";
       btn.innerHTML = 图标("arrowRight", 12) + "<span></span>";
       btn.querySelector("span").textContent = p.箭头 || "写连线文字";
       if (p.箭头文字色) btn.style.color = p.箭头文字色;
       btn.onclick = function (e) { e.stopPropagation(); selectPage(fi, pi, "fArrow"); };
       box.appendChild(btn);
+      if (!hid && nextVis > pi + 1) {
+        var skip = T.el("span", "step-after__skip");
+        skip.textContent = p.箭头 ? "跳过隐藏的步骤，连到「" + 页面显示名(pages[nextVis]) + "」" : "后面 " + (nextVis - pi - 1) + " 步隐藏着";
+        skip.title = "画布上没有隐藏的步骤：" + (p.箭头 ? "这一步的连线直接连到下一张可见的页面「" + 页面显示名(pages[nextVis]) + "」" : "写了连线文字，就连到下一张可见的页面「" + 页面显示名(pages[nextVis]) + "」");
+        box.appendChild(skip);
+      }
     }
     var plus = T.el("button", "step-after__plus"); plus.type = "button"; plus.innerHTML = 图标("plus", 12); plus.title = "在这一步后面插入页面"; plus.setAttribute("aria-label", "在这一步后面插入页面");
     plus.onclick = function (e) { e.stopPropagation(); 插入页面对话框(fi, pi + 1); };
     box.appendChild(plus);
     分支列表(p).forEach(function (b) {
-      var pill = T.el("button", "step-branch" + (b.到 ? "" : " step-branch--warn")); pill.type = "button";
-      var 名 = 分支名(b);
+      var 目标藏 = !!b.到 && 目标已隐藏(b.到, fi);
+      var pill = T.el("button", "step-branch" + (!b.到 || 目标藏 ? " step-branch--warn" : "")); pill.type = "button";
+      var 名 = 分支名(b, fi);
       pill.innerHTML = 图标("fork", 11) + "<b></b>" + (名 ? "<span></span>" : "");
       pill.querySelector("b").textContent = (b.文字 || "分支") + (名 ? " → " : "");
-      if (名) pill.querySelector("span").textContent = 名;
+      if (名) pill.querySelector("span").textContent = 名 + (目标藏 ? "（已隐藏）" : "");
       if (!b.到) { pill.querySelector("b").textContent = "未选去向"; }
-      pill.title = "分支：点一下修改去向";
+      pill.title = !b.到 ? "分支还没选去向：点一下修改" : 目标藏 ? "分支指向的「" + 名 + "」已隐藏：隐藏期间这条线不画（点一下修改去向）" : "分支：点一下修改去向";
       pill.onclick = function (e) { e.stopPropagation(); selectPage(fi, pi, "branchList"); };
       box.appendChild(pill);
     });
@@ -397,8 +499,8 @@
       $("flowHint").innerHTML = "";
       return;
     }
-    var pages = frame.页面 || [], rows = 0;
-    $("flowSummary").textContent = "「" + (frame.名称 || "未命名流程") + "」共 " + pages.length + " 步" + (pages.length ? " · 从上到下就是操作顺序" : "");
+    var pages = frame.页面 || [], rows = 0, 藏 = 某框隐藏数(activeFrame);
+    $("flowSummary").textContent = "「" + (frame.名称 || "未命名流程") + "」共 " + pages.length + " 步" + (藏 ? "（其中 " + 藏 + " 步隐藏，画布上不显示）" : "") + (pages.length ? " · 从上到下就是操作顺序" : "");
     if (!pages.length) {
       var e = T.el("div", "mf-empty mf-empty--small");
       e.innerHTML = "<b>这条流程还没有步骤</b><p>点左边页面库里的任意页面，或者点下面的「添加步骤」挑一个加进来。</p>";
@@ -412,7 +514,7 @@
         host.appendChild(item);
       });
     }
-    $("flowHint").innerHTML = 图标("info", 13) + "<span>提示：按住步骤左边的小点「⠿」拖动可以换顺序；按住页面库里的页面直接拖进列表，会在松手的位置插入。</span>";
+    $("flowHint").innerHTML = 图标("info", 13) + "<span>提示：按住步骤左边的小点「⠿」拖动可以换顺序；按住页面库里的页面直接拖进列表，会在松手的位置插入；步骤右边的眼睛按钮可以隐藏 / 显示这一步（隐藏 = 清单里注释掉这一行，画布上不显示）。</span>";
     var addBtn = $("btnAddStep"); addBtn.textContent = pages.length ? "＋ 添加步骤" : "＋ 添加第一步";
   }
   function 绑定末尾放置() {
@@ -480,13 +582,40 @@
     var pages = 清单.流程框[fi].页面 || [], src = pages[pi]; if (!src) return;
     remember(true);
     var copy = 发身份(clone(src)); delete copy.叠放; delete copy.列;
+    设隐藏(copy, 隐藏(src));                       /* 复制一份隐藏的，副本也先隐藏着（画布不因为复制而多出一页） */
     pages.splice(pi + 1, 0, copy); sel = { frame: fi, page: pi + 1 };
     已改(true); say("已复制一份「" + 页面显示名(copy) + "」放在后面（保存后生效）");
   }
+  /* 隐藏 / 显示这一步：隐藏 = 清单里把这一行注释掉。可逆、保存前不落盘，所以不用确认；
+     有分支 / 对齐指着它时提醒一句（隐藏期间那几条线不画，右侧流程检查里也列着） */
+  function 切换隐藏(fi, pi) {
+    var p = (清单.流程框[fi].页面 || [])[pi]; if (!p) return;
+    remember(true);
+    var on = !隐藏(p), 名 = 页面显示名(p);
+    设隐藏(p, on);
+    已改(true);
+    if (on) {
+      var n = 指向这一步的连线数(fi, pi);
+      say("已隐藏「" + 名 + "」（保存后生效）：画布上不显示这一步，清单里注释掉这一行；想放回来点眼睛按钮");
+      if (n) T.提示("有 " + n + " 处分支 / 对齐指向「" + 名 + "」：隐藏期间这几条线不画（右侧流程检查里有说明）", "warn");
+    } else say("已显示「" + 名 + "」（保存后生效）：回到画布");
+  }
   function 移出(fi, pi) {
     var p = (清单.流程框[fi].页面 || [])[pi]; if (!p) return;
-    T.确认("把「" + 页面显示名(p) + "」移出这条流程？", "只是从流程里拿掉这一步，页面文件不会被删除；之后还可以从左边页面库再加回来。", "移出流程", true)
+    var hid = 隐藏(p);
+    T.确认("把「" + 页面显示名(p) + "」移出这条流程？", hid ? "这一步现在是隐藏的：移出后清单里那一行注释会一起去掉，页面文件不会被删除；之后还可以从左边页面库再加回来。"
+      : "只是从流程里拿掉这一步，页面文件不会被删除；之后还可以从左边页面库再加回来。", "移出流程", true)
       .then(function (ok) { if (!ok) return; remember(true); 清单.流程框[fi].页面.splice(pi, 1); if (sel && sel.frame === fi) sel = null; 已改(true); say("已移出（保存后生效）"); });
+  }
+  /* 当前流程往上 / 往下挪一位：画布上虚线框从上到下的顺序跟着变（保存时整段流程框按新顺序写回） */
+  function 移动流程(delta) {
+    var fs = 清单.流程框, j = activeFrame + delta;
+    if (j < 0 || j >= fs.length) return;
+    remember(true);
+    fs.splice(j, 0, fs.splice(activeFrame, 1)[0]);
+    activeFrame = j; if (sel) sel.frame = j;
+    已改(true);
+    say("已把流程「" + (帧().名称 || "未命名") + "」" + (delta < 0 ? "往上" : "往下") + "挪了一位（保存后生效）");
   }
   function 新建流程对话框() {
     return T.输入("新建一条流程", "一条流程就是一整条操作路径，例如「报销申请」「成员审批」。", {
@@ -495,7 +624,7 @@
     }, "创建流程").then(function (name) {
       if (name === null) return false;
       remember(true);
-      清单.流程框.push({ 名称: name.trim(), 页面: [] });
+      清单.流程框.push(发身份({ 名称: name.trim(), 页面: [] }));
       activeFrame = 清单.流程框.length - 1; sel = null;
       已改(true); say("已新建流程「" + name.trim() + "」，现在可以从左边页面库加页面了（保存后生效）");
       return true;
@@ -679,7 +808,7 @@
   function renderPlace() {
     var host = $("fPlace"); host.innerHTML = "";
     var p = 当前页(); if (!p || !sel) return;
-    var mode = 摆放方式(sel.frame, sel.page), first = sel.page === 0;
+    var mode = 摆放方式(sel.frame, sel.page), first = 摆放依据(sel.frame, p)[0] === p;
     [["inline", "接在上一页右边"], ["newline", "另起一行"], ["stack", "和上一页叠放"]].forEach(function (o) {
       var b = T.el("button", "seg__btn" + (mode === o[0] ? " active" : "")); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", mode === o[0] ? "true" : "false");
       b.textContent = o[1];
@@ -689,19 +818,21 @@
     });
     $("placeHelp").textContent = mode === "stack" ? "这一页叠在上一页下面、在同一列，适合放分支的几个结果；流程列表里它仍是下一步。" : mode === "newline" ? "这一页从画布的新一行开始；流程列表里的先后不变。" : "默认摆法：这一页接在上一页的右边。";
   }
+  /* 「上一页」= 画布上它前面那张可见的页面（隐藏的不算）；给隐藏的步骤设摆法时按整份清单算 */
   function 设摆放方式(mode) {
-    var p = 当前页(), fi = sel.frame, pi = sel.page; if (!p || pi === 0) return;
-    var prev = 清单.流程框[fi].页面[pi - 1];
+    var p = 当前页(), fi = sel.frame; if (!p) return;
+    var list = 摆放依据(fi, p), i = list.indexOf(p), prev = list[i - 1];
+    if (!prev) return;
     remember(true);
-    if (mode === "newline") { var c1 = 单元(清单.流程框[fi]); p.行 = c1[pi - 1].row + 1; delete p.叠放; delete p.列; }
+    if (mode === "newline") { var c1 = 单元(list); p.行 = c1[i - 1].row + 1; delete p.叠放; delete p.列; }
     else if (mode === "stack") {
-      var c2 = 单元(清单.流程框[fi]), pr = c2[pi - 1].row;
+      var c2 = 单元(list), pr = c2[i - 1].row;
       p.叠放 = (prev.叠放 !== undefined ? Number(prev.叠放) : 0) + 1;
       if (prev.列 !== undefined) p.列 = prev.列; else delete p.列;
       if (pr === 0) delete p.行; else p.行 = pr;
     } else {
       delete p.叠放; delete p.列;
-      if (p.行 !== undefined) { var c3 = 单元(清单.流程框[fi]); if (pi < 1 || c3[pi].row === c3[pi - 1].row) delete p.行; }
+      if (p.行 !== undefined) { var c3 = 单元(list); if (c3[i].row === c3[i - 1].row) delete p.行; }
     }
     已改(true); say(mode === "newline" ? "这一页在画布上会另起一行（保存后生效）" : mode === "stack" ? "这一页在画布上会叠在上一页下面（保存后生效）" : "这一页在画布上会接在上一页右边（保存后生效）");
   }
@@ -713,20 +844,27 @@
     $("flowEditor").hidden = !!p;
     if (frame) {
       $("noFlowGuide").hidden = true; $("flowFields").hidden = false; $("btnDeleteFrame").disabled = false;
+      $("btnFrameUp").disabled = activeFrame === 0;
+      $("btnFrameDown").disabled = activeFrame >= 清单.流程框.length - 1;
       $("frameName").value = frame.名称 || ""; $("frameNote").value = frame.标题附注 || "";
       用色板($("frameColor"), 颜色表, function () { var f = 帧(); return f ? (f.标题色 || "") : ""; }, function (c) { var f = 帧(); if (!f) return; if (c) f.标题色 = c; else delete f.标题色; });
       $("fieldFrameNoteColor").hidden = !frame.标题附注;
       if (frame.标题附注) 用色板($("frameNoteColor"), 颜色表, function () { var f = 帧(); return f ? (f.标题附注色 || "") : ""; }, function (c) { var f = 帧(); if (!f) return; if (c) f.标题附注色 = c; else delete f.标题附注色; });
     } else {
       $("noFlowGuide").hidden = false; $("flowFields").hidden = true; $("btnDeleteFrame").disabled = true;
+      $("btnFrameUp").disabled = true; $("btnFrameDown").disabled = true;
     }
     $("canvasTitle").value = 清单.标题 || "";
     $("canvasExportName").value = 清单.导出文件名 || "";
+    /* 选中的是隐藏的步骤：面板顶上说明一句，按钮变成「显示」 */
+    $("hiddenNote").hidden = !(p && 隐藏(p));
+    $("btnToggleHidden").textContent = p && 隐藏(p) ? "显示" : "隐藏";
+    $("btnToggleHidden").title = p && 隐藏(p) ? "显示：把这一步放回画布（去掉清单里行首的注释）" : "隐藏：画布上不显示这一步（清单里注释掉这一行）";
     if (p) {
       var th = $("selThumb"), src = 缩略图地址(p.文件);
       th.style.backgroundImage = src ? "url('" + src + "')" : ""; th.classList.toggle("is-empty", !src); th.innerHTML = src ? "" : 图标("page", 22);
       $("selectedPageName").textContent = 页面显示名(p);
-      $("selectedPagePath").textContent = "第 " + (sel.page + 1) + " 步 · 流程「" + (frame.名称 || "未命名") + "」 · " + T.文件基名(p.文件);
+      $("selectedPagePath").textContent = "第 " + (sel.page + 1) + " 步" + (隐藏(p) ? "（已隐藏）" : "") + " · 流程「" + (frame.名称 || "未命名") + "」 · " + T.文件基名(p.文件);
       $("fName").value = p.名称 || "";
       $("fArrow").value = p.箭头 || "";
       var base = String(p.文件 || "").split("?")[0];
@@ -775,35 +913,50 @@
     updateState();
   }
 
-  /* ---------- 校验 ---------- */
-  function lint() {
-    var errs = [], api = window.画布目标;
-    function ok(to, fi) { return api ? api.可解析(清单, to, fi) : true; }
+  /* ---------- 校验 ----------
+     错误拦保存和预览；提醒不拦（「指向隐藏的步骤」这类：隐藏期间那条线不画，画布本来就这么处理，显示出来就恢复）。
+     目标按画布真正看得到的那份清单解析；隐藏的步骤不上画布，它自己的分支 / 对齐先不查 */
+  function 体检() {
+    var errs = [], warns = [], api = window.画布目标, 可见 = 可见清单();
+    function ok(to, fi) { return api ? api.可解析(可见, to, fi) : true; }
     清单.流程框.forEach(function (f, fi) {
       if (!f.名称) errs.push({ at: { frame: fi, page: -1 }, text: "第 " + (fi + 1) + " 条流程还没有名字" });
       (f.页面 || []).forEach(function (p, pi) {
         var at = "流程「" + (f.名称 || fi + 1) + "」第 " + (pi + 1) + " 步";
+        if (隐藏(p)) return;
         if (!p.文件) errs.push({ at: { frame: fi, page: pi }, text: at + "没有指定页面" });
         if (p.名称 && T.名称非法(p.名称)) errs.push({ at: { frame: fi, page: pi }, text: at + "的名字里有尖括号，请换成普通文字" });
         if (p.箭头 && T.名称非法(p.箭头)) errs.push({ at: { frame: fi, page: pi }, text: at + "的连线文字里有尖括号" });
         分支列表(p).forEach(function (b) {
           if (b === null || typeof b !== "object") { errs.push({ at: { frame: fi, page: pi }, text: at + "有一条分支写法不对（要写 到: 目标）" }); return; }
           if (b.到 === undefined || b.到 === "") errs.push({ at: { frame: fi, page: pi }, text: at + "有一条分支还没选去向" });
-          else if (!ok(b.到, fi)) errs.push({ at: { frame: fi, page: pi }, text: at + "的分支找不到目标页面：" + b.到 });
+          else if (!ok(b.到, fi)) {
+            if (目标已隐藏(b.到, fi)) warns.push({ at: { frame: fi, page: pi }, text: at + "的分支指向「" + 分支名(b, fi) + "」：这一步已隐藏，隐藏期间这条线不画（显示它就恢复）" });
+            else errs.push({ at: { frame: fi, page: pi }, text: at + "的分支找不到目标页面：" + b.到 });
+          }
         });
-        if (p.锚 !== undefined && p.锚 !== "" && !ok(p.锚, fi)) errs.push({ at: { frame: fi, page: pi }, text: at + "的「上下对齐」目标找不到：" + p.锚 });
+        if (p.锚 !== undefined && p.锚 !== "" && !ok(p.锚, fi)) {
+          if (目标已隐藏(p.锚, fi)) warns.push({ at: { frame: fi, page: pi }, text: at + "的「上下对齐」对着「" + 分支名({ 到: p.锚 }, fi) + "」：这一步已隐藏，隐藏期间不对齐（显示它就恢复）" });
+          else errs.push({ at: { frame: fi, page: pi }, text: at + "的「上下对齐」目标找不到：" + p.锚 });
+        }
       });
     });
-    return errs;
+    return { 错误: errs, 提醒: warns };
   }
+  function lint() { return 体检().错误; }
   function showLint() {
-    var errs = lint(), host = $("lint"); host.innerHTML = "";
-    if (!errs.length) { var ok = T.el("div", "ok"); ok.innerHTML = 图标("check", 13) + "<span>流程没有问题，可以放心保存</span>"; host.appendChild(ok); return errs; }
-    errs.slice(0, 6).forEach(function (e) {
-      var d = T.el("div", "err"); d.appendChild(T.el("span", "", "• " + e.text));
+    var r = 体检(), errs = r.错误, host = $("lint"); host.innerHTML = "";
+    function 一条(cls, e) {
+      var d = T.el("div", cls); d.appendChild(T.el("span", "", "• " + e.text));
       if (e.at && e.at.page >= 0) { var go = T.el("button", "text-btn"); go.type = "button"; go.textContent = "去看看"; go.onclick = function () { selectPage(e.at.frame, e.at.page); }; d.appendChild(go); }
       host.appendChild(d);
-    });
+    }
+    r.提醒.slice(0, 6).forEach(function (e) { 一条("warn", e); });
+    if (!errs.length) {
+      var ok = T.el("div", "ok"); ok.innerHTML = 图标("check", 13) + "<span>" + (r.提醒.length ? "可以保存；上面的提醒不拦保存" : "流程没有问题，可以放心保存") + "</span>";
+      host.appendChild(ok); return errs;
+    }
+    errs.slice(0, 6).forEach(function (e) { 一条("err", e); });
     if (errs.length > 6) host.appendChild(T.el("div", "err", "还有 " + (errs.length - 6) + " 处，保存前会逐条提示"));
     return errs;
   }
@@ -818,7 +971,7 @@
   }
   function serialize() {
     var body = 清单.流程框.map(function (f) {
-      var lines = (f.页面 || []).map(function (p) { var keys = Object.keys(p); return "        { " + keys.map(function (k) { return k + ": " + val(p[k]); }).join(", ") + " },"; }).join("\n");
+      var lines = (f.页面 || []).map(function (p) { var keys = Object.keys(p); return (隐藏(p) ? "        // " : "        ") + "{ " + keys.map(function (k) { return k + ": " + val(p[k]); }).join(", ") + " },"; }).join("\n");
       var extra = ["标题色", "标题附注", "标题附注色"].filter(function (k) { return f[k] !== undefined; }).map(function (k) { return "      " + k + ": " + val(f[k]) + ",\n"; }).join("");
       return "    {\n      名称: " + val(f.名称) + ",\n" + extra + "      页面: [\n" + lines + "\n      ],\n    },";
     }).join("\n");
@@ -837,7 +990,7 @@
     var fr = $("preview"), w = fr.contentWindow;
     if (!w || !w.画布引擎 || !w.画布引擎.buildCanvas) { setLoading(true, "等待画布就绪"); return false; }
     try {
-      w.画布清单 = clone(清单); w.画布引擎.manifest = w.画布清单; w.画布引擎.buildCanvas(w.画布清单);
+      w.画布清单 = 可见清单(); w.画布引擎.manifest = w.画布清单; w.画布引擎.buildCanvas(w.画布清单);
       previewReady = true; previewStale = false; setLoading(false);
       $("previewBadge").textContent = "已显示最新修改"; $("previewBadge").className = "preview-badge";
       return true;
@@ -885,7 +1038,7 @@
       if (!res) return;
       if (!res.ok) { say("保存失败：" + res.错误, true); T.提示("保存失败：" + res.错误, "err"); return; }
       hasChanges = false;
-      原文 = 当前文本(); 原清单 = clone(清单); 标记整份(清单); 标记整份(原清单);
+      原文 = 当前文本(); 原清单 = clone(清单); 标记整份(清单); 标记整份(原清单, 清单);
       undoStack = []; redoStack = []; updateState();
       状态缓存 = {};   /* 保存后页面文件可能已在别处（拼页面）更新过，状态列表重新读 */
       say("已保存到 页面清单.js"); T.提示("清单已保存", "ok");
@@ -901,6 +1054,11 @@
   function 下载() {
     if (!校验通过("下载")) return;
     原文就绪.then(function (raw) { if (raw && !原文) 原文 = raw; }).then(function () {
+      if (!原文) {
+        /* 读不到原文（直接双击打开没有本地服务）：只能按现在的清单重新生成一份，原文里的注释都不在里面——
+           隐藏的步骤就是记在注释里的，这里说清楚，免得拿这份文件覆盖回去把隐藏的步骤弄丢了 */
+        T.提示("读不到清单原文（要用启动器打开才有本地服务）：下载的是重新生成的清单，原文里的注释不在里面，包括隐藏的步骤", "warn");
+      }
       try {
         var blob = new Blob([当前文本()], { type: "text/javascript;charset=utf-8" });
         var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "页面清单.js"; a.click();
@@ -955,11 +1113,14 @@
   $("btnUp").onclick = function () { if (sel) 移动(sel.frame, sel.page, -1); };
   $("btnDown").onclick = function () { if (sel) 移动(sel.frame, sel.page, 1); };
   $("btnDup").onclick = function () { if (sel) 复制页(sel.frame, sel.page); };
+  $("btnToggleHidden").onclick = function () { if (sel) 切换隐藏(sel.frame, sel.page); };
   $("btnDelete").onclick = function () { if (sel) 移出(sel.frame, sel.page); };
   $("pageSearch").oninput = renderLibrary;
   $("btnAddFrame").onclick = 新建流程对话框;
   $("btnAddStep").onclick = function () { if (!帧()) { 新建流程对话框(); return; } 插入页面对话框(activeFrame, (帧().页面 || []).length); };
   $("btnCanvasSettings").onclick = function () { sel = null; renderList(); fillForm(); var el = $("frameName"); if (el) { el.focus(); if (el.select) el.select(); } };
+  $("btnFrameUp").onclick = function () { 移动流程(-1); };
+  $("btnFrameDown").onclick = function () { 移动流程(1); };
   $("btnDeleteFrame").onclick = function () {
     var f = 帧(); if (!f) return;
     T.确认("删除流程「" + (f.名称 || "未命名") + "」？", "里面的 " + (f.页面 || []).length + " 个步骤只是从画布上拿掉，页面文件不会被删除。", "删除流程", true).then(function (ok) {
@@ -980,7 +1141,7 @@
   $("btnRedo").onclick = function () { 历史恢复(redoStack, undoStack); };
   $("btnPreviewToggle").onclick = function () { setPreview(!previewOn); };
   $("btnHelp").onclick = function () {
-    T.对话框({ 标题: "拼清单怎么用", 内容: '<ol class="steps"><li><b>加步骤</b>：点左边页面库里的页面，或者把它拖进中间的步骤列表。</li><li><b>排先后</b>：按住步骤左边的小点「⠿」拖动；也可以选中步骤后在右边点上移 / 下移。</li><li><b>写连线</b>：点步骤之间的箭头文字，在右边写「连线上写的字」，还可以加分支。</li><li><b>保存</b>：点右上角「保存清单」，修改才会写进文件。</li></ol><p class="wb-dialog__note">小提示：Ctrl+Z 撤销，Ctrl+Shift+Z 重做；下拉里写着「中文说明 · 原始名」，原始名就是文件里的真实写法。</p>', 确定文字: "知道了" });
+    T.对话框({ 标题: "拼清单怎么用", 内容: '<ol class="steps"><li><b>加步骤</b>：点左边页面库里的页面，或者把它拖进中间的步骤列表。</li><li><b>排先后</b>：按住步骤左边的小点「⠿」拖动；也可以选中步骤后在右边点上移 / 下移。</li><li><b>写连线</b>：点步骤之间的箭头文字，在右边写「连线上写的字」，还可以加分支。</li><li><b>隐藏 / 显示</b>：点步骤右边的眼睛按钮。隐藏后画布上看不到这一步（清单里注释掉这一行），列表里变灰留着，随时点眼睛放回来。</li><li><b>调流程顺序</b>：点「流程与画布设置」，右上移 / 下移，画布上的虚线框跟着换位置。</li><li><b>保存</b>：点右上角「保存清单」，修改才会写进文件。</li></ol><p class="wb-dialog__note">小提示：Ctrl+Z 撤销，Ctrl+Shift+Z 重做；下拉里写着「中文说明 · 原始名」，原始名就是文件里的真实写法。</p>', 确定文字: "知道了" });
   };
   $("btnSave").onclick = 保存;
   $("btnDownload").onclick = 下载;
@@ -1010,8 +1171,20 @@
   ["fFile", "fScene", "fAnnot", "fAnchor"].forEach(function (id) { T.美化下拉($(id)); });
   var 预览偏好 = T.记住("mf-preview");
   setPreview(预览偏好 === null ? window.innerWidth >= 1360 : 预览偏好 === "1");
-  renderLibrary(); renderList(); fillForm(); showLint(); updateState();
-  刷新页面库();
-  say(清单.流程框.length ? "清单已读取：点左侧页面加步骤，或按住步骤拖动调整顺序" : "清单已读取：先点「新建流程」开始");
-  setTimeout(function () { loadAndPreview(false); }, 0);
+  /* 有本地服务：等原文到了、把注释掉的条目补进清单再画第一屏（隐藏的步骤要读原文才看得见）。
+     原文读不到就当没有隐藏的步骤，照常启动 */
+  if (有服务) 原文就绪.then(function (raw) { 原文 = raw || ""; 载入隐藏步骤(); 启动(); });
+  else 启动();
+
+  function 启动() {
+    if (已启动) return;
+    已启动 = true;
+    var 藏 = 0;
+    清单.流程框.forEach(function (f, fi) { 藏 += 某框隐藏数(fi); });
+    renderLibrary(); renderList(); fillForm(); showLint(); updateState();
+    刷新页面库();
+    say(清单.流程框.length ? "清单已读取：点左侧页面加步骤，或按住步骤拖动调整顺序" + (藏 ? "（有 " + 藏 + " 步隐藏着，画布上不显示）" : "") : "清单已读取：先点「新建流程」开始");
+    markPreviewStale();
+    setTimeout(function () { loadAndPreview(false); }, 0);
+  }
 })();

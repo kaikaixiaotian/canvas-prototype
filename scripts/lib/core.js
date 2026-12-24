@@ -1,5 +1,5 @@
 /* 同步索引（sync-core.js）、体检规则（lint-rules.js）、线上同步、快照计划、HTML 规则共用的代码：
-   扫描项目、解析页面、算指纹、读页面清单、解析令牌和路由。只用 Node 内置模块和模板里的 资源/JS对象.js。
+   扫描项目、解析页面、算指纹、读页面清单、解析令牌和路由。只用 Node 内置模块和模板里的 资源/JS对象.js、资源/清单写回.js。
    约定：凡「相对路径」都指相对项目根、正斜杠分隔（如 原型/X.html）。
    2.3.0 起放在 scripts/lib/（之前在 scripts/legacy/lib/，行为不变；读 页面清单.js 不再起 node --check，见 checkManifestSyntax）。 */
 "use strict";
@@ -454,15 +454,38 @@ function checkManifestSyntax(root) {
   return got.ok ? null : got.错误;
 }
 
-/* 清单核对：缺文件 + 清单外页面。scan 是 scanProject 的结果 */
+/* 页面清单.js 里注释掉的页面条目指向的文件——拼清单里「隐藏」的步骤（2.3.6）。判定和写回器是同一份代码
+   （模板 资源/清单写回.js 的 隐藏条目）：独占一行的行注释、包住条目的块注释都算。清单读不出来就当没有 */
+function hiddenManifestRefs(root) {
+  const src = readText(path.join(root, "页面清单.js"));
+  if (src === null) return [];
+  let list;
+  try {
+    list = require("../../assets/template/资源/清单写回.js").隐藏条目(src);
+  } catch (err) {
+    return [];
+  }
+  const out = [];
+  for (const h of list) {
+    const ref = cleanRef(String((h.页 && h.页.文件) || ""), "");
+    if (ref) out.push(ref);
+  }
+  return out;
+}
+
+/* 清单核对：缺文件 + 清单外页面 + 隐藏的原型页。scan 是 scanProject 的结果。
+   只在注释里出现的页面算「隐藏」（用户有意不上画布，单独列、不当成清单外的页去补登记）；
+   可见的条目也引用了它的，就是正常页面 */
 function checkManifest(root, scan, refs) {
   const seen = new Set(refs.map((r) => r.路径));
+  const hidden = new Set(hiddenManifestRefs(root));
   const 缺文件 = refs.filter((r) => !fs.existsSync(path.join(root, r.路径)));
-  const 在清单外 = (list) => list.filter((p) => !seen.has(p.文件)).map((p) => p.文件);
+  const 在清单外 = (list) => list.filter((p) => !seen.has(p.文件) && !hidden.has(p.文件)).map((p) => p.文件);
   return {
     缺文件,
     清单外原型: 在清单外(scan.pages),
     清单外标注: 在清单外(scan.annotations),
+    隐藏原型: scan.pages.filter((p) => !seen.has(p.文件) && hidden.has(p.文件)).map((p) => p.文件),
   };
 }
 
@@ -596,6 +619,7 @@ module.exports = {
   pageFingerprint,
   read实测尺寸,
   extractManifestRefs,
+  hiddenManifestRefs,
   checkManifestSyntax,
   checkManifest,
   normalizeColor,

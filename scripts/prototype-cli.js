@@ -23,7 +23,9 @@
    约定：清单改动一律走项目里的 资源/清单写回.js（保注释 / 保格式 / 一行一页）；
         new-page 写一页套件占位页（原型/<页面名>.html），原子写，并自动登记清单 + 同步页面索引；报错退出码 1。
         流程框（2.2）：--frame 写的框不存在就自动建；--new-frame 要求必须不存在；不写框名时，项目里只有一个流程框就放进去，
-        没有框或有多个框就报错——不再悄悄给每一页各建一个框。 */
+        没有框或有多个框就报错——不再悄悄给每一页各建一个框。
+   隐藏的步骤（2.3.6）：页面清单.js 里注释掉的页面条目（拼清单里点眼睛隐藏的，或手工注释掉的）CLI 看不见也删不着——
+        建页 / 挪页 / 改页不动那几行注释；框里只剩隐藏的步骤时框留着（不当成空框删掉）；--delete-file 算上隐藏的卡。 */
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -103,15 +105,31 @@ function readManifest(root) {
   if (!sb.window.画布清单 || !Array.isArray(sb.window.画布清单.流程框)) throw new Error("页面清单.js 缺 window.画布清单.流程框");
   return { raw, manifest: sb.window.画布清单 };
 }
+/* 页面清单.js 里注释掉的页面条目——拼清单里点眼睛隐藏的步骤，或手工注释掉的（2.3.6）。
+   读清单只看得见可见的条目，删页 / 挪页判断「框空了没有」「文件还有没有卡在用」时要另外算上它们；
+   判定和写回器是同一份代码（项目里的 资源/清单写回.js 的 隐藏条目），旧项目的写回器没有这个函数就当没有 */
+function hiddenSteps(writer, raw) {
+  if (!writer || typeof writer.隐藏条目 !== "function") return [];
+  try {
+    return writer.隐藏条目(raw).map((h) => ({ 框: h.框, 页: h.页 }));
+  } catch (err) {
+    return [];
+  }
+}
+/* 这个流程框里隐藏的步骤有几条：按框在清单里的下标对（调用方只在判断的那一刻删框，下标这时还没乱） */
+function hiddenInFrame(neu, hidden, frame) {
+  return hidden.filter((h) => neu.流程框[h.框] === frame).length;
+}
 function mutateManifest(root, mutate) {
   const writer = loadWriter(root);
   const { raw, manifest } = readManifest(root);
   const neu = JSON.parse(JSON.stringify(manifest));
+  const hidden = hiddenSteps(writer, raw);
   neu.流程框.forEach((f, fi) => {
     writer.标记来源(f, "f" + fi);
     (f.页面 || []).forEach((p, pi) => writer.标记来源(p, "f" + fi + ":p" + pi));
   });
-  const note = mutate(neu, writer);
+  const note = mutate(neu, writer, hidden);
   const r = writer.写回(raw, manifest, neu);
   if (!r.ok) throw new Error(r.错误);
   const file = path.join(root, "页面清单.js");
@@ -478,30 +496,40 @@ function commandRemovePage(argv) {
   const root = requireProject(pos[0]);
   const key = flags.page;
   if (!key) throw new Error("缺 --page 页面名称");
-  const out = mutateManifest(root, (neu) => {
+  const out = mutateManifest(root, (neu, writer, hidden) => {
     const hit = locatePage(neu, key);
     const file = String(hit.p.文件 || "").split("?")[0];
     let 删文件 = false;
     if (flags["delete-file"]) {
-      /* 同一个页面文件可能还挂着别的卡（状态卡 ?scene=…）：还有卡在用就不删 */
-      const stillUsed = [];
+      /* 同一个页面文件可能还挂着别的卡（状态卡 ?scene=…）：还有卡在用就不删；隐藏的步骤（清单里注释掉的）也是在用 */
+      const stillUsed = [], hiddenUsed = [];
       neu.流程框.forEach((f) => (f.页面 || []).forEach((p) => {
         if (p !== hit.p && String(p.文件 || "").split("?")[0] === file) stillUsed.push(p.名称);
       }));
-      if (stillUsed.length) throw new Error("页面文件还被这些卡引用：" + stillUsed.join("、") + "；先删那些卡，或者去掉 --delete-file 只注销这一张");
+      hidden.forEach((h) => {
+        if (String((h.页 && h.页.文件) || "").split("?")[0] === file) hiddenUsed.push(String((h.页 && h.页.名称) || (h.页 && h.页.文件) || "（没写名称）"));
+      });
+      stillUsed.push.apply(stillUsed, hiddenUsed.map((name) => name + "（隐藏的步骤）"));
+      if (stillUsed.length) throw new Error("页面文件还被这些卡引用：" + stillUsed.join("、") + "；先删那些卡，或者去掉 --delete-file 只注销这一张" +
+        (hiddenUsed.length ? "（隐藏的步骤 CLI 删不了：在拼清单里点「显示」再删，或手工删掉清单里那行注释）" : ""));
       删文件 = true;
     }
     hit.f.页面.splice(hit.pi, 1);
-    /* 框里一页不剩就把空框一起删掉，画布上不留空的虚线框 */
-    if (!hit.f.页面.length) neu.流程框.splice(neu.流程框.indexOf(hit.f), 1);
-    return { 文件: file, 名称: hit.p.名称, 删文件 };
+    /* 框里一页不剩就把空框一起删掉，画布上不留空的虚线框；框里还有隐藏的步骤时框留着，不然连它们一起删了 */
+    let 留下的隐藏 = 0;
+    if (!hit.f.页面.length) {
+      留下的隐藏 = hiddenInFrame(neu, hidden, hit.f);
+      if (!留下的隐藏) neu.流程框.splice(neu.流程框.indexOf(hit.f), 1);
+    }
+    return { 文件: file, 名称: hit.p.名称, 删文件, 留下的隐藏 };
   });
   if (out.note.删文件) {
     const rel = checkFileRel(root, out.note.文件, "原型/", "页面文件");
     fs.rmSync(path.resolve(root, rel.split("?")[0]), { force: true });
   }
   if (!flags["no-sync"]) syncProject(root, false);
-  console.log("已从清单移除页面「" + out.note.名称 + "」" + (out.note.删文件 ? "，并删除文件 " + out.note.文件 : "（页面文件还在，要一起删加 --delete-file）"));
+  console.log("已从清单移除页面「" + out.note.名称 + "」" + (out.note.删文件 ? "，并删除文件 " + out.note.文件 : "（页面文件还在，要一起删加 --delete-file）") +
+    (out.note.留下的隐藏 ? "；流程框里还有 " + out.note.留下的隐藏 + " 步隐藏着（清单里注释掉的条目），流程框留着" : ""));
 }
 
 /* ---------- move-page ---------- */
@@ -513,7 +541,7 @@ function commandMovePage(argv) {
   if (!key) throw new Error("缺 --page 页面名称");
   const how = ["after", "frame", "to-top"].filter((k) => has(flags, k));
   if (how.length !== 1) throw new Error("要写且只写一个：--after <页面名>（放到它后面）、--frame <流程框>（放到该框末尾）或 --to-top（挪到本框最前）");
-  const out = mutateManifest(root, (neu, writer) => {
+  const out = mutateManifest(root, (neu, writer, hidden) => {
     const hit = locatePage(neu, key);
     const page = hit.p;
     let targetFrame = null, after = null, 描述 = "", 新框 = false;
@@ -551,13 +579,18 @@ function commandMovePage(argv) {
     /* 先移除再定位：同框时目标页在自己后面的，下标这时才是对的 */
     const index = after ? targetFrame.页面.indexOf(after.p) + 1 : (sameFrame ? 0 : targetFrame.页面.length);
     targetFrame.页面.splice(index, 0, page);
-    /* 源框里一页不剩就把空框一起删掉 */
-    if (!sameFrame && !hit.f.页面.length) neu.流程框.splice(neu.流程框.indexOf(hit.f), 1);
-    return { 名称: page.名称, 描述, 框: targetFrame.名称, 新框 };
+    /* 源框里一页不剩就把空框一起删掉；还有隐藏的步骤时框留着（同 remove-page） */
+    let 留下的隐藏 = 0;
+    if (!sameFrame && !hit.f.页面.length) {
+      留下的隐藏 = hiddenInFrame(neu, hidden, hit.f);
+      if (!留下的隐藏) neu.流程框.splice(neu.流程框.indexOf(hit.f), 1);
+    }
+    return { 名称: page.名称, 描述, 框: targetFrame.名称, 新框, 留下的隐藏 };
   });
   if (!flags["no-sync"]) syncProject(root, false);
   console.log("已移动页面「" + out.note.名称 + "」：" + out.note.描述 + "（流程框「" + out.note.框 + "」" + (out.note.新框 ? "，新流程框" : "") +
-    "，清单修改 " + out.修改 + " 处）");
+    "，清单修改 " + out.修改 + " 处）" +
+    (out.note.留下的隐藏 ? "；原流程框里还有 " + out.note.留下的隐藏 + " 步隐藏着（清单里注释掉的条目），流程框留着" : ""));
 }
 
 /* ---------- new-annotation ---------- */

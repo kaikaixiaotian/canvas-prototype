@@ -398,8 +398,9 @@ input[type=checkbox]{width:auto;min-height:0}
 
 /* 右侧设置面板 */
 .mf-inspector{overflow:auto;min-width:0;min-height:0;border-left:1px solid var(--border);background:var(--panel);padding:12px 13px 26px;scrollbar-width:thin}
-.mf-actions{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:11px}
+.mf-actions{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:11px}
 .mf-actions .wb-btn{padding:4px 2px;min-height:34px;font-size:12px;gap:4px}
+#hiddenNote{margin-bottom:10px}
 .branch-list{display:flex;flex-direction:column;gap:9px;margin-top:8px}
 .branch-card{padding:10px 10px 11px;border:1px solid var(--border);border-radius:10px;background:var(--raise)}
 .branch-card__head{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;color:var(--ink-2);font-size:12px;font-weight:700}
@@ -410,6 +411,8 @@ input[type=checkbox]{width:auto;min-height:0}
 .color-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:1px 0}
 .place-help{margin:7px 0 0}
 .field-sub{margin-top:12px;padding-top:11px;border-top:1px dashed var(--border)}
+.frame-order{display:flex;gap:6px;margin-bottom:5px}
+.frame-order .wb-btn{flex:1;min-height:32px;font-size:12.5px}
 
 /* ============================================================
    拼页面：左侧内容库 / 中间所见即所得画面 / 右侧属性面板
@@ -656,6 +659,17 @@ input[type=checkbox]{width:auto;min-height:0}
 .step-branch span{color:#7b5aa8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .step-branch--warn{background:var(--danger-weak);border-color:#f3c9cc;color:var(--danger)}
 .step-branch--warn span{color:var(--danger)}
+/* 隐藏的步骤（2.3.6）：清单里注释掉的那一行——画布上没有，列表里变灰留着；「显示」按钮常亮，不然找不到怎么放回来 */
+.step.is-hidden{background:var(--raise);border-style:dashed;box-shadow:none}
+.step.is-hidden:hover{border-color:#9dbcf3;box-shadow:none}
+.step.is-hidden .step__thumb,.step.is-hidden .step__main{opacity:.62}
+.step.is-hidden .step__num{background:var(--border);color:var(--ink-3)}
+.step.is-hidden .step__tools{opacity:.85}
+.step__tool--toggle{color:var(--ink-2)}
+.badge--hidden{background:#e6e9ee;color:#5b6573}
+.step-after.is-hidden .step-after__btn,.step-after.is-hidden .step-branch{opacity:.6}
+/* 前一步的线越过隐藏的步骤连到下一张可见的页面：箭头旁说明一句 */
+.step-after__skip{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .step-add{display:flex;flex-direction:column;align-items:center;gap:6px;max-width:560px;margin:12px auto 0;padding:12px;border:1px dashed var(--border-strong);border-radius:12px;background:rgba(255,255,255,.6);transition:all .12s}
 .step-add span{font-size:11.5px;color:var(--muted)}
 .mf-steps-wrap.is-over-end .step-add{border-color:var(--brand);background:var(--brand-weak);border-style:solid}

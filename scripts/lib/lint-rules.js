@@ -461,6 +461,10 @@ function checkManifest(root, scan, r) {
   for (const f of check.清单外原型) {
     r.hint("清单", f, null, "清单没引用的原型页（画布不显示）");
   }
+  /* 拼清单里隐藏的步骤：用户有意不上画布，说清楚，免得被当成漏登记的页补回清单 */
+  for (const f of check.隐藏原型) {
+    r.hint("清单", f, null, "清单里隐藏的原型页（拼清单里点眼睛隐藏的：那一行注释掉了，画布不显示）——是有意隐藏的，别加回清单；要显示就在拼清单里点「显示」");
+  }
   for (const f of check.清单外标注) {
     r.hint("清单", f, null, "清单没引用的标注页");
   }

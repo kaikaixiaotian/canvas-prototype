@@ -92,10 +92,12 @@
         <div class="sel-thumb" id="selThumb"></div>
         <div class="sel-head__text"><b id="selectedPageName">页面</b><small id="selectedPagePath">—</small></div>
       </div>
+      <div class="callout" id="hiddenNote" hidden>这一步已隐藏：画布上不显示它，保存后清单里会把这一行注释掉。它还留在流程里，点下面的「显示」随时放回画布。</div>
       <div class="mf-actions">
         <button id="btnUp" class="wb-btn" type="button" title="在流程里往前挪一位">上移</button>
         <button id="btnDown" class="wb-btn" type="button" title="在流程里往后挪一位">下移</button>
         <button id="btnDup" class="wb-btn" type="button" title="复制一份放在后面">复制</button>
+        <button id="btnToggleHidden" class="wb-btn" type="button" title="隐藏：画布上不显示这一步（清单里注释掉这一行）">隐藏</button>
         <button id="btnDelete" class="wb-btn wb-btn--danger-ghost" type="button" title="从流程里拿掉，不会删除页面文件">移出</button>
       </div>
 
@@ -207,6 +209,14 @@
               <div id="frameNoteColor"></div>
             </div>
             <div class="field-sub">
+              <div class="wb-field__label">这条流程排在第几位 <span class="raw">流程框 顺序</span></div>
+              <div class="frame-order">
+                <button id="btnFrameUp" class="wb-btn" type="button" title="这条流程在画布上往上挪一位（排到上一条流程的前面）">上移</button>
+                <button id="btnFrameDown" class="wb-btn" type="button" title="这条流程在画布上往下挪一位（排到下一条流程的后面）">下移</button>
+              </div>
+              <small class="wb-help">画布上的虚线框从上到下按这个顺序排；排在最上面或最下面时对应的按钮会变灰。</small>
+            </div>
+            <div class="field-sub">
               <button id="btnDeleteFrame" class="wb-btn wb-btn--danger-ghost" type="button">删除这条流程</button>
               <small class="wb-help">只是把页面从画布上拿掉，页面文件不会被删除。</small>
             </div>
@@ -234,6 +244,8 @@
           <li><b>加步骤</b>：点左边页面库的页面，或把页面拖进中间的列表。</li>
           <li><b>排先后</b>：按住步骤左边的 ⠿ 拖动；或在右侧点上移 / 下移。</li>
           <li><b>改连线</b>：点两根步骤之间的箭头文字，或点步骤后改「连线上写的字」。</li>
+          <li><b>隐藏 / 显示</b>：点步骤右边的眼睛按钮。隐藏后画布上看不到这一步（清单里注释掉这一行），列表里变灰留着。</li>
+          <li><b>调流程顺序</b>：点「流程与画布设置」，右上移 / 下移。</li>
           <li><b>保存</b>：右上角「保存清单」，修改才会写进文件。</li>
         </ol>
       </section>

@@ -308,6 +308,24 @@ const 启动器标记 = (ext) => (ext === "vbs" ? "' canvas-prototype launcher: 
   const 表达式 = project("manifest-expr", (r) => { 基本项目(r, {}); write(r, "页面清单.js", "var W = 2;\nwindow.画布清单 = {\n  流程框: [ { 标题: \"a\" + \"b\", 页面: [ { 文件: \"原型/a.html\", 备注: `x${W}` } ] } ],\n};\n"); });
   const r4 = lintRules.体检(表达式);
   该有(r4, "清单：写了表达式（不是纯数据）也算读不出来——和构建布局读清单是同一份判断", "错误", 清单, "页面清单.js", /^页面清单\.js 读不出来：/);
+  /* 注释掉的页面条目 = 拼清单里隐藏的步骤（2.3.6）：报「隐藏的原型页」、带一句别加回清单；不再算「清单没引用」 */
+  const 藏文本 = (可见那行) => 清单文本.replace('{ 标注: "标注/有-标注.html" }', '{ 标注: "标注/有-标注.html" },' + 可见那行 + '\n        // { 文件: "原型/b.html" }\n      ');
+  const 藏 = project("manifest-hidden", (r) => {
+    基本项目(r, {});
+    write(r, "页面清单.js", 藏文本(""));
+    write(r, "标注/有-标注.html", "<!DOCTYPE html><html><head><title>标注</title></head><body>标注</body></html>\n");
+  });
+  const r5 = lintRules.体检(藏);
+  该有(r5, "清单：注释掉的页面条目报「隐藏的原型页」并说明是有意的", "提示", 清单, "原型/b.html", /^清单里隐藏的原型页（.*别加回清单/);
+  不该有(r5, "清单：隐藏的原型页不再报「清单没引用的原型页」", "提示", 清单, "原型/b.html", /^清单没引用的原型页/);
+  /* 可见的条目也引用了它 → 正常页面，两条都不报 */
+  const 又用 = project("manifest-hidden-also-visible", (r) => {
+    基本项目(r, {});
+    write(r, "页面清单.js", 藏文本(' { 文件: "原型/b.html" },'));
+    write(r, "标注/有-标注.html", "<!DOCTYPE html><html><head><title>标注</title></head><body>标注</body></html>\n");
+  });
+  const r6 = lintRules.体检(又用);
+  不该有(r6, "清单：可见条目也引用了的页不算隐藏、不算清单外", "提示", 清单, "原型/b.html", /原型\/b\.html/);
 }
 
 /* ---------- 8. 笔记（含启动器核对） ---------- */

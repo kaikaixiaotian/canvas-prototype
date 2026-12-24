@@ -1,5 +1,6 @@
 /* CLI 端到端验收（2.0 P4 建立，2.2 补流程框 / remove / move / new-annotation / upgrade / render / verify 跳过逻辑，
-   2.3 页面换成 HTML + 套件：new 自带菜单和占位首页、new-page 出 HTML、体检报 HTML 页上的笔误）：
+   2.3 页面换成 HTML + 套件：new 自带菜单和占位首页、new-page 出 HTML、体检报 HTML 页上的笔误；
+   2.3.6 补清单里隐藏的步骤——拼清单里点眼睛隐藏的、注释掉的那一行——建页 / 挪页 / 删页 / 体检绕得开）：
    new → new-page → add-page → edit-page → move-page → new-annotation → remove-page → verify（两次：第二次零改动不开浏览器）
    → render → lint → notes 只读列出（含 --page / --json）→ 缺 Playwright 时的 verify。upgrade 的端到端在 test-upgrade.js。
    用法：node scripts/test-cli.js [输出基目录]
@@ -703,6 +704,91 @@ function main() {
   check("notes：项目里没有笔记时提示一句，退出码 0", n3.status === 0 && /还没有笔记/.test(n3.stdout), n3.text);
   const n4 = cli(["notes"]);
   check("notes 缺项目根：报错退出 1", n4.status === 1 && /缺项目根/.test(n4.text), n4.text);
+
+  /* ⑦c 清单里有隐藏的步骤（拼清单里点眼睛隐藏的，或手工把那一行注释掉；2.3.6）时 CLI 照常能用：
+     那行注释原样留着，建页 / 挪页绕得开；CLI 看不见隐藏的步骤（改不了）；框里只剩隐藏的步骤时框不删；
+     同一个文件的隐藏卡算「还在用」；体检把隐藏的原型页单列成提示，不当成清单外的页 */
+  const hid = path.join(WORK, "隐藏步骤项目");
+  const hidManifest = path.join(hid, "页面清单.js");
+  const hidText = () => fs.readFileSync(hidManifest, "utf8");
+  const hidOrder = () => manifestOf(hid).流程框.map((f) => f.名称 + "[" + f.页面.map((p) => p.名称).join(",") + "]").join(" ");
+  const hidAt = (names) => hidAtIn(hidText(), names);
+  const hidAtIn = (text, names) => names.map((n) => text.indexOf("名称: '" + n + "'"));
+  const 升序 = (a) => a.every((v, i) => v >= 0 && (i === 0 || a[i - 1] < v));
+  const hideLine = (name) => {
+    const lines = hidText().split("\n");
+    const i = lines.findIndex((l) => l.includes("名称: '" + name + "'"));
+    lines[i] = lines[i].replace(/^(\s*)/, "$1// ");
+    fs.writeFileSync(hidManifest, lines.join("\n"), "utf8");
+  };
+  cli(["new", hid, "--title", "隐藏步骤", "--no-sync"]);
+  cli(["remove-page", hid, "--page", "首页", "--delete-file", "--no-sync"]);
+  /* 和上面一样：删掉占位首页后外壳菜单里指着它的 go 成了死目标，先清掉再往下 */
+  fs.writeFileSync(path.join(hid, "原型/组件/公共/菜单.js"), "window.外壳 = {\n  title: '隐藏步骤',\n  menu: [],\n};\n", "utf8");
+  cli(["new-page", hid, "--name", "甲", "--frame", "主流程", "--no-sync"]);
+  cli(["new-page", hid, "--name", "乙", "--no-sync"]);
+  cli(["new-page", hid, "--name", "丙", "--no-sync"]);
+  cli(["add-page", hid, "--name", "甲的副本", "--file", "原型/甲.html", "--no-sync"]);
+  hideLine("乙");
+  hideLine("甲的副本");
+  const hiddenRaw = hidText();
+  const hidLint = cli(["lint", hid, "--json"]);
+  let hidReport = null;
+  try { hidReport = JSON.parse(hidLint.stdout); } catch (err) { hidReport = null; }
+  const hidIssues = hidReport ? hidReport.问题.filter((p) => p.文件 === "原型/乙.html" || p.文件 === "原型/甲.html") : [];
+  check("手工注释掉两行后清单还读得出来；体检把隐藏的原型页单列成提示（乙），同一文件还有可见卡的（甲的副本）不报，都不当成清单外的页",
+    hidOrder() === "主流程[甲,丙]" && hidText().includes("// { 文件: '原型/乙.html', 名称: '乙' },") &&
+      hidLint.status === 0 && hidReport && hidReport.版本 === 4 &&
+      hidIssues.length === 1 && hidIssues[0].级别 === "提示" && hidIssues[0].文件 === "原型/乙.html" && hidIssues[0].信息.includes("清单里隐藏的原型页") &&
+      !hidReport.问题.some((p) => p.信息.includes("清单没引用的原型页")),
+    hidOrder() + " | " + hidLint.text.slice(0, 600));
+  const hidAdd = cli(["new-page", hid, "--name", "丁", "--no-sync"]);
+  check("new-page：新页排在框末尾，注释掉的两行原样留在原处",
+    hidAdd.status === 0 && hidOrder() === "主流程[甲,丙,丁]" && 升序(hidAt(["甲", "乙", "丙", "甲的副本", "丁"])) &&
+      hidText().includes("// { 文件: '原型/乙.html', 名称: '乙' },") && hidText().includes("// { 文件: '原型/甲.html', 名称: '甲的副本' },"),
+    hidAdd.text + hidOrder() + " " + hidAt(["甲", "乙", "丙", "甲的副本", "丁"]).join(","));
+  const hidMv1 = cli(["move-page", hid, "--page", "甲", "--after", "丙", "--no-sync"]);
+  const afterMv1 = hidText(), orderAfterMv1 = hidOrder();
+  const hidMv2 = cli(["move-page", hid, "--page", "甲", "--to-top", "--no-sync"]);
+  check("move-page：同框调顺序时隐藏的条目跟在原文里它前面最近的那一页后面（乙跟着甲、甲的副本跟着丙）；挪回原位后清单和调之前一字不差",
+    hidMv1.status === 0 && hidMv2.status === 0 && orderAfterMv1 === "主流程[丙,甲,丁]" && 升序(hidAtIn(afterMv1, ["丙", "甲的副本", "甲", "乙", "丁"])) &&
+      hidOrder() === "主流程[甲,丙,丁]" && 升序(hidAt(["甲", "乙", "丙", "甲的副本", "丁"])) &&
+      hidText().replace(/\n[ \t]*\{ 文件: '原型\/丁\.html'[^\n]*/, "") === hiddenRaw,
+    hidMv1.text + hidMv2.text + orderAfterMv1 + " " + hidAtIn(afterMv1, ["丙", "甲的副本", "甲", "乙", "丁"]).join(",") + " | " +
+      hidOrder() + " " + hidAt(["甲", "乙", "丙", "甲的副本", "丁"]).join(","));
+  const hidAfterMv = hidText();
+  const hidEdit = cli(["edit-page", hid, "--page", "乙", "--arrow", "下一步"]);
+  check("edit-page 看不见隐藏的步骤：报「找不到页面」，清单不变",
+    hidEdit.status !== 0 && hidEdit.text.includes("找不到页面") && hidText() === hidAfterMv && hidOrder() === "主流程[甲,丙,丁]",
+    hidEdit.text + hidOrder());
+  const hidRm丙 = cli(["remove-page", hid, "--page", "丙", "--delete-file", "--no-sync"]);
+  const hidRm甲 = cli(["remove-page", hid, "--page", "甲", "--delete-file", "--no-sync"]);
+  check("remove-page --delete-file：同一个页面文件还挂着隐藏的卡时拒绝（点名列出「甲的副本（隐藏的步骤）」），文件还在",
+    hidRm丙.status === 0 && hidRm甲.status !== 0 && hidRm甲.text.includes("页面文件还被这些卡引用") && hidRm甲.text.includes("甲的副本（隐藏的步骤）") &&
+      fs.existsSync(path.join(hid, "原型/甲.html")) && hidOrder() === "主流程[甲,丁]" && hidText().includes("// { 文件: '原型/甲.html', 名称: '甲的副本' },"),
+    hidRm丙.text + hidRm甲.text + hidOrder());
+  const hidRm甲2 = cli(["remove-page", hid, "--page", "甲", "--no-sync"]);
+  const hidRm丁 = cli(["remove-page", hid, "--page", "丁", "--delete-file", "--no-sync"]);
+  check("框里可见的页面删光、只剩隐藏的步骤：框留着（输出里说明），两行注释都还在",
+    hidRm甲2.status === 0 && hidRm丁.status === 0 && hidOrder() === "主流程[]" &&
+      hidRm丁.text.includes("还有 2 步隐藏着") && !fs.existsSync(path.join(hid, "原型/丁.html")) &&
+      hidText().includes("// { 文件: '原型/乙.html', 名称: '乙' },") && hidText().includes("// { 文件: '原型/甲.html', 名称: '甲的副本' },"),
+    hidRm甲2.text + hidRm丁.text + hidOrder());
+  const hidLint2 = cli(["lint", hid, "--json"]);
+  let hidReport2 = null;
+  try { hidReport2 = JSON.parse(hidLint2.stdout); } catch (err) { hidReport2 = null; }
+  const hidHidden2 = hidReport2 ? hidReport2.问题.filter((p) => p.信息.includes("清单里隐藏的原型页")) : [];
+  check("只剩隐藏步骤的框：体检通过，两个隐藏的原型页都列成提示",
+    hidLint2.status === 0 && hidHidden2.length === 2 && hidHidden2.every((p) => p.级别 === "提示") &&
+      ["原型/甲.html", "原型/乙.html"].every((f) => hidHidden2.some((p) => p.文件 === f)),
+    hidLint2.text.slice(0, 600));
+  const hidAdd2 = cli(["new-page", hid, "--name", "戊", "--no-sync"]);
+  const hidMv3 = cli(["move-page", hid, "--page", "戊", "--frame", "别的流程"]);
+  check("往只剩隐藏步骤的框里建页可以；把这一页挪走时框照样留着，隐藏的条目不被带走；带着同步（不带 --no-sync）也跑得通，汇总里单列隐藏的原型页",
+    hidAdd2.status === 0 && hidMv3.status === 0 && hidOrder() === "主流程[] 别的流程[戊]" && hidMv3.text.includes("原流程框里还有 2 步隐藏着") &&
+      hidMv3.text.includes("隐藏的原型页 2 个") && fs.existsSync(path.join(hid, "页面索引.js")) &&
+      升序(hidAt(["乙", "甲的副本", "戊"])) && hidText().includes("// { 文件: '原型/甲.html', 名称: '甲的副本' },"),
+    hidAdd2.text + hidMv3.text + hidOrder());
 
   /* ⑧ 标准任务指标脚本（T1 快速路径） */
   const bench = spawnSync(process.execPath, [path.join(__dirname, "benchmark-tasks.js"), path.join(WORK, "bench"), "--only", "T1", "--no-snapshot", "--json"], {
