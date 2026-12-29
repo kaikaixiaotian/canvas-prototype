@@ -1,4 +1,4 @@
-/* CI 一键回归（2.0）：确定性语料 → 构建期布局 → 体检 → 规则 / 渲染 / 笔记 / 拼装台 / CLI（含骨架先行）/ 模板验收 → 套件 → 引用检查 → agent 级评测。
+/* CI 一键回归（2.0）：确定性语料 → 构建期布局 → 体检 → 规则 / 渲染 / 笔记 / 拼装台 / CLI（含骨架先行）/ 模板验收 / 导出标题 → 套件 → 引用检查 → agent 级评测。
    用法：node scripts/ci.js [--skip-build] [--skip-legacy]
      --skip-build   复用已有 corpus/（不重建语料）
      --skip-legacy  保留参数兼容（2.0 已不含 1.x 回归，传不传都一样）
@@ -62,6 +62,7 @@ function main() {
   run("表格选框验收（预览里的悬停 / 选中框不被滚动容器裁掉，2.3 补）", path.join(HERE, "test-table-frame.js"), []);
   run("声明页转 HTML 与 2 号迁移验收（截图逐字节相同，2.3）", path.join(HERE, "test-migrate.js"), []);
   run("2.0 模板验收", path.join(HERE, "test-template.js"), []);
+  run("导出里的画布大标题与虚线框标题（HTML 画布不换行 / 当前视图行距与框名位置 / 按框不裁框名）", path.join(HERE, "test-export-titles.js"), []);
   run("文档与脚本里的路径引用检查（2.2）", path.join(HERE, "check-refs.js"), []);
   run("评测脚本自检：流程模型 / 页面文字 / 会话记录 / 笔记夹具（2.2）", path.join(HERE, "eval", "test.js"), []);
   run("agent 级评测：七条成品不低于基线分，E3 / E5 / E6 / E7 改动前核对不得满分（2.2；E6 / E7 查笔记是标注）", path.join(HERE, "eval", "run.js"), []);

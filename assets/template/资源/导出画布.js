@@ -198,6 +198,10 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   letter-spacing: 0.02em;
   color: var(--accent);
   white-space: pre-line;
+  /* 宽随文字（最长的一行），只在 \n 处换行。查看器的 world 没有宽度（实时画布是 20000px），不写这条、
+     绝对定位的可用宽度就是 0；也绝不把导出时量的 offsetWidth 写回盒宽——它取整，比文字窄零点几像素时
+     最后一个字就被挤到下一行，压到下面的框名上 */
+  width: max-content;
 }
 /* ===== 流程箭头：折线 + 标记 + 三角 + 文字，与实时画布同款。文字贴着靠箭头尖的一头，横线先上方、竖线先右侧 ===== */
 .canvas-arrow { pointer-events: none; }
@@ -1146,7 +1150,10 @@ body.is-panning, body.is-panning * { cursor: grabbing !important; user-select: n
   /* ===== 建画布 DOM：虚线框 → 箭头 → 页卡 → 大标题（和导出图的绘制次序一致） ===== */
   (scene.titles || []).forEach(function (t) {
     var el = make('div', 'canvas-el canvas-maintitle', world);
-    setBox(el, t);
+    /* 只摆位置，不写宽高：宽高随文字（样式表 width: max-content），和实时画布一样；
+       t.w / t.h 是导出时取整量出来的，只给导出算范围用 */
+    el.style.left = t.x + 'px';
+    el.style.top = t.y + 'px';
     el.style.fontSize = ((t.size || 24)) + 'px';
     if (t.color) el.style.color = t.color;
     el.textContent = t.text || '';

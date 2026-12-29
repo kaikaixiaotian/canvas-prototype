@@ -206,6 +206,13 @@
   });
   const padded = (b, margin) => ({ x: b.x - margin, y: b.y - margin, w: b.w + margin * 2, h: b.h + margin * 2 });
 
+  /* 虚线框标题在画布上的位置：框名不换行，比框宽就伸到框外，导出范围要把它算进去
+     （以前只按框算，按框导出时伸出去的部分被裁掉）。标题是框的绝对定位子元素，offsetLeft / Top 相对框 */
+  const frameTitleBox = (el) => {
+    const t = el.querySelector('.group-frame-title');
+    return t ? { x: parseFloat(el.style.left) + t.offsetLeft, y: parseFloat(el.style.top) + t.offsetTop, w: t.offsetWidth, h: t.offsetHeight } : null;
+  };
+
   /* 三种导出范围：整个画布 / 每个虚线框各一张（按从上到下、从左到右的顺序）/ 当前视图（按屏幕缩放比例原样输出） */
   function exportRegions(kind) {
     if (kind === 'view') {
@@ -215,13 +222,15 @@
         scale: E.view.zoom,
       }];
     }
+    const frameEls = Array.from(world.querySelectorAll('.group-frame'));
     if (kind === 'frames') {
-      return Array.from(world.querySelectorAll('.group-frame'))
-        .map((el) => ({ name: frameTitleText(el), bounds: padded(boxOf(el), 40) }))
+      return frameEls
+        .map((el) => ({ name: frameTitleText(el), bounds: padded(unionOf([boxOf(el), frameTitleBox(el)].filter(Boolean)), 40) }))
         .sort((a, b) => a.bounds.y - b.bounds.y || a.bounds.x - b.bounds.x);
     }
     const scene = collectScene();
-    return [{ name: EXPORT.all, bounds: padded(unionOf(scene.cards.concat(scene.frames, scene.arrows, scene.titles)), 80) }];
+    const titleBoxes = frameEls.map(frameTitleBox).filter(Boolean);    /* 伸到框外的框名也在整张画布里 */
+    return [{ name: EXPORT.all, bounds: padded(unionOf(scene.cards.concat(scene.frames, scene.arrows, scene.titles, titleBoxes)), 80) }];
   }
 
   /* 画布静态展示标记 canvas=1 不参与快照取材：同一页面的不同参数状态各自成键 */
@@ -281,15 +290,22 @@
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
-  /* 画布大标题（清单「名称」）：逐行画（文字里的 \n 换行），字号、行高和页面上显示的一致 */
+  /* 画布大标题（清单「名称」）：逐行画（文字里的 \n 换行），字号、行高和页面上显示的一致。
+     页面上整块标题靠 transform-origin: left bottom 反向缩放：块底不动、往上长，字号和行距在屏幕上都不变小。
+     照这个口径画：行从块底往上排，行距和字号一样除以 scale。以前行距按画布单位、从块顶往下排，
+     导出当前视图时缩放越小行越密，多行标题叠在一起，整块还往下沉压到第一个框名；1:1 导出（scale = 1）不受影响 */
   function drawMainTitle(ctx, titles, scale) {
     ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     titles.forEach((t) => {
+      const size = t.size || E.MAIN_TITLE_SIZE;
+      const rows = String(t.text).split('\n');
+      const line = size * E.MAIN_TITLE_LINE;          /* 屏幕上的行高（输出图像素 ÷ 密度），不随缩放变 */
+      const bottom = t.y + rows.length * line;        /* 块底：排版时的 titleBottom，页面上不动的那个边 */
       ctx.fillStyle = t.color || cssColor('var(--accent)');
-      ctx.font = '600 ' + (t.size || E.MAIN_TITLE_SIZE) / scale + 'px ' + E.FONT_SANS;
-      String(t.text).split('\n').forEach((row, i) => ctx.fillText(row, t.x, t.y + i * (t.size || E.MAIN_TITLE_SIZE) * E.MAIN_TITLE_LINE));
+      ctx.font = '600 ' + size / scale + 'px ' + E.FONT_SANS;
+      rows.forEach((row, i) => ctx.fillText(row, t.x, bottom - (rows.length - i) * line / scale));
     });
     ctx.restore();
   }
@@ -309,11 +325,16 @@
       ctx.font = '600 ' + 16 / scale + 'px ' + E.FONT_SANS;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText(f.title, f.x, top - 35 / scale);
+      /* 基线照页面的排法：框名底边贴在框线上方 28px（画布单位，随缩放变小），字身再往上 7px
+         （输出图像素，不随缩放变——页面靠 transform-origin: left bottom 反向缩放，字在屏幕上不变小）。
+         1:1 时仍是框线上方 35px。以前整个 35px 都按输出图像素画：导出当前视图时缩放越小框名离框线越远，
+         往上撞到大标题 */
+      const baseline = top - 28 - 7 / scale;
+      ctx.fillText(f.title, f.x, baseline);
       /* 附注跟在标题后面，按附注色画（未指定颜色时默认红） */
       if (f.note) {
         ctx.fillStyle = f.noteColor || '#F5222D';
-        ctx.fillText(f.note, f.x + ctx.measureText(f.title).width, top - 35 / scale);
+        ctx.fillText(f.note, f.x + ctx.measureText(f.title).width, baseline);
       }
       ctx.restore();
     });
